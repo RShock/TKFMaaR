@@ -30,7 +30,7 @@ KINDS = ("War", "Intel", "Commerce")
 LABELS = {"War": "战争演习-特IV", "Intel": "情报搜集-高", "Commerce": "商业贸易-特IV"}
 PREFIX = "__DailyAffairs"
 PAGE_BOX = (0, 0, 720, 1280)
-SWEEP_INTERVAL = timedelta(days=3)
+SWEEP_INTERVAL = timedelta(days=2)
 CONFIRMED = "已确认门票按预期扣除，扫荡完成"
 CONFIRMED_LINES = {f"[每日政务] {label}：{CONFIRMED}。": kind for kind, label in LABELS.items()}
 LOG_ENTRY = re.compile(r"^\[(?P<day>\d{4}-\d{2}-\d{2}) [^\]]+\]\[INF\] ")
