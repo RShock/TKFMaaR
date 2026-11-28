@@ -25,7 +25,7 @@
                     "entry": "DailyTaskRewardsStartAttempt",
                     "label": "奖励领取",
                     "success_any_hit": [
-                        "DailyTaskRewardsReturnMainFromTaskPage"
+                        "DailyTaskRewardsFinishOnMain"
                     ]
                 }
             }
@@ -37,6 +37,7 @@
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]CommonCloseMainGift",
             "DailyTaskRewardsResumeSelectedTab",
+            "DailyTaskRewardsFinishOnMain",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]CommonEnsureMain"
         ],
@@ -282,13 +283,18 @@
     },
     "DailyTaskRewardsSelectDaily": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    "__DailyTaskRewardsDailyTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTaskRewardsDailyTabButton",
+                        "__DailyTaskRewardsVisiblePage"
+                    ],
+                    "absent": [
+                        "__DailyTaskRewardsDailySelected"
+                    ]
+                }
             }
         },
         "action": {
@@ -331,6 +337,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]DailyTaskRewardsHandleResponse",
+            "DailyTaskRewardsAdvanceClaimedVisit",
             "DailyTaskRewardsClaimDailyAvailable",
             "DailyTaskRewardsVerifyDailyComplete",
             "DailyTaskRewardsVerifyDailyInventorySkip",
@@ -354,7 +361,7 @@
         "next": [
             "DailyTaskRewardsClaimDaily"
         ],
-        "max_hit": 3,
+        "max_hit": 2,
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
@@ -364,13 +371,18 @@
     },
     "DailyTaskRewardsSelectWeekly": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    "__DailyTaskRewardsWeeklyTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTaskRewardsWeeklyTabButton",
+                        "__DailyTaskRewardsVisiblePage"
+                    ],
+                    "absent": [
+                        "__DailyTaskRewardsWeeklySelected"
+                    ]
+                }
             }
         },
         "action": {
@@ -445,13 +457,18 @@
     },
     "DailyTaskRewardsSelectMonthly": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    "__DailyTaskRewardsMonthlyTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTaskRewardsMonthlyTabButton",
+                        "__DailyTaskRewardsVisiblePage"
+                    ],
+                    "absent": [
+                        "__DailyTaskRewardsMonthlySelected"
+                    ]
+                }
             }
         },
         "action": {
@@ -524,96 +541,20 @@
         },
         "post_delay": 300
     },
-    "DailyTaskRewardsSelectPersonal": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPersonalTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimPersonal"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsPersonalTabButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TaskPersonalSelected720.png",
-                    "Common/TaskPersonalUnselected720.png"
-                ],
-                "roi": [
-                    87,
-                    280,
-                    180,
-                    56
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimPersonal": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimPersonalAvailable",
-            "DailyTaskRewardsVerifyPersonalComplete",
-            "DailyTaskRewardsSelectPersonal"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimPersonalAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimPersonal"
-        ],
-        "max_hit": 3,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
     "DailyTaskRewardsSelectActivity": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    "__DailyTaskRewardsActivityTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTaskRewardsActivityTabButton",
+                        "__DailyTaskRewardsVisiblePage"
+                    ],
+                    "absent": [
+                        "__DailyTaskRewardsActivitySelected"
+                    ]
+                }
             }
         },
         "action": {
@@ -688,13 +629,18 @@
     },
     "DailyTaskRewardsSelectGuild": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    "__DailyTaskRewardsGuildTabButton",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 0
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTaskRewardsGuildTabButton",
+                        "__DailyTaskRewardsVisiblePage"
+                    ],
+                    "absent": [
+                        "__DailyTaskRewardsGuildSelected"
+                    ]
+                }
             }
         },
         "action": {
@@ -737,6 +683,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]DailyTaskRewardsHandleResponse",
+            "DailyTaskRewardsAdvanceClaimedVisit",
             "DailyTaskRewardsClaimGuildAvailable",
             "DailyTaskRewardsVerifyGuildComplete",
             "DailyTaskRewardsSelectGuild"
@@ -759,7 +706,7 @@
         "next": [
             "DailyTaskRewardsClaimGuild"
         ],
-        "max_hit": 3,
+        "max_hit": 2,
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
@@ -774,13 +721,10 @@
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
                     "required": [
-                        "__DailyTaskRewardsGuildPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
+                        "__DailyTaskRewardsVisiblePage",
+                        "__DailyTaskRewardsPlanFinished"
                     ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
+                    "absent": []
                 }
             }
         },
@@ -806,11 +750,15 @@
             ],
             "timeout": 1500
         },
-        "post_delay": 300
+        "post_delay": 300,
+        "max_hit": 3
     },
     "DailyTaskRewardsDone": {
         "next": [
-            "CommonStopOnMainWithRetries"
+            "[JumpBack]CommonWaitLoading",
+            "[JumpBack]CommonCloseMainGift",
+            "DailyTaskRewardsFinishOnMain",
+            "DailyTaskRewardsReturnMainFromTaskPage"
         ]
     },
     "__DailyTaskRewardsClaimDisabled": {
@@ -922,8 +870,17 @@
             }
         },
         "next": [
-            "DailyTaskRewardsSelectWeekly"
-        ]
+            "DailyTaskRewardsRouteVisit"
+        ],
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Daily"
+                }
+            }
+        }
     },
     "__DailyTaskRewardsWeeklySelected": {
         "recognition": {
@@ -997,8 +954,17 @@
             }
         },
         "next": [
-            "DailyTaskRewardsSelectMonthly"
-        ]
+            "DailyTaskRewardsRouteVisit"
+        ],
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Weekly"
+                }
+            }
+        }
     },
     "__DailyTaskRewardsMonthlySelected": {
         "recognition": {
@@ -1072,83 +1038,17 @@
             }
         },
         "next": [
-            "DailyTaskRewardsSelectPersonal"
-        ]
-    },
-    "__DailyTaskRewardsPersonalSelected": {
-        "recognition": {
-            "type": "ColorMatch",
+            "DailyTaskRewardsRouteVisit"
+        ],
+        "action": {
+            "type": "Custom",
             "param": {
-                "roi": [
-                    100,
-                    295,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Monthly"
+                }
             }
         }
-    },
-    "DailyTaskRewardsVerifyPersonalComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsPersonalPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimPersonalAvailable",
-            "DailyTaskRewardsPersonalCompleteConfirmed",
-            "DailyTaskRewardsSelectPersonal"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsPersonalCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsPersonalPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsSelectActivity"
-        ]
     },
     "__DailyTaskRewardsActivitySelected": {
         "recognition": {
@@ -1222,8 +1122,17 @@
             }
         },
         "next": [
-            "DailyTaskRewardsSelectGuild"
-        ]
+            "DailyTaskRewardsRouteVisit"
+        ],
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Activity"
+                }
+            }
+        }
     },
     "__DailyTaskRewardsGuildSelected": {
         "recognition": {
@@ -1297,15 +1206,17 @@
             }
         },
         "next": [
-            "DailyTaskRewardsStartVerificationRound",
-            "DailyTaskRewardsReturnMainFromTaskPage"
-        ]
-    },
-    "DailyTaskRewardsStartVerificationRound": {
-        "max_hit": 1,
-        "next": [
-            "DailyTaskRewardsSelectDaily"
-        ]
+            "DailyTaskRewardsRouteVisit"
+        ],
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Guild"
+                }
+            }
+        }
     },
     "DailyTaskRewardsCloseDailyInventoryFullPopup": {
         "max_hit": 6,
@@ -1374,9 +1285,18 @@
             "Node.PipelineNode.Succeeded": "每日部分奖励因堆叠上限未领取，继续检查其他页签"
         },
         "next": [
-            "DailyTaskRewardsSelectWeekly"
+            "DailyTaskRewardsRouteVisit"
         ],
-        "max_hit": 2
+        "max_hit": 2,
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "Daily"
+                }
+            }
+        }
     },
     "DailyTaskRewardsInitialize": {
         "recognition": {
@@ -1456,33 +1376,6 @@
                     "__DailyTaskRewardsOneClickClaimButton",
                     "__DailyTaskRewardsMonthlySelected",
                     "__DailyTaskRewardsMonthlyPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsPersonalPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPersonalSelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "__DailyTaskRewardsClaimPersonalAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsPersonalSelected",
-                    "__DailyTaskRewardsPersonalPageReady"
                 ],
                 "box_index": 2
             }
@@ -1741,6 +1634,8 @@
             }
         },
         "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsDailyAlreadySelected",
             "DailyTaskRewardsSelectDaily"
         ]
     },
@@ -1755,6 +1650,8 @@
             }
         },
         "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsWeeklyAlreadySelected",
             "DailyTaskRewardsSelectWeekly"
         ]
     },
@@ -1769,21 +1666,9 @@
             }
         },
         "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsMonthlyAlreadySelected",
             "DailyTaskRewardsSelectMonthly"
-        ]
-    },
-    "DailyTaskRewardsResumePersonal": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Personal"
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsSelectPersonal"
         ]
     },
     "DailyTaskRewardsResumeActivity": {
@@ -1797,6 +1682,8 @@
             }
         },
         "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsActivityAlreadySelected",
             "DailyTaskRewardsSelectActivity"
         ]
     },
@@ -1811,6 +1698,8 @@
             }
         },
         "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsGuildAlreadySelected",
             "DailyTaskRewardsSelectGuild"
         ]
     },
@@ -1854,12 +1743,7 @@
     },
     "DailyTaskRewardsResumeSelectedTab": {
         "next": [
-            "DailyTaskRewardsResumeDaily",
-            "DailyTaskRewardsResumeWeekly",
-            "DailyTaskRewardsResumeMonthly",
-            "DailyTaskRewardsResumePersonal",
-            "DailyTaskRewardsResumeActivity",
-            "DailyTaskRewardsResumeGuild"
+            "DailyTaskRewardsRouteVisit"
         ],
         "timeout": 4000,
         "recognition": {
@@ -1872,6 +1756,132 @@
         },
         "focus": {
             "Node.Action.Starting": "奖励领取：已确认任务标题和一键领取按钮，开始核对目标页签。"
+        }
+    },
+    "DailyTaskRewardsDailyAlreadySelected": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsDailyPageReady"
+                ]
+            }
+        },
+        "next": [
+            "DailyTaskRewardsClaimDaily"
+        ]
+    },
+    "DailyTaskRewardsWeeklyAlreadySelected": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsWeeklyPageReady"
+                ]
+            }
+        },
+        "next": [
+            "DailyTaskRewardsClaimWeekly"
+        ]
+    },
+    "DailyTaskRewardsMonthlyAlreadySelected": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsMonthlyPageReady"
+                ]
+            }
+        },
+        "next": [
+            "DailyTaskRewardsClaimMonthly"
+        ]
+    },
+    "DailyTaskRewardsActivityAlreadySelected": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsActivityPageReady"
+                ]
+            }
+        },
+        "next": [
+            "DailyTaskRewardsClaimActivity"
+        ]
+    },
+    "DailyTaskRewardsGuildAlreadySelected": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsGuildPageReady"
+                ]
+            }
+        },
+        "next": [
+            "DailyTaskRewardsClaimGuild"
+        ]
+    },
+    "DailyTaskRewardsRouteVisit": {
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "[JumpBack]CommonCloseMainGift",
+            "DailyTaskRewardsFinishOnMain",
+            "DailyTaskRewardsReturnMainFromTaskPage",
+            "DailyTaskRewardsOpenFromMain",
+            "DailyTaskRewardsResumeDaily",
+            "DailyTaskRewardsResumeWeekly",
+            "DailyTaskRewardsResumeMonthly",
+            "DailyTaskRewardsResumeActivity",
+            "DailyTaskRewardsResumeGuild",
+            "[JumpBack]DailyTaskRewardsHandleResponse"
+        ],
+        "timeout": 10000
+    },
+    "DailyTaskRewardsAdvanceClaimedVisit": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTaskRewardsResponseState",
+                "custom_recognition_param": {
+                    "mode": "claimed_visit"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsAdvance",
+                "custom_action_param": {
+                    "mode": "claimed_visit"
+                }
+            }
+        },
+        "next": [
+            "DailyTaskRewardsRouteVisit"
+        ]
+    },
+    "__DailyTaskRewardsPlanFinished": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTaskRewardsResponseState",
+                "custom_recognition_param": {
+                    "mode": "finished"
+                }
+            }
+        }
+    },
+    "DailyTaskRewardsFinishOnMain": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTaskRewardsPlanFinished",
+                    "CommonMainReady"
+                ]
+            }
         }
     }
 }
