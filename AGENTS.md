@@ -32,7 +32,7 @@ Windows 本地开发环境使用 `.venv312/`，VS Code 默认解释器和终端�
 - `python tools/check_environment.py --load-resource`：核对 Python、maafw、native runtime、构建和 maa-tools 版本，并在不连接设备的情况下加载完整资源包。Agent 导入注册须在另一个独立进程检查。
 - `python tools/sync_schemas.py`：按 requirements 固定的 MaaFramework 版本同步六份 Schema，不跟随上游 main。
 - `npm ci`：安装 CI 使用的锁定版本 Node.js 工具。
-- `npx @nekosu/maa-tools check`：校验 Maa Pipeline 与 Interface 资源。
+- `npx @nekosu/maa-tools check`：校验 Maa Pipeline 与 Interface 资源。原生日志固定写入 `debug/maa-tools/`。MaaFramework 5.14.3 会在日志初始化时递归清理最后修改超过 7 天的 `.log`、`.jpg` 和 `.png`，日志目录必须与仓库根目录、模板和长期留存的截图隔离。
 - `python -m pip install -r tools/requirements.txt`：安装 Maa Agent、配置生成和 Schema 校验所需的 Python 依赖。
 - `python tools/validate_schema.py --schema-dir deps/tools --resource-dirs assets/resource --exclude-dirs assets/resource/announcement --interface-files assets/interface.json`：执行与 CI 相同的 JSON Schema 校验。
 - `python tools/build_stamina_activities.py`：修改 `assets/stamina/active.yaml` 后重新生成体力活动配置。
