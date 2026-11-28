@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+import numpy as np
+
 from bootstrap import configure_runtime
 
 configure_runtime()
@@ -36,6 +38,7 @@ class TrainingSession:
     issued: int = 0
     pending: dict | None = None
     stop: str = ""
+    goal_met: bool = False
     room: int = 3
     capacity: tuple[int, int] | None = None
     empty_tabs: set[str] = field(default_factory=set)
@@ -128,6 +131,32 @@ def _page(context, image):
     return ("common" if common else "event"), int(selected.box[1]) - 950
 
 
+def _read_stock_fallback(context, image, x, shift):
+    # Stock digits are near-white. Bright colored highlights in the same row
+    # can look like punctuation, so keep only pixels with a small RGB spread.
+    top = 1138 + shift
+    if top < 0 or top + 22 > image.shape[0]:
+        return None
+    row = image[top:top + 22, x - 42:x + 46]
+    lightness = row.min(axis=2)
+    near_white = row.max(axis=2) - lightness <= 20
+    readings = []
+    for cutoff in (175, 195):
+        glyphs = ((lightness >= cutoff) & near_white).astype(np.uint8) * 255
+        if not glyphs.any() or glyphs[:, 0].any() or glyphs[:, -1].any():
+            return None
+        padded = np.pad(glyphs, 5)
+        view = np.repeat(padded[:, :, None], 3, axis=2)
+        result = context.run_recognition_direct("OCR", JOCR(only_rec=True, threshold=0.9), view)
+        if result is None or not result.hit or len(result.filtered_results) != 1:
+            return None
+        text = result.filtered_results[0].text.strip().replace("，", ",")
+        if not re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+", text):
+            return None
+        readings.append(int(text.replace(",", "")))
+    return readings[0] if readings[0] == readings[1] else None
+
+
 def _snapshot(context, image, tab, shift):
     energy_matches = []
     for text, _ in _ocr(context, image, (555, 60, 140, 46)):
@@ -171,6 +200,10 @@ def _snapshot(context, image, tab, shift):
             or (data["value"] is not None and data["value"] >= 2000)
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
+        if not data["forbidden"] and data["count"] is None and data["value"] is not None:
+            stock = _read_stock_fallback(context, image, x, shift)
+            if not counts or stock in counts:
+                data["count"] = stock
         items.append(data)
     return {"tab": tab, "energy": energy_matches[0], "progress": percentages[0], "items": items, "rows": rows}
 
@@ -293,16 +326,19 @@ def _step(context, image, session):
             session,
             f"全部点数模式：本轮现有调教点{session.limit}，只处理当前房间，分批核对消耗后继续。",
         )
-    if snapshot["energy"] == 0:
-        session.stop = "调教点已为0；不补充能量、不购买道具"
-    elif session.confirmed >= session.limit:
+    if session.confirmed >= session.limit:
+        session.goal_met = True
         session.stop = (
             f"已确认使用{session.confirmed}次，达到本轮初始{session.limit}点额度，不使用之后新增的点数"
             if session.mode == "all"
             else f"已确认使用{session.confirmed}次，达到指定{session.limit}次额度"
         )
     elif snapshot["progress"] >= 10000 or session.room_complete:
+        session.goal_met = True
         session.stop = "当前房间已完成"
+    elif snapshot["energy"] == 0:
+        session.goal_met = session.mode == "all"
+        session.stop = "调教点已为0；不补充能量、不购买道具"
     if session.stop:
         _log(
             session,
@@ -326,17 +362,23 @@ def _step(context, image, session):
     items = [item for item in snapshot["items"] if not item["forbidden"]]
     tier_values = TIER_VALUES.get(session.item_tier)
     if tier_values is not None and tab == preferred:
-        uncertain = any(
-            (item["value"] in tier_values and item["count"] is None)
+        uncertain = [
+            item for item in items
+            if (item["value"] in tier_values and item["count"] is None)
             or (item["value"] is None and item["count"] != 0
                 and (item["count"] is not None or item["percent"] is not None))
-            for item in items
-        )
+        ]
         if uncertain:
             session.item_read_failures += 1
             if session.item_read_failures >= 6:
                 session.stop = f"无法确认{session.item_tier}级道具的分数或库存，停止调教"
-                _log(session, session.stop)
+                tab_label = "通用" if tab == "common" else "活动"
+                slots = "、".join(
+                    f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，"
+                    f"库存{item['count'] if item['count'] is not None else '未知'}）"
+                    for item in uncertain
+                )
+                _log(session, f"{session.stop}。{tab_label}栏{slots}")
             return
         session.item_read_failures = 0
     stocked = [
@@ -468,8 +510,13 @@ class DailyTrainingState(CustomRecognition):
         try:
             session = _session(context)
             mode = _param(argv.custom_recognition_param).get("mode", "active")
+            stopped = bool(session.stop) and session.pending is None
             if mode == "finished":
-                hit = bool(session.stop) and session.pending is None
+                hit = stopped
+            elif mode == "goal_met":
+                hit = stopped and session.goal_met
+            elif mode == "incomplete":
+                hit = stopped and not session.goal_met
             elif mode == "uncertain":
                 hit = bool(session.stop) and session.pending is not None
             elif mode == "active":
@@ -480,7 +527,7 @@ class DailyTrainingState(CustomRecognition):
                 box=(0, 0, 720, 1280) if hit else None,
                 detail={
                     "mode": mode, "goal": session.mode, "limit": session.limit, "reason": session.stop,
-                    "confirmed": session.confirmed, "issued": session.issued,
+                    "confirmed": session.confirmed, "issued": session.issued, "goal_met": session.goal_met,
                 },
             )
         except Exception as error:

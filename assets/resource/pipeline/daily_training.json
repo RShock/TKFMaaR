@@ -23,6 +23,8 @@
             "DailyTrainingCloseLimitPrompt",
             "DailyTrainingResumeDetail",
             "[JumpBack]CommonCloseMainGift",
+            "DailyTrainingGoalMetOnMain",
+            "DailyTrainingStoppedOnMain",
             "DailyTrainingOpenFromMain",
             "[JumpBack]CommonEnsureMain"
         ],
@@ -554,7 +556,8 @@
             "DailyTrainingCloseStoryPrompt",
             "DailyTrainingCloseLimitPrompt",
             "[JumpBack]CommonCloseMainGift",
-            "CommonStopOnMainObserve"
+            "DailyTrainingGoalMetOnMain",
+            "DailyTrainingStoppedOnMain"
         ],
         "timeout": 1500,
         "on_error": [
@@ -860,7 +863,12 @@
                 "custom_action": "TkfmRunWithRecovery",
                 "custom_action_param": {
                     "entry": "DailyTrainingStartAttempt",
-                    "label": "调教"
+                    "label": "调教",
+                    "success_any_hit": [
+                        "DailyTrainingGoalMetOnMain"
+                    ],
+                    "non_retryable_hit": "DailyTrainingStoppedOnMain",
+                    "non_retryable_reason": "调教未达到本轮目标，已安全停止。具体原因见调教日志。"
                 }
             }
         }
@@ -1107,7 +1115,8 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyTrainingReturnMainFromRoomList",
-            "CommonStopOnMainObserve"
+            "DailyTrainingGoalMetOnMain",
+            "DailyTrainingStoppedOnMain"
         ],
         "timeout": 1500,
         "max_hit": 3,
@@ -1162,5 +1171,53 @@
         "next": [
             "DailyTrainingRouter"
         ]
+    },
+    "__DailyTrainingGoalMetState": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "goal_met"
+                }
+            }
+        }
+    },
+    "DailyTrainingGoalMetOnMain": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTrainingGoalMetState",
+                    "CommonMainReady"
+                ]
+            }
+        }
+    },
+    "__DailyTrainingStoppedState": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "incomplete"
+                }
+            }
+        }
+    },
+    "DailyTrainingStoppedOnMain": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTrainingStoppedState",
+                    "CommonMainReady"
+                ]
+            }
+        },
+        "next": [
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1
     }
 }
