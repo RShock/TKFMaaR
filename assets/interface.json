@@ -57,7 +57,8 @@
             "option": [
                 "指定购买物品",
                 "交易所材料",
-                "交易所材料仅购买打折商品",
+                "交易所初级材料仅购买打折商品",
+                "交易所中级材料仅购买打折商品",
                 "协会属性石",
                 "协会属性石仅购买打折商品",
                 "协会调教道具",
@@ -1269,15 +1270,15 @@
                 }
             ]
         },
-        "交易所材料仅购买打折商品": {
+        "交易所初级材料仅购买打折商品": {
             "type": "switch",
-            "label": "只购买打折",
+            "label": "初级材料只购买打折",
             "default_case": "Yes",
             "cases": [
                 {
                     "name": "Yes",
                     "pipeline_override": {
-                        "DailyShopExchangeMaterialsPolicy": {
+                        "DailyShopExchangeBasicMaterialPolicy": {
                             "attach": {
                                 "discount_only": true
                             }
@@ -1287,7 +1288,34 @@
                 {
                     "name": "No",
                     "pipeline_override": {
-                        "DailyShopExchangeMaterialsPolicy": {
+                        "DailyShopExchangeBasicMaterialPolicy": {
+                            "attach": {
+                                "discount_only": false
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "交易所中级材料仅购买打折商品": {
+            "type": "switch",
+            "label": "中级材料只购买打折",
+            "default_case": "Yes",
+            "cases": [
+                {
+                    "name": "Yes",
+                    "pipeline_override": {
+                        "DailyShopExchangeIntermediateMaterialPolicy": {
+                            "attach": {
+                                "discount_only": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "No",
+                    "pipeline_override": {
+                        "DailyShopExchangeIntermediateMaterialPolicy": {
                             "attach": {
                                 "discount_only": false
                             }

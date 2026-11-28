@@ -1120,7 +1120,7 @@
         "attach": {
             "target_name": "初级材料",
             "discount_node": "__DailyShopExchangeDiscount",
-            "policy_node": "DailyShopExchangeMaterialsPolicy"
+            "policy_node": "DailyShopExchangeBasicMaterialPolicy"
         }
     },
     "__DailyShopExchangeIntermediateMaterialDiscount": {
@@ -1145,7 +1145,7 @@
         "attach": {
             "target_name": "中级材料",
             "discount_node": "__DailyShopExchangeDiscount",
-            "policy_node": "DailyShopExchangeMaterialsPolicy"
+            "policy_node": "DailyShopExchangeIntermediateMaterialPolicy"
         }
     },
     "__DailyShopExchangeDiscount": {
@@ -1726,7 +1726,12 @@
             "discount_only": false
         }
     },
-    "DailyShopExchangeMaterialsPolicy": {
+    "DailyShopExchangeBasicMaterialPolicy": {
+        "attach": {
+            "discount_only": true
+        }
+    },
+    "DailyShopExchangeIntermediateMaterialPolicy": {
         "attach": {
             "discount_only": true
         }

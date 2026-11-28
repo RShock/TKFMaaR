@@ -5,6 +5,9 @@ internal static class ShopOptionsMigration
     private const string Exchange = "指定购买物品";
     private const string Guild = "指定协会商店购买物品";
     private const string Discount = "仅购买打折商品";
+    private const string LegacyMaterialsDiscount = "交易所材料" + Discount;
+    private const string LegacyMaterialsPolicy = "DailyShopExchangeMaterialsPolicy";
+    private static readonly string[] MaterialDiscountOptions = { "交易所初级材料" + Discount, "交易所中级材料" + Discount };
 
     private static readonly (string Group, string Source)[] Groups =
     {
@@ -26,6 +29,7 @@ internal static class ShopOptionsMigration
         // in-memory rows with defaults by the time it loads a resource extension.
         bool wasGrouped = IsSet(instance["TkfmShopGroupsV2"]) || IsSet(instance["TkfmShopGroupsV3"]);
         bool hadMagicCrystal = IsSet(instance["TkfmShopCrystalDefaultsV1"]);
+        bool hasSeparateMaterialDiscounts = MaterialDiscountOptions.All(definitions.ContainsKey);
         foreach (var task in tasks.OfType<JsonObject>().Where(task => task["entry"]?.ToString() == "DailyShopStart"))
         {
             var options = task["option"] as JsonArray;
@@ -60,6 +64,21 @@ internal static class ShopOptionsMigration
                     }
                     migrated = true;
                 }
+                if (hasSeparateMaterialDiscounts)
+                {
+                    var legacy = Find(options, LegacyMaterialsDiscount);
+                    if (legacy != null)
+                    {
+                        if (legacy["index"] is JsonValue value && value.TryGetValue<int>(out int savedIndex)
+                            && savedIndex is 0 or 1)
+                        {
+                            foreach (string name in MaterialDiscountOptions)
+                                if (Find(options, name) == null)
+                                    options.Add(new JsonObject { ["name"] = name, ["index"] = savedIndex });
+                        }
+                        options.Remove(legacy);
+                    }
+                }
                 for (int index = options.Count - 1; index >= 0; index--)
                 {
                     if (options[index] is JsonObject option && option["name"]?.ToString() is string name
@@ -69,6 +88,7 @@ internal static class ShopOptionsMigration
             }
             overrides?.Remove("DailyShopExchangeSuppliesPolicy");
             overrides?.Remove("DailyShopGuildOtherPolicy");
+            if (hasSeparateMaterialDiscounts) overrides?.Remove(LegacyMaterialsPolicy);
             if (!migrated || overrides == null) continue;
             foreach (var (name, _) in Groups)
             foreach (var item in ((JsonArray)definitions[name]!["cases"]!).OfType<JsonObject>())
