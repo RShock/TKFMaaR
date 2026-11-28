@@ -25,8 +25,9 @@
 
 ## 故障诊断
 
-- 备份后固定原生 `maa_option.json` 中的 `save_on_error=true`，使首次连接前已启用故障截图。设置页的导出按钮调用桌面启动组件。
-- `ErrorLogExport` 读取最近 72 小时有更新的日志原文件和故障截图，在日志目录的 `exports` 下写入单个 ZIP。正在写入的日志按打开时的长度复制，导出成功后发布文件并打开对应位置。
+- 桌面启动在备份后写入 `maa_option.json`，默认 `logging=false`，同时启用 `save_on_error`。临时排查框架时，在启动前设置 `TKFM_NATIVE_TRACE=1`，前端与 Agent 在本次启动启用原生追踪。
+- `NativeTraceRetention` 在启动及每 30 分钟管理安装目录 `debug/` 顶层的 `maafw.bak.*.log`。仅保留 24 小时内合计至多 256 MiB 的轮转文件，占用或无权操作时留待后续处理。当前日志、故障截图和其他目录在清理范围之外。
+- `ErrorLogExport` 按最近 72 小时的修改时间优先导出最新资料。前端日志和原生追踪分别限制 16 MiB 和 8 MiB，单份最多取末尾 4 MiB。故障截图最多 20 张、合计 32 MiB。ZIP 包含截取说明，Windows 导出后选中文件。
 
 ## Windows 后台扩展
 

@@ -49,8 +49,7 @@ internal static class StartupHook
                 string request = Path.Combine(root, ".tkfm-import-request");
                 if (!OperatingSystem.IsWindows() || !File.Exists(request))
                 {
-                    UserDataMigration.Apply(root);
-                    ScheduleBootstrap.Start(root);
+                    CompleteStartup(root);
                     return;
                 }
                 string script = Path.Combine(root, "migration", "first_run.ps1");
@@ -86,8 +85,7 @@ internal static class StartupHook
                     throw new IOException("迁移向导未正常结束，错误详情：" + log);
                 }
                 File.Delete(request);
-                UserDataMigration.Apply(root);
-                ScheduleBootstrap.Start(root);
+                CompleteStartup(root);
             }
         }
         catch (Exception ex)
@@ -96,6 +94,13 @@ internal static class StartupHook
                 "\n已停止启动，避免用不完整配置运行。原资料及 backup/ 备份保留，请按配置迁移说明恢复。");
             Environment.Exit(1);
         }
+    }
+
+    private static void CompleteStartup(string root)
+    {
+        UserDataMigration.Apply(root);
+        NativeTraceRetention.Start(root);
+        ScheduleBootstrap.Start(root);
     }
 
     private static void ShowError(string message)

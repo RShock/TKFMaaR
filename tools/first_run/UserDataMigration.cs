@@ -279,8 +279,14 @@ internal static class UserDataMigration
         var current = File.Exists(configPath) ? ReadObject(configPath) : new JsonObject();
         string maaOptionsPath = Path.Combine(root, "config", "maa_option.json");
         var maaOptions = File.Exists(maaOptionsPath) ? ReadObject(maaOptionsPath) : new JsonObject();
-        bool enableErrorCapture = !JsonNode.DeepEquals(maaOptions["save_on_error"], JsonValue.Create(true));
-        if (enableErrorCapture) maaOptions["save_on_error"] = true;
+        bool nativeTrace = Environment.GetEnvironmentVariable("TKFM_NATIVE_TRACE") == "1";
+        bool maaOptionsChanged = !JsonNode.DeepEquals(maaOptions["save_on_error"], JsonValue.Create(true))
+            || !JsonNode.DeepEquals(maaOptions["logging"], JsonValue.Create(nativeTrace));
+        if (maaOptionsChanged)
+        {
+            maaOptions["save_on_error"] = true;
+            maaOptions["logging"] = nativeTrace;
+        }
         var defaults = new JsonObject
         {
             ["EnableCheckVersion"] = true,
@@ -342,7 +348,7 @@ internal static class UserDataMigration
         string marker = Path.Combine(root, ".tkfm-userdata.json");
         bool newVersion = !File.Exists(marker) || ReadObject(marker)["version"]?.GetValue<string>() != version;
         if (newVersion || copies.Count > 0 || missingDefaults || desktopUiChanged
-            || enableErrorCapture || profileEdits.Count > 0 || instanceEdits.Count > 0)
+            || maaOptionsChanged || profileEdits.Count > 0 || instanceEdits.Count > 0)
         {
             string backup = Path.Combine(root, "backup", "userdata-" +
                 DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
@@ -376,7 +382,7 @@ internal static class UserDataMigration
             foreach (var pair in defaults)
                 if (!current.ContainsKey(pair.Key)) current[pair.Key] = pair.Value?.DeepClone();
             if (missingDefaults || desktopUiChanged) WriteObject(configPath, current);
-            if (enableErrorCapture) WriteObject(maaOptionsPath, maaOptions);
+            if (maaOptionsChanged) WriteObject(maaOptionsPath, maaOptions);
             foreach (var edit in profileEdits) WriteObject(edit.Key, edit.Value);
             foreach (var edit in instanceEdits) WriteObject(edit.Key, edit.Value);
             WriteObject(marker, new JsonObject { ["schema"] = 1, ["version"] = version, ["backup"] = backup });

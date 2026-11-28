@@ -1,3 +1,4 @@
+import os
 import sys
 
 from bootstrap import configure_runtime
@@ -21,12 +22,15 @@ import daily_affairs  # noqa: F401
 
 
 def main():
-    Tasker.set_log_dir("./debug")
-
     if len(sys.argv) < 2:
         print("Usage: python main.py <socket_id>")
         print("socket_id is provided by AgentIdentifier.")
         sys.exit(1)
+
+    # Match the desktop startup policy. Leaving the native log directory unset
+    # keeps the Agent from opening and rotating the frontend's trace file.
+    if os.environ.get("TKFM_NATIVE_TRACE") == "1":
+        Tasker.set_log_dir("./debug")
 
     socket_id = sys.argv[-1]
 
