@@ -410,7 +410,26 @@ internal sealed class DispatchClock : IDisposable
             return;
         }
         processor.AddLog(((bool?)job["from_countdown"] == true ? "[智能派遣] 已根据最长倒计时预约 " : "[自动最速派遣] 已登记首次派遣 ")
-            + time + "（电脑本地时间）。助手须保持运行，可在「每日派遣」设置中取消自动派遣。", changeColor: false);
+            + time + "（电脑本地时间）。到点后设备空闲时执行，可在「每日派遣」设置中取消自动派遣。", changeColor: false);
+    }
+
+    private JObject RestoreMissedReservation(MaaProcessor processor, JObject job)
+    {
+        if ((string)job?["state"] != "missed" || !AutoDispatchEnabled(processor)
+            || !DateTimeOffset.TryParse((string)job["due"], out _)) return job;
+
+        JObject current;
+        lock (sync)
+        {
+            current = Read(processor);
+            if ((string)current?["state"] != "missed" || (string)current["id"] != (string)job["id"])
+                return current;
+            current["state"] = "pending";
+            current["handled"] = false;
+            Save(processor, current);
+        }
+        processor.AddLog("[定时派遣] 已恢复旧版标记为错过的预约，设备空闲后执行。", changeColor: false);
+        return current;
     }
 
     private static bool Busy(MaaProcessor processor) =>
@@ -438,19 +457,15 @@ internal sealed class DispatchClock : IDisposable
                     continue;
                 }
                 if (!working.Contains(processor.InstanceId) && !Busy(processor)) RestoreDailyPolicy(processor);
+                var job = RestoreMissedReservation(processor, Read(processor));
                 MaybeSchedule(processor);
-                var job = Read(processor);
                 if (job == null) continue;
                 string id = (string)job["id"];
                 if ((string)job["session"] != session)
                 {
                     string state = (string)job["state"];
-                    if (state == "pending" && DateTimeOffset.Parse((string)job["due"]) <= DateTimeOffset.Now)
-                    {
-                        Change(processor, id, j => { j["state"] = "missed"; j["handled"] = true; });
-                        processor.AddLog("[定时派遣] 预约时间已在助手离线期间错过，已失效；请重新预约，不会补跑。", "OrangeRed");
-                    }
-                    else if (new[] { "launching", "queued", "running" }.Contains(state))
+                    // Pending reservations carry over to the new session even when already due.
+                    if (state is "launching" or "queued" or "running")
                     {
                         Change(processor, id, j => { j["state"] = "failed"; j["result"] = "上次执行被中断，不自动重试"; });
                         processor.AddLog("[定时派遣] 上次执行被中断，已停止预约，请检查派遣状态。", "OrangeRed");
@@ -461,7 +476,9 @@ internal sealed class DispatchClock : IDisposable
                 if (working.Contains(processor.InstanceId)) continue;
                 if ((string)job["state"] == "pending")
                 {
-                    if (!Enabled(processor, Dispatch))
+                    var autoDispatch = Option(processor, Dispatch);
+                    if (autoDispatch == null) continue;
+                    if (autoDispatch.Index != 0)
                     {
                         Change(processor, id, j =>
                         {
@@ -471,7 +488,7 @@ internal sealed class DispatchClock : IDisposable
                         continue;
                     }
                     if (DateTimeOffset.Parse((string)job["due"]) > DateTimeOffset.Now) continue;
-                    if (Busy(processor) || SharedBusy(processor, job))
+                    if (processor.IsConnecting || Busy(processor) || SharedBusy(processor, job))
                     {
                         if (!busyLogged.TryGetValue(processor.InstanceId, out var last) || last != id)
                         {
@@ -903,7 +920,7 @@ internal sealed class DispatchClock : IDisposable
         if (!AutoDispatchEnabled(processor)) return;
         try
         {
-            var job = Read(processor);
+            var job = RestoreMissedReservation(processor, Read(processor));
             var state = (string)job?["state"];
             if (state is "pending" or "launching" or "queued" or "running") return;
             if (state == "calculated" && DateTimeOffset.TryParse((string)job["due"], out var due) && due > DateTimeOffset.Now)
@@ -1028,8 +1045,11 @@ internal sealed class DispatchClock : IDisposable
                 Change(processor, id, j => { j["state"] = "cancelled"; j["handled"] = true; });
                 return;
             }
-            if (Busy(processor) || SharedBusy(processor, job))
-                throw new InvalidOperationException("启动模拟器期间设备被其他任务占用，请重新预约");
+            if (processor.IsConnecting || Busy(processor) || SharedBusy(processor, job))
+            {
+                Change(processor, id, j => j["state"] = "pending");
+                return;
+            }
             var tasks = processor.ViewModel?.TaskItemViewModels.Where(t => !t.IsResourceOptionItem
                 && t.InterfaceItem?.Entry == "DailyDispatchStart").Take(1).ToList();
             if (tasks == null || tasks.Count != 1) throw new InvalidOperationException("当前实例缺少每日派遣任务");
