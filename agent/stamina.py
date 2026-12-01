@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 from bootstrap import configure_runtime
 
@@ -9,6 +10,55 @@ from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
 from common import safe_json_loads
+
+DEFAULT_SWEEP_TICKET_ROI = (430, 605, 110, 70)
+DEFAULT_SWEEP_TICKET_MINIMUM = 20
+_TICKET_SEPARATOR_PATTERN = r"[\s,，、。.·•'’`]*"
+_TICKET_NUMBER_PATTERN = re.compile(rf"\d(?:{_TICKET_SEPARATOR_PATTERN}\d)*")
+_OCR_DIGIT_TRANSLATION = str.maketrans(
+    {
+        "O": "0",
+        "o": "0",
+        "D": "0",
+        "I": "1",
+        "l": "1",
+        "|": "1",
+        "Z": "2",
+        "S": "5",
+        "B": "8",
+    }
+)
+
+
+def _parse_sweep_ticket_count(text):
+    normalized = unicodedata.normalize("NFKC", text)
+    normalized = normalized.translate(_OCR_DIGIT_TRANSLATION)
+    values = []
+    for match in _TICKET_NUMBER_PATTERN.finditer(normalized):
+        digits = re.sub(r"\D", "", match.group(0))
+        if not digits or len(digits) > 7:
+            continue
+        values.append(int(digits))
+    unique = set(values)
+    return values[0] if len(unique) == 1 else None
+
+
+def _sweep_ticket_roi(value):
+    try:
+        roi = tuple(int(item) for item in value)
+    except (TypeError, ValueError):
+        return DEFAULT_SWEEP_TICKET_ROI
+    if len(roi) != 4 or roi[2] <= 0 or roi[3] <= 0:
+        return DEFAULT_SWEEP_TICKET_ROI
+    return roi
+
+
+def _sweep_ticket_minimum(value):
+    try:
+        minimum = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_SWEEP_TICKET_MINIMUM
+    return minimum if minimum >= 0 else DEFAULT_SWEEP_TICKET_MINIMUM
 
 
 def _parse_stamina_text(text):
@@ -79,5 +129,74 @@ class DailyStaminaCompare(CustomRecognition):
                 "mode": mode,
                 "hit": hit,
                 "texts": texts,
+            },
+        )
+
+
+@AgentServer.custom_recognition("DailyStaminaSweepTicketState")
+class DailyStaminaSweepTicketState(CustomRecognition):
+    def analyze(self, context, argv):
+        param = safe_json_loads(argv.custom_recognition_param, {})
+        if not isinstance(param, dict):
+            param = {}
+        mode = param.get("mode", "fallback")
+        minimum = _sweep_ticket_minimum(param.get("min_tickets", DEFAULT_SWEEP_TICKET_MINIMUM))
+        roi = _sweep_ticket_roi(param.get("roi", DEFAULT_SWEEP_TICKET_ROI))
+
+        texts = []
+        ocr_error = None
+        try:
+            detail = context.run_recognition_direct(
+                "OCR",
+                JOCR(
+                    expected=[],
+                    roi=roi,
+                    threshold=0.3,
+                    only_rec=True,
+                ),
+                argv.image,
+            )
+            if detail:
+                for result in detail.all_results:
+                    text = getattr(result, "text", "")
+                    if text and text.strip():
+                        texts.append(text.strip())
+        except Exception as error:
+            ocr_error = str(error)
+
+        tickets = _parse_sweep_ticket_count("".join(texts))
+        fallback = tickets is None or tickets < minimum
+        if mode == "fallback":
+            hit = fallback
+        elif mode == "sufficient":
+            hit = tickets is not None and not fallback
+        else:
+            hit = False
+
+        if hit and fallback:
+            if tickets is None:
+                print(
+                    "[消耗体力] 无法可靠识别第一排扫荡券数量，"
+                    f"按低于{minimum}处理；跳过自动扫荡，关闭设置页并改为出征。OCR={texts}",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[消耗体力] 第一排扫荡券 {tickets:,}，低于{minimum}；"
+                    "跳过自动扫荡，关闭设置页并改为出征。",
+                    flush=True,
+                )
+
+        return CustomRecognition.AnalyzeResult(
+            box=roi if hit else None,
+            detail={
+                "mode": mode,
+                "hit": hit,
+                "tickets": tickets,
+                "minimum": minimum,
+                "fallback": fallback,
+                "texts": texts,
+                "ocr_error": ocr_error,
+                "roi": roi,
             },
         )

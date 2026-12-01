@@ -543,6 +543,12 @@
                         "DailyStaminaSweepDialog": {
                             "enabled": true
                         },
+                        "DailyStaminaSweepTicketFallback": {
+                            "enabled": true
+                        },
+                        "DailyStaminaSweepTicketSufficient": {
+                            "enabled": true
+                        },
                         "DailyStaminaClickSweepMax": {
                             "enabled": true
                         },
@@ -565,6 +571,12 @@
                         "DailyStaminaSweepDialog": {
                             "enabled": false
                         },
+                        "DailyStaminaSweepTicketFallback": {
+                            "enabled": false
+                        },
+                        "DailyStaminaSweepTicketSufficient": {
+                            "enabled": false
+                        },
                         "DailyStaminaClickSweepMax": {
                             "enabled": false
                         },
@@ -573,7 +585,8 @@
                         }
                     }
                 }
-            ]
+            ],
+            "description": "勾选后先读取自动扫荡设置第一排扫荡券数量；低于20或无法可靠识别时，点击设置页X关闭扫荡并改为出征。"
         },
         "扫荡不足时手动补刷": {
             "type": "switch",

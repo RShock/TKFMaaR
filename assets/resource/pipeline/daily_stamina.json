@@ -189,7 +189,7 @@
             }
         },
         "focus": {
-            "Node.Action.Starting": "未勾选使用扫荡券，本次使用普通战斗推图。"
+            "Node.Action.Starting": "本次使用出征（普通战斗）推图；未勾选扫荡券或扫荡券不足时都走此分支。"
         }
     },
     "DailyStaminaRefillWithPotionWhenLow": {
@@ -362,13 +362,113 @@
             }
         },
         "next": [
+            "DailyStaminaSweepTicketFallback",
+            "DailyStaminaSweepTicketSufficient"
+        ],
+        "timeout": 12000,
+        "on_error": [
+            "DailyStaminaSweepTicketFailure"
+        ]
+    },
+    "DailyStaminaSweepTicketFallback": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyStaminaSweepTicketFallbackState",
+                    "__DailyStaminaSweepTicketClose"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "扫荡券低于20或无法可靠识别，跳过自动扫荡；点击当前设置页的X关闭后改为出征。"
+        },
+        "pre_wait_freezes": 300,
+        "post_delay": 300,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyStaminaNormalBattle"
+        ],
+        "timeout": 12000,
+        "on_error": [
+            "DailyStaminaSweepTicketFailure"
+        ]
+    },
+    "DailyStaminaSweepTicketSufficient": {
+        "enabled": false,
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyStaminaSweepTicketState",
+                "custom_recognition_param": {
+                    "mode": "sufficient",
+                    "min_tickets": 20,
+                    "roi": [
+                        430,
+                        605,
+                        110,
+                        70
+                    ]
+                }
+            }
+        },
+        "next": [
             "DailyStaminaClickSweepMax"
         ],
         "timeout": 12000,
         "on_error": [
-            "DailyStaminaManualStart",
-            "DailyStaminaReturnMainFromStageDetail"
+            "DailyStaminaSweepTicketFailure"
         ]
+    },
+    "DailyStaminaSweepTicketFailure": {
+        "next": [
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1000,
+        "focus": {
+            "Node.Action.Starting": "扫荡券判定或低券X关闭未完成，停止在自动扫荡设置页盲目点击，交给统一异常恢复。"
+        }
+    },
+    "__DailyStaminaSweepTicketFallbackState": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyStaminaSweepTicketState",
+                "custom_recognition_param": {
+                    "mode": "fallback",
+                    "min_tickets": 20,
+                    "roi": [
+                        430,
+                        605,
+                        110,
+                        70
+                    ]
+                }
+            }
+        }
+    },
+    "__DailyStaminaSweepTicketClose": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/SettingsClose720.png",
+                "roi": [
+                    300,
+                    870,
+                    120,
+                    120
+                ],
+                "threshold": 0.8
+            }
+        }
     },
     "DailyStaminaClickSweepMax": {
         "enabled": false,

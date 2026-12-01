@@ -288,7 +288,18 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             overrides["CustomStageScoreSweepReturn"] = new JObject { ["enabled"] = true };
             PrependRoute(context, overrides, "DailyStaminaWaitBattleResult", "CustomStageScoreBattleReturn");
             overrides["DailyStaminaStageDetailAfterSweep"] = new JObject { ["next"] = new JArray("CustomStageScoreSweepReturn") };
-            overrides["DailyStaminaSweepDialog"] = new JObject { ["next"] = new JArray("DailyStaminaStartSweep") };
+            overrides["DailyStaminaSweepDialog"] = new JObject
+            {
+                ["next"] = new JArray("DailyStaminaSweepTicketFallback", "DailyStaminaSweepTicketSufficient")
+            };
+            overrides["DailyStaminaSweepTicketFallback"] = new JObject { ["enabled"] = true };
+            // Score-protected sweeps retain the ticket-count guard but skip MAX because
+            // the custom-stage flow has already chosen its bounded sweep count.
+            overrides["DailyStaminaSweepTicketSufficient"] = new JObject
+            {
+                ["enabled"] = true,
+                ["next"] = new JArray("DailyStaminaStartSweep")
+            };
             overrides["DailyStaminaStartSweep"] = new JObject
             {
                 ["recognition"] = new JObject
