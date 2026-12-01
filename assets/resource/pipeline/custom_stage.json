@@ -81,6 +81,25 @@
         },
         "next": ["CustomStageScoreSelect"]
     },
+    "CustomStageRandomSearchBatch": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CustomStageListPage"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmCustomStage",
+                "custom_action_param": {
+                    "mode": "random_search"
+                }
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "next": ["CustomStageScoreSelect"],
+        "max_hit": 24,
+        "on_error": ["CustomStageStageNotFound"]
+    },
     "CustomStageScoreSelect": {
         "next": [
             "[JumpBack]CommonWaitLoading",

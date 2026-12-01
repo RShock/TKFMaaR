@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,10 +38,26 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     private const string ServiceKey = "TKFMaa.CustomStage.UI";
     private static readonly string[] StageSearchNodes =
     {
-        "CustomStageOpenTarget",
+        "CustomStageOpenTarget", "CustomStageRandomSearchBatch",
         "CustomStageSearchRightFirst", "CustomStageSearchDownFirst", "CustomStageSearchLeft",
         "CustomStageSearchUp", "CustomStageSearchRightAgain", "CustomStageSearchDownAgain"
     };
+    private const int RandomSearchSwipeDurationMs = 700;
+    private const int RandomSearchSwipeIntervalMs = 350;
+    private static readonly (int BeginX, int BeginY, int EndX, int EndY)[] RandomSearchSwipes =
+    {
+        (545, 640, 175, 640), (545, 640, 175, 640),
+        (360, 940, 360, 570), (360, 940, 360, 570), (360, 940, 360, 570),
+        (360, 940, 360, 570), (360, 940, 360, 570), (360, 940, 360, 570),
+        (175, 640, 545, 640), (175, 640, 545, 640),
+        (360, 570, 360, 940), (360, 570, 360, 940), (360, 570, 360, 940),
+        (360, 570, 360, 940), (360, 570, 360, 940), (360, 570, 360, 940),
+        (545, 640, 175, 640), (545, 640, 175, 640),
+        (360, 940, 360, 570), (360, 940, 360, 570), (360, 940, 360, 570),
+        (360, 940, 360, 570), (360, 940, 360, 570), (360, 940, 360, 570)
+    };
+    private static readonly ConditionalWeakTable<IMaaTasker, RandomSearchState> RandomSearchStates =
+        new ConditionalWeakTable<IMaaTasker, RandomSearchState>();
 
     public TkfmCustomStage()
     {
@@ -59,6 +76,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         {
             if (context.IsCancellationRequested) return false;
             var parameters = JObject.Parse(string.IsNullOrWhiteSpace(args.ActionParam) ? "{}" : args.ActionParam);
+            if ((string)parameters["mode"] == "random_search") return RunRandomSearchBatch(context, processor);
             if ((string)parameters["mode"] == "direct") return RunDirectBattle(context, processor);
             if ((string)parameters["mode"] == "score") return CheckActivityScore(context, processor, (string)parameters["phase"]);
             if ((string)parameters["mode"] == "score_direct")
@@ -100,6 +118,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             bool randomStage = string.IsNullOrWhiteSpace(stage);
             if (randomStage && !SupportsStageCost(cost))
                 throw new InvalidOperationException(UnsupportedStageCostMessage(cost));
+            if (randomStage) ResetRandomSearchState(context);
             var listPage = randomStage
                 ? new JObject
                 {
@@ -150,11 +169,23 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             };
             if (randomStage)
             {
+                overrides["CustomStageScoreResumeList"] = new JObject
+                {
+                    ["next"] = new JArray("CustomStageRandomSearchBatch")
+                };
+                overrides["CustomStageScoreSelect"] = new JObject
+                {
+                    ["next"] = new JArray(
+                        "[JumpBack]CommonWaitLoading",
+                        "CustomStageOpenTarget",
+                        "CustomStageRandomSearchBatch"),
+                    ["timeout"] = 60000
+                };
                 overrides["CustomStageStageNotFound"] = new JObject
                 {
                     ["focus"] = new JObject
                     {
-                        ["Node.Recognition.Succeeded"] = $"自定义关卡：已完成六段顺时针搜索，未找到可选中的 {cost} 体力关卡。"
+                        ["Node.Recognition.Succeeded"] = $"自定义关卡：已完成24次随机截断搜索，未找到可选中的 {cost} 体力关卡。"
                     }
                 };
             }
@@ -168,7 +199,10 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 overrides[name] = staminaNode;
             }
             string selection = randomStage ? $"寻找 {cost} 体力关卡" : "寻找关卡截图";
-            processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”。{selection}，未命中时按右2、下6、左2、上6、右2、下6搜索。",
+            string searchMode = randomStage
+                ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
+                : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
+            processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”。{selection}，{searchMode}。",
                 changeColor: false);
             var result = context.RunTask("CustomStageWithRecovery", overrides.ToString(Formatting.None));
             return !context.IsCancellationRequested && result?.Status == MaaJobStatus.Succeeded;
@@ -277,6 +311,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             // Each subsequent selection starts with the current screen and gets a fresh search budget.
             foreach (string node in StageSearchNodes)
                 if (context.GetHitCount(node, out var hits) && hits > 0 && !context.ClearHitCount(node)) return false;
+            ResetRandomSearchState(context);
         }
         return context.OverridePipeline(overrides.ToString(Formatting.None));
     }
@@ -309,6 +344,76 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         }
         var values = grouped.Count > 0 ? grouped : plain;
         return values.Count == 1 ? values[0] : null;
+    }
+
+    private static bool RunRandomSearchBatch(IMaaContext context, MaaProcessor processor)
+    {
+        var controller = context.Tasker.Controller;
+        if (controller == null) return false;
+        var state = GetRandomSearchState(context);
+        if (state.NextIndex >= RandomSearchSwipes.Length)
+        {
+            processor.AddLog("[自定义关卡] 24次随机截断搜索已全部执行，当前画面仍未找到目标。", "OrangeRed");
+            return false;
+        }
+
+        int start = state.NextIndex;
+        int count = state.Random.Next(1, RandomSearchSwipes.Length - start + 1);
+        int end = start + count;
+        processor.AddLog(
+            $"[自定义关卡] 本轮随机截断：执行第{start + 1}至第{end}次滑动（共{count}次），完成后立即识别目标。",
+            changeColor: false);
+
+        int width = 720;
+        int height = 1280;
+        using (var image = new MaaImageBuffer())
+            if (controller.GetCachedImage(image) && image.Width > 0 && image.Height > 0)
+            {
+                width = image.Width;
+                height = image.Height;
+            }
+
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        for (int index = state.NextIndex; index < end; index++)
+        {
+            if (SearchCancelled(context, processor)) return false;
+            var step = RandomSearchSwipes[index];
+            int beginX = step.BeginX * width / 720;
+            int beginY = step.BeginY * height / 1280;
+            int endX = step.EndX * width / 720;
+            int endY = step.EndY * height / 1280;
+            if (controller.Swipe(beginX, beginY, endX, endY, RandomSearchSwipeDurationMs, 0, 1).Wait()
+                != MaaJobStatus.Succeeded)
+            {
+                processor.AddLog($"[自定义关卡] 第{index + 1}次随机截断搜索滑动失败。", "OrangeRed");
+                return false;
+            }
+            state.NextIndex = index + 1;
+            try { Task.Delay(RandomSearchSwipeIntervalMs, token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { return false; }
+        }
+
+        if (controller.Screencap().Wait() != MaaJobStatus.Succeeded) return false;
+        processor.AddLog($"[自定义关卡] 第{end}次滑动结束，开始识别当前画面。", changeColor: false);
+        return true;
+    }
+
+    private static bool SearchCancelled(IMaaContext context, MaaProcessor processor) =>
+        context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
+
+    private sealed class RandomSearchState
+    {
+        internal int NextIndex { get; set; }
+        internal Random Random { get; } = new Random(Guid.NewGuid().GetHashCode());
+    }
+
+    private static RandomSearchState GetRandomSearchState(IMaaContext context) =>
+        RandomSearchStates.GetValue(context.Tasker, _ => new RandomSearchState());
+
+    private static void ResetRandomSearchState(IMaaContext context)
+    {
+        RandomSearchStates.Remove(context.Tasker);
+        RandomSearchStates.Add(context.Tasker, new RandomSearchState());
     }
 
     private static bool RunDirectBattle(IMaaContext context, MaaProcessor processor)
