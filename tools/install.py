@@ -13,7 +13,7 @@ except ModuleNotFoundError as e:
     ) from e
 
 from configure import configure_ocr_model
-from install_first_run import install_first_run
+from install_startup import install_startup
 
 
 working_dir = Path(__file__).parent.parent.resolve()
@@ -159,7 +159,7 @@ def install_chores():
         install_path,
     )
     if os_name != "android":
-        install_first_run(install_path, working_dir / "build" / "first-run-hook" / "TkfmFirstRun.dll")
+        install_startup(install_path, working_dir / "build" / "startup-hook" / "TkfmStartup.dll")
 
 
 def install_agent():

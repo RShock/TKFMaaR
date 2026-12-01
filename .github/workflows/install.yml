@@ -26,7 +26,7 @@ on:
       - "maatools.config.mts"
       - ".python-version"
       - "**.py"
-      - "tools/first_run/**"
+      - "tools/startup/**"
   pull_request:
     branches:
       - "**"
@@ -38,7 +38,7 @@ on:
       - "maatools.config.mts"
       - ".python-version"
       - "**.py"
-      - "tools/first_run/**"
+      - "tools/startup/**"
   workflow_dispatch:
 
 jobs:
@@ -130,10 +130,7 @@ jobs:
             python_target: aarch64-unknown-linux-gnu
             python_site_packages: install/python/lib/python3.12/site-packages
             python_executable: install/python/bin/python3
-          - os: android
-            arch: x86_64
-          - os: android
-            arch: aarch64
+
       fail-fast: false
 
     steps:
@@ -186,9 +183,9 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build desktop user data startup hook
+      - name: Build desktop startup hook
         if: matrix.os != 'android'
-        run: dotnet build tools/first_run/TkfmFirstRun.csproj --configuration Release --output build/first-run-hook --nologo
+        run: dotnet build tools/startup/TkfmStartup.csproj --configuration Release --output build/startup-hook --nologo
 
       - name: Clean up MFAAvalonia archive
         if: matrix.os != 'android'
