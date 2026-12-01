@@ -18,6 +18,7 @@ from common import param_mode
 
 PREFIX = "__DailyCharacterUpgrade"
 PAGE_BOX = (0, 0, 720, 1280)
+BONUS_FALLBACK_DELAY = 3.0
 
 
 @dataclass
@@ -26,6 +27,11 @@ class UpgradeSession:
     confirmed: int = 0
     pending: dict | None = None
     filter_reset: bool = False
+    prefer_bonus: bool = False
+    bonus_ready: bool = False
+    bonus_fallback: bool = False
+    fallback_attempted: bool = False
+    filtered_at: float = 0
     filtered: bool = False
     card_selected: bool = False
     panel_cleared: bool = False
@@ -76,6 +82,31 @@ def _panel(context, image):
 
 def _overview(context, image):
     return _find(context, image, "OverviewInfo") and _find(context, image, "OverviewUpgrade")
+
+
+def _bonus_controls(context, image):
+    label = _find(context, image, "BonusLabel")
+    if not label:
+        return None
+    _, y, _, _ = (int(value) for value in label.box)
+    row = (245, max(120, y + 8), 230, 120)
+    on = _find(context, image, "BonusOn", row)
+    off = _find(context, image, "BonusOff", row)
+    if bool(on) == bool(off):
+        return None
+    return on or off, bool(on)
+
+
+def _start_bonus_fallback(session, reason):
+    if not session.prefer_bonus or session.fallback_attempted:
+        return False
+    session.fallback_attempted = True
+    session.bonus_fallback = True
+    session.bonus_ready = False
+    session.filter_reset = True
+    session.filtered = False
+    print(f"[领奖前强化] {reason}；重开筛选，保留未满Max并关闭加成筛选。", flush=True)
+    return True
 
 
 def _snapshot(context, image):
@@ -141,6 +172,26 @@ def _locate(context, image, session, mode):
     if session.pending or _finished(session):
         return None, detail
 
+    if mode in {"bonus_filter", "bonus_scroll_up", "bonus_confirm"}:
+        if not _find(context, image, "FilterTitle") or not session.filter_reset:
+            return None, detail
+        initial_bonus = session.prefer_bonus and not session.fallback_attempted and not session.bonus_ready
+        needs_bonus_toggle = session.bonus_fallback or initial_bonus
+        if mode == "bonus_confirm":
+            button = _find(context, image, "FilterConfirm") if session.bonus_fallback and session.bonus_ready else None
+            return (button.box if button else None), detail
+        if not needs_bonus_toggle:
+            return None, detail
+        controls = _bonus_controls(context, image)
+        if mode == "bonus_scroll_up":
+            return (PAGE_BOX if not controls else None), detail
+        if not controls:
+            return None, detail
+        button, toggle_on = controls
+        target_on = not session.bonus_fallback
+        detail.update({"toggle_on": toggle_on, "target_on": target_on})
+        return button.box, detail
+
     if mode in {"reset_filter", "confirm_filter", "cycle_filter", "scroll_filter"}:
         if not _find(context, image, "FilterTitle"):
             return None, detail
@@ -165,14 +216,36 @@ def _locate(context, image, session, mode):
         return None, detail
 
     if mode in {"open_filter", "select_card", "open_upgrade"}:
-        if not _overview(context, image):
-            return None, detail
-        if mode == "open_filter" and not session.filtered:
-            star = _find(context, image, "FavoriteStar")
+        star = _find(context, image, "FavoriteStar")
+        if mode == "open_filter" and (not session.filtered or session.bonus_fallback):
+            # The empty result page has no card or selected-character star, but
+            # the right-side filter arrow remains. Reopen the panel on the same
+            # page instead of navigating home and trying to reconstruct it.
+            if session.bonus_fallback and _find(context, image, "EmptyFilter"):
+                entry = _find(context, image, "FilterEntry")
+                if entry:
+                    detail["navigation"] = "empty_filter_reopen"
+                    return entry.box, detail
+                detail["reason"] = "empty_filter_entry_not_found"
+                return None, detail
+            if not _overview(context, image):
+                return None, detail
+            if _find(context, image, "FilterTitle"):
+                return None, detail
             if star:
                 x, y, width, height = (int(value) for value in star.box)
                 return (x + width + 17, y - 1, 110, height + 2), detail
         if mode == "select_card" and session.filtered and not session.card_selected:
+            # Never read cards through an open filter. The empty-result phrase
+            # is a positive signal and does not rely on OCR guessing from a
+            # blank character area.
+            if _find(context, image, "FilterTitle"):
+                return None, detail
+            if session.prefer_bonus and _find(context, image, "EmptyFilter"):
+                _start_bonus_fallback(session, "识别到“当前筛选条件没有任何对应持有角色”")
+                return None, detail
+            if not star and not _overview(context, image):
+                return None, detail
             cards = context.run_recognition(PREFIX + "CardLevels", image)
             candidates = []
             for item in cards.filtered_results if cards and cards.hit else []:
@@ -186,6 +259,13 @@ def _locate(context, image, session, mode):
                 x, y, height, text = min(candidates)
                 detail["card_level_text"] = text
                 return (x - 5, y + height - 322, 110, 322), detail
+            if (
+                session.prefer_bonus and session.filtered_at > 0
+                and time.monotonic() - session.filtered_at >= BONUS_FALLBACK_DELAY
+            ):
+                _start_bonus_fallback(session, "加成角色与未满Max双重筛选约3秒未找到完整角色卡")
+        if not _overview(context, image):
+            return None, detail
         if mode == "open_upgrade" and session.card_selected:
             button = _find(context, image, "OverviewUpgrade")
             return (button.box if button else None), detail
@@ -267,8 +347,13 @@ class DailyCharacterUpgradeState(CustomRecognition):
 class DailyCharacterUpgradeInitialize(CustomAction):
     def run(self, context, argv):
         try:
-            _SESSIONS[context.tasker.controller.uuid] = UpgradeSession()
+            config = context.get_node_data("DailyCharacterUpgradeConfigPreferBonus") or {}
+            attach = config.get("attach") if isinstance(config, dict) else {}
+            prefer_bonus = isinstance(attach, dict) and attach.get("prefer_bonus") is True
+            _SESSIONS[context.tasker.controller.uuid] = UpgradeSession(prefer_bonus=prefer_bonus)
             print("[领奖前强化] 本轮最多强化两次，每次只用最左侧最低级药水1瓶；完成后继续原领奖流程。", flush=True)
+            if prefer_bonus:
+                print("[领奖前强化] 优先加成角色已开启：先筛选“仅显示加成角色 + 未满Max”；无角色时保留未满Max并关闭加成筛选。", flush=True)
             return True
         except Exception as error:
             print(f"[领奖前强化] 初始化失败：{error}", flush=True)
@@ -315,6 +400,11 @@ class DailyCharacterUpgradeAction(CustomAction):
                 print(f"[领奖前强化] 第{session.issued}/2次提交：{detail['snapshot']['title']}，最低级药水1瓶，+200exp；等待实际扣除。", flush=True)
             if mode == "select_potion":
                 session.last_selection = time.monotonic()
+            if mode == "bonus_filter" and detail.get("toggle_on") == detail.get("target_on"):
+                session.bonus_ready = True
+                state = "开启" if detail.get("target_on") else "关闭"
+                print(f"[领奖前强化] 加成角色筛选已为{state}状态，无需重复点击。", flush=True)
+                return True
             # A nested Custom action created by run_action has no recognition ID.
             # Send the recognized center to native Click instead of invoking a
             # second Python callback that the SDK rejects with reco_id=0.
@@ -328,8 +418,23 @@ class DailyCharacterUpgradeAction(CustomAction):
                 return False
             if mode == "reset_filter":
                 session.filter_reset = True
+                session.filtered = False
+                session.bonus_ready = False
+                session.filtered_at = 0
             elif mode == "confirm_filter":
                 session.filtered = True
+                session.filtered_at = time.monotonic()
+                if session.prefer_bonus:
+                    print("[领奖前强化] 已应用“仅显示加成角色 + 未满Max”筛选。", flush=True)
+            elif mode == "bonus_filter":
+                session.bonus_ready = True
+                state = "开启" if detail.get("target_on") else "关闭"
+                print(f"[领奖前强化] 已{state}加成角色筛选。", flush=True)
+            elif mode == "bonus_confirm":
+                session.filtered = True
+                session.bonus_fallback = False
+                session.filtered_at = time.monotonic()
+                print("[领奖前强化] 已关闭加成角色筛选并确认，保留未满Max。", flush=True)
             elif mode == "select_card":
                 session.card_selected = True
                 print(f"[领奖前强化] 已定位完整角色卡：{detail['card_level_text']}，准备进入升级。", flush=True)
@@ -338,8 +443,15 @@ class DailyCharacterUpgradeAction(CustomAction):
             elif mode == "open_characters":
                 # A game restart or external navigation can discard the filter.
                 # Rebuild navigation permission while keeping consumption limits.
-                session.filter_reset = False
+                # During an empty-filter fallback, preserve the pending bonus-off
+                # stage and the existing filter-reset permission so re-entry does
+                # not switch the bonus condition back on.
+                session.filter_reset = bool(session.bonus_fallback)
                 session.filtered = False
+                session.bonus_ready = False
+                if not session.bonus_fallback:
+                    session.fallback_attempted = False
+                session.filtered_at = 0
                 session.card_selected = False
                 session.panel_cleared = False
             return True

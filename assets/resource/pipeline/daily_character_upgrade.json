@@ -1,4 +1,9 @@
 {
+    "DailyCharacterUpgradeConfigPreferBonus": {
+        "attach": {
+            "prefer_bonus": false
+        }
+    },
     "DailyCharacterUpgradeRequired": {
         "recognition": {
             "type": "Custom",
@@ -32,6 +37,9 @@
             "DailyCharacterUpgradeSelectPotion",
             "DailyCharacterUpgradeLeaveUnselectedPanel",
             "DailyCharacterUpgradeResetFilter",
+            "DailyCharacterUpgradeFallbackBonusConfirm",
+            "DailyCharacterUpgradeBonusFilter",
+            "DailyCharacterUpgradeScrollBonusUp",
             "DailyCharacterUpgradeConfirmFilter",
             "DailyCharacterUpgradeCycleFilter",
             "DailyCharacterUpgradeScrollFilter",
@@ -432,6 +440,115 @@
             "DailyCharacterUpgradeRetryDispatch"
         ]
     },
+    "DailyCharacterUpgradeBonusFilter": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "bonus_filter"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyCharacterUpgradeAction",
+                "custom_action_param": {
+                    "mode": "bonus_filter"
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "next": [
+            "DailyCharacterUpgradeDispatch"
+        ],
+        "max_hit": 4,
+        "on_error": [
+            "DailyCharacterUpgradeRetryDispatch"
+        ]
+    },
+    "DailyCharacterUpgradeFallbackBonusConfirm": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "bonus_confirm"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyCharacterUpgradeAction",
+                "custom_action_param": {
+                    "mode": "bonus_confirm"
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "next": [
+            "DailyCharacterUpgradeDispatch"
+        ],
+        "max_hit": 2,
+        "on_error": [
+            "DailyCharacterUpgradeRetryDispatch"
+        ]
+    },
+    "DailyCharacterUpgradeScrollBonusUp": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "bonus_scroll_up"
+                }
+            }
+        },
+        "action": {
+            "type": "Swipe",
+            "param": {
+                "begin": [
+                    600,
+                    300
+                ],
+                "end": [
+                    600,
+                    980
+                ],
+                "duration": 600
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [
+                95,
+                140,
+                520,
+                900
+            ],
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "next": [
+            "DailyCharacterUpgradeDispatch"
+        ],
+        "max_hit": 4,
+        "on_error": [
+            "DailyCharacterUpgradeRetryDispatch"
+        ]
+    },
     "DailyCharacterUpgradeResetFilter": {
         "recognition": {
             "type": "Custom",
@@ -794,6 +911,23 @@
             }
         }
     },
+    "__DailyCharacterUpgradeFilterEntry": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "DailyCharacterUpgrade/FilterEntry720.png"
+                ],
+                "roi": [
+                    540,
+                    610,
+                    170,
+                    130
+                ],
+                "threshold": 0.85
+            }
+        }
+    },
     "__DailyCharacterUpgradeOverviewInfo": {
         "recognition": {
             "type": "TemplateMatch",
@@ -825,6 +959,57 @@
                     60
                 ],
                 "threshold": 0.9
+            }
+        }
+    },
+    "__DailyCharacterUpgradeBonusLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "DailyCharacterUpgrade/BonusLabel720.png"
+                ],
+                "roi": [
+                    60,
+                    120,
+                    600,
+                    930
+                ],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__DailyCharacterUpgradeBonusOn": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "DailyCharacterUpgrade/BonusOn720.png"
+                ],
+                "roi": [
+                    245,
+                    120,
+                    230,
+                    930
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyCharacterUpgradeBonusOff": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "DailyCharacterUpgrade/BonusOff720.png"
+                ],
+                "roi": [
+                    245,
+                    120,
+                    230,
+                    930
+                ],
+                "threshold": 0.88
             }
         }
     },
@@ -1063,6 +1248,24 @@
                     85
                 ],
                 "threshold": 0.9
+            }
+        }
+    },
+    "__DailyCharacterUpgradeEmptyFilter": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    150,
+                    810,
+                    550,
+                    90
+                ],
+                "expected": [
+                    "没有任何"
+                ],
+                "threshold": 0.3,
+                "only_rec": true
             }
         }
     },
