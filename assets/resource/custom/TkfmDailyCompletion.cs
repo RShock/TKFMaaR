@@ -125,10 +125,20 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(serialized)));
     }
 
+    private static string AccountHistoryKey(MaaProcessor processor, string taskKey)
+    {
+        var activeAccount = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveAccount") as Func<MaaProcessor, string>;
+        var id = activeAccount?.Invoke(processor);
+        return id == null ? taskKey : $"account:{id}:{taskKey}";
+    }
+
+    private static bool AccountSwitchSelected(MaaProcessor processor) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.IsSelected") as Func<MaaProcessor, bool>)?.Invoke(processor) == true;
+
     private List<DragItemViewModel> RemainingForToday(MaaProcessor processor)
     {
         var pending = new List<DragItemViewModel>();
-        if (TaskListBusy() || processor.ViewModel is not { } vm || processor.IsClosed || processor.IsConnecting
+        if (TaskListBusy() || AccountSwitchSelected(processor) || processor.ViewModel is not { } vm || processor.IsClosed || processor.IsConnecting
             || processor.IsTaskRunActive || processor.TaskQueue.Count != 0 || processor.MaaTasker?.IsRunning == true
             || vm.IsRunning || !vm.ToggleEnable) return pending;
 
@@ -276,6 +286,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     {
         try
         {
+            key = AccountHistoryKey(processor, key);
             var record = RecordFor(processor);
             var now = DateTimeOffset.Now;
             var entry = MakeRecord(state, now);

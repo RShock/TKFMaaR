@@ -28,6 +28,7 @@ flowchart TD
 | 功能     | 入口节点                  | 风险 | 文档                                |
 | -------- | ------------------------- | ---- | ----------------------------------- |
 | 启动游戏 | `GameLoginStart` / `GameLoginLaunch` | 低 | [启动游戏](game_login.md) |
+| 切换账号 | `AccountSwitchStart` | 高 | [切换账号](account_switch.md)，仅工口服；可勾选本次账号，块块自动拖到正中，对勾确认后登录并最多尝试 10 次 |
 | 商城购买 | `DailyShopStart`          | 高   | [商城购买](daily_shop.md)           |
 | 领取体力 | `DailyFriendStaminaStart` | 低   | [领取体力](daily_friend_stamina.md) |
 | 炼金订单 | `DailyAlchemyOrdersStart` | 中   | [炼金订单](daily_alchemy_orders.md) |

@@ -177,7 +177,10 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         {
             processor.AddLog("[自定义关卡] " + ex.Message + "。未能完成关卡任务。", "OrangeRed");
             // Configuration errors are caught before recovery, so missing images never restart the game.
-            if (!processor.InstanceConfiguration.GetValue(ConfigurationKeys.ContinueRunningWhenError, false)) processor.TaskQueue.Clear();
+            var activeAccount = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveAccount") as Func<MaaProcessor, string>;
+            if (activeAccount?.Invoke(processor) == null
+                && !processor.InstanceConfiguration.GetValue(ConfigurationKeys.ContinueRunningWhenError, false))
+                processor.TaskQueue.Clear();
             return false;
         }
     }

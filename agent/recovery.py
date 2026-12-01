@@ -89,9 +89,11 @@ class TkfmRecoveryLoginBookkeeping(CustomAction):
                 print(f"[异常恢复] 接管登录，第{attempt}/{LOGIN_RECOVERY_LIMIT}次，"
                       f"本次最多{LOGIN_RECOVERY_SECONDS}秒；保留当前任务及资源账目。", flush=True)
                 return True
-            if mode == "finish":
+            if mode in ("finish", "finish_member"):
                 deadline = _LOGIN_DEADLINES.get(key)
-                if deadline is None or time.monotonic() >= deadline:
+                # The member action has its own wait for manual verification and
+                # homepage confirmation. Only its successful route enters finish_member.
+                if deadline is None or (mode == "finish" and time.monotonic() >= deadline):
                     return False
                 _LOGIN_DEADLINES.pop(key, None)
                 evidence = _RESTORED_RECRUITMENT_PENDING.get(key)

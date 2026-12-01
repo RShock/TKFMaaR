@@ -26,6 +26,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     internal const string FailureBehaviorKey = "TkfmFailureBehavior";
     internal const string RestartBehavior = "restart";
     internal const string PauseBehavior = "pause";
+    private const string MemberLoginObserved = "TkfmRecoveryMemberLoginObserved";
+    private const string MemberLogin = "TkfmRecoveryMemberLogin";
+    private const string MemberLoginSucceeded = "TkfmRecoveryMemberLoginSucceeded";
     private static readonly ConcurrentDictionary<IMaaTasker, byte> Running =
         new ConcurrentDictionary<IMaaTasker, byte>();
 
@@ -63,8 +66,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // Read policy once per module. Runtime edits apply to later modules;
             // retries and a paused current module retain the same policy and quotas.
             failureBehavior = GetFailureBehavior(processor);
+            bool accountQueue = !string.IsNullOrEmpty(ActiveAccountId(processor));
             bool restartOnFailure = failureBehavior == RestartBehavior;
-            continueAfterFailure = processor.InstanceConfiguration.GetValue(
+            continueAfterFailure = accountQueue || processor.InstanceConfiguration.GetValue(
                 ConfigurationKeys.ContinueRunningWhenError, false);
             string entry = (string)param["entry"];
             string label = (string)param["label"] ?? args.NodeName;
@@ -80,6 +84,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // JumpBack retains the existing pipeline stack and business bookkeeping.
             foreach (string popup in new[] { "TkfmRecoveryWebPageUnavailable", "TkfmRecoveryWebPageUnavailablePriority",
                 "TkfmRecoveryLoginBegin", "TkfmRecoveryResumeLogin", "TkfmRecoveryLoginSucceeded",
+                MemberLogin, MemberLoginSucceeded,
                 "TkfmRecoveryLoginTapTitle", "TkfmRecoveryLoginCancelExit", "TkfmRecoveryLoginNetworkConfirm",
                 "TkfmRecoveryLoginAdvertisement", "TkfmRecoveryLoginAnnouncement",
                 "TkfmRecoveryLoginEventSignIn", "TkfmRecoveryLoginMonthlyCard",
@@ -91,7 +96,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 "GameLoginExistingGiftFallback" })
                 if (context.GetHitCount(popup, out var popupCount) && popupCount > 0 && !context.ClearHitCount(popup))
                     throw new InvalidOperationException("无法初始化弹窗恢复额度：" + popup);
-            if (!context.OverridePipeline(PopupRecoveryOverride(context, homeRetryPrefix).ToString(Formatting.None)))
+            if (!context.OverridePipeline(PopupRecoveryOverride(context, processor, homeRetryPrefix).ToString(Formatting.None)))
                 throw new InvalidOperationException("无法安装通用弹窗恢复分支");
             // One-time module preparation is outside both recovery attempts.
             // In particular, daily ticket reservations survive a game restart.
@@ -108,6 +113,11 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 return !Cancelled(context, processor);
             if (Cancelled(context, processor)) return false;
             RecordFailure(context, label + "首次执行失败");
+            if (accountQueue) return false; // The outer queue advances after in-place recovery has failed.
+            if (IncompleteMemberLogin(context))
+                return failureBehavior == PauseBehavior
+                    ? PauseForFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure)
+                    : FinishFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure);
             if (!string.IsNullOrWhiteSpace(nonRetryableHit)
                 && context.GetHitCount(nonRetryableHit, out var nonRetryableHits)
                 && nonRetryableHits > previousNonRetryableHits)
@@ -169,6 +179,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         }
         catch (Exception ex)
         {
+            if (processor != null && !string.IsNullOrEmpty(ActiveAccountId(processor))) return false;
             if (processor == null)
             {
                 LoggerHelper.Error("TKFMaa 异常恢复：" + ex.Message);
@@ -191,6 +202,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     private static void RecordFailure(IMaaContext context, string reason)
     {
         LoggerHelper.Error("TKFMaa 任务故障：" + reason);
+        // The cached frame can contain the email or the password visibility control.
+        if (IncompleteMemberLogin(context)) return;
         try
         {
             // Reuse the most recent task frame before recovery leaves the failure screen.
@@ -266,6 +279,25 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         return errors + priority;
     }
 
+    private static bool IncompleteMemberLogin(IMaaContext context) =>
+        context.GetHitCount(MemberLogin, out var attempted) && attempted > 0
+        && (!context.GetHitCount(MemberLoginSucceeded, out var completed) || completed == 0);
+
+    private static JObject MemberLoginOverride(MaaProcessor processor)
+    {
+        var canRecover = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.CanRecoverMemberLogin")
+            as Func<MaaProcessor, bool>;
+        bool enabled = canRecover?.Invoke(processor) == true;
+        return new JObject
+        {
+            [MemberLoginObserved] = new JObject { ["enabled"] = enabled },
+            [MemberLogin] = new JObject { ["enabled"] = enabled }
+        };
+    }
+
+    private static string ActiveAccountId(MaaProcessor processor) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveAccount") as Func<MaaProcessor, string>)?.Invoke(processor);
+
     private static string InitializationOverride(MaaProcessor processor, string entry)
     {
         if (entry != "DailyAffairsInitialize") return "{}";
@@ -280,6 +312,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                         ["custom_action_param"] = new JObject
                         {
                             ["instance_id"] = processor.InstanceId,
+                            ["account_id"] = ActiveAccountId(processor),
                             ["config_dir"] = AppPaths.ConfigDirectory,
                             ["logs_dir"] = AppPaths.LogsDirectory
                         }
@@ -300,7 +333,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             var detail = context.RunTask(entry, overrides);
             // A terminal web-error route requests the outer module's one restart.
             // Never mistake ending a nested pipeline for business completion.
-            if (WebPageFaultCount(context) > webFaultsBefore) return false;
+            if (WebPageFaultCount(context) > webFaultsBefore || IncompleteMemberLogin(context)) return false;
             return !Cancelled(context, processor) && detail?.Status == MaaJobStatus.Succeeded;
         }
         catch (Exception ex)
@@ -345,7 +378,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                         {
                             ["required"] = new JArray("__TkfmRecoveryAnyScreen"),
                             ["absent"] = new JArray("CommonMainReady", "CommonWaitLoading",
-                                "TkfmRecoveryLoginTarget", "TkfmRecoveryReturnTitleTarget", "TkfmRecoveryReturnMap", "GameCloseGift",
+                                "TkfmRecoveryLoginTarget", "TkfmRecoveryMemberLoginTarget", "TkfmRecoveryReturnTitleTarget",
+                                "TkfmRecoveryReturnMap", "GameCloseGift",
                                 "GameCloseAnnouncement", "GameCloseEventSignIn", "TkfmRecoveryMonthlyCardTarget")
                         }
                     }
@@ -372,9 +406,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         }
     }
 
-    private static JObject PopupRecoveryOverride(IMaaContext context, string? homeRetryPrefix)
+    private static JObject PopupRecoveryOverride(IMaaContext context, MaaProcessor processor, string? homeRetryPrefix)
     {
-        var overrides = new JObject();
+        var overrides = MemberLoginOverride(processor);
         var observed = new[] {
             "TkfmRecoveryWebPageUnavailablePriority", "TkfmRecoverySessionExpiredPriority",
             "TkfmRecoveryLoginObserved",
@@ -388,6 +422,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // Recovery branches must not recursively recover themselves. Pure recognition
             // helpers have no outgoing flow and are not task failure boundaries.
             if (name.StartsWith("TkfmRecovery", StringComparison.Ordinal)
+                || name.StartsWith("AccountSwitch", StringComparison.Ordinal)
                 || name == "TkfmTaskFailure" || !context.GetNodeData(name, out var raw)) continue;
             nodes[name] = JObject.Parse(raw);
         }
@@ -407,7 +442,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // Ordinary pages and real ads can share the complete back button.
             // GameCloseGift additionally requires the advertisement tabs; generic
             // back navigation is only an unmatched-timeout fallback.
-            var errors = new JArray("TkfmRecoveryWebPageUnavailable",
+            var errors = new JArray("[JumpBack]" + MemberLoginObserved, "TkfmRecoveryWebPageUnavailable",
                 "[JumpBack]TkfmRecoveryLoginObserved",
                 "[JumpBack]TkfmRecoveryReturnTitle",
                 "[JumpBack]TkfmRecoverySessionExpired", "[JumpBack]TkfmRecoveryAnnouncement",
@@ -427,8 +462,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 // Each native recognition round tries business targets, then known
                 // interruptions on the same frame. No hit means another round, not a click.
                 // Remove the old leading priority routes before placing them after business.
-                next = new JArray(next.Where(route => !observed.Contains(RouteName(route)))
-                    .Select(route => route.DeepClone()));
+                next = new JArray(next.Where(route => RouteName(route) != MemberLoginObserved
+                    && !observed.Contains(RouteName(route))).Select(route => route.DeepClone()));
+                next.Insert(0, new JValue("[JumpBack]" + MemberLoginObserved));
                 int insertion = next.Count;
                 for (int i = 0; i < next.Count; i++)
                 {
@@ -500,7 +536,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 overrides[control.Key] = new JObject { ["max_hit"] = used + control.Value };
             }
             bool succeeded = RunAttempt(context, processor, "TkfmRecoveryLoginBegin",
-                new[] { "TkfmRecoveryLoginSucceeded" }, overrides.ToString(Formatting.None));
+                new[] { "TkfmRecoveryLoginSucceeded", MemberLoginSucceeded }, overrides.ToString(Formatting.None));
             if (!succeeded && !Cancelled(context, processor))
                 processor.AddLog("[异常恢复] 登录接管未能确认主页；保留当前任务账目，交回故障策略处理。", "OrangeRed");
             return succeeded;
@@ -589,6 +625,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     {
         try
         {
+            if (!context.OverridePipeline(MemberLoginOverride(processor).ToString(Formatting.None))) return false;
             bool alreadyForeground = OpenGame(processor, "[启动游戏]",
                 processor.CancellationTokenSource?.Token ?? CancellationToken.None);
             if (alreadyForeground && !Cancelled(context, processor)) TryStartupRecovery(context);

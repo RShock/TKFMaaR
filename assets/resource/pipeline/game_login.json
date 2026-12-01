@@ -1,5 +1,9 @@
 {
     "GameLoginStart": {
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "TkfmAccountSwitch", "custom_action_param": {"mode": "startup"}}
+        },
         "next": ["GameLoginStartAttempt"]
     },
     "GameLoginStartAttempt": {
@@ -44,6 +48,7 @@
         },
         "timeout": 360000,
         "next": [
+            "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "TkfmRecoveryWebPageUnavailablePriority",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
             "[JumpBack]TkfmRecoveryReturnTitleObserved",
@@ -556,6 +561,7 @@
         },
         "timeout": 360000,
         "next": [
+            "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "TkfmRecoveryWebPageUnavailablePriority",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
             "[JumpBack]TkfmRecoveryReturnTitleObserved",
@@ -657,6 +663,7 @@
         },
         "timeout": 10000,
         "next": [
+            "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
@@ -860,13 +867,8 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "GameLogin/TitleUtilityIcons720.png",
-                "roi": [
-                    0,
-                    30,
-                    165,
-                    85
-                ],
+                "template": "AccountSwitch/SwitchTitle720.png",
+                "roi": [0, 30, 87, 85],
                 "threshold": 0.85
             }
         }

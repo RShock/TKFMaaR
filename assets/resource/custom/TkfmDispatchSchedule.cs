@@ -107,7 +107,7 @@ public sealed class TkfmDispatchSchedule : IMaaCustomAction
                     j["result"] = completed ? "派遣执行完成" : "派遣失败或被停止，保留现场";
                     if (completed && countdown != null) j["next_due"] = countdown;
                 });
-            else if (completed && countdown != null)
+            else if (completed && countdown != null && !DispatchClock.HasActiveAccount(processor))
             {
                 try { clock.SaveCountdown(processor, new JObject(), new JObject(), countdown, deferUntilCleanup: true); }
                 catch (Exception ex) { processor.AddLog("[自动最速派遣] 未能保存下次派遣时间：" + ex.Message, "OrangeRed"); }
@@ -269,7 +269,11 @@ internal sealed class DispatchClock : IDisposable
     private readonly Dictionary<string, CancellationTokenSource> operations = new Dictionary<string, CancellationTokenSource>();
     private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
     private bool disposed;
-    private const string AutoStart = "定时任务允许自动启动模拟器";
+    private const string PrepareForQueueKey = "TKFMaa.Emulator.PrepareForQueue";
+    private const string AutoStartForQueueKey = "TKFMaa.Emulator.AutoStartForQueue";
+    private readonly Func<MaaProcessor, string, CancellationToken, Task> prepareForQueue;
+    private readonly Func<MaaProcessor, bool> autoStartForQueue;
+    private const string AutoStart = DispatchDevice.AutoStartOption;
     private const string AutoClose = "定时任务执行完毕后关闭模拟器";
     private const string Dispatch = "自动最速派遣";
     private const string DispatchEntry = "DailyDispatchStart";
@@ -307,7 +311,14 @@ internal sealed class DispatchClock : IDisposable
         }
     });
 
-    internal static bool AutoDispatchEnabled(MaaProcessor processor) => Enabled(processor, Dispatch);
+    internal static bool HasActiveAccount(MaaProcessor processor) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveAccount") as Func<MaaProcessor, string>)?.Invoke(processor) != null;
+
+    private static bool AccountSwitchSelected(MaaProcessor processor) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.IsSelected") as Func<MaaProcessor, bool>)?.Invoke(processor) == true;
+
+    internal static bool AutoDispatchEnabled(MaaProcessor processor) =>
+        !HasActiveAccount(processor) && !AccountSwitchSelected(processor) && Enabled(processor, Dispatch);
 
     private static DragItemViewModel DispatchTask(MaaProcessor processor) =>
         processor.ViewModel?.TaskItemViewModels.FirstOrDefault(row => row.InterfaceItem?.Entry == DispatchEntry);
@@ -329,6 +340,15 @@ internal sealed class DispatchClock : IDisposable
 
     internal DispatchClock()
     {
+        prepareForQueue = async (processor, label, token) =>
+        {
+            var device = DispatchDevice.Snapshot(processor);
+            await DispatchDevice.Prepare(processor, device, true, token, label);
+            DispatchDevice.RebindSavedDevice(processor, device, updateSelection: true);
+        };
+        autoStartForQueue = DispatchDevice.AutoStartEnabled;
+        AppDomain.CurrentDomain.SetData(PrepareForQueueKey, prepareForQueue);
+        AppDomain.CurrentDomain.SetData(AutoStartForQueueKey, autoStartForQueue);
         AppDomain.CurrentDomain.SetData("TKFMaa.Dispatch.Schedule.IsBusy",
             (Func<bool>)(() => !disposed && (working.Count > 0 || dailyRuns.Count > 0)));
         Dispatcher.UIThread.Post(() => { if (!disposed) { timer.Tick += Tick; timer.Start(); } });
@@ -478,7 +498,7 @@ internal sealed class DispatchClock : IDisposable
                 {
                     var autoDispatch = Option(processor, Dispatch);
                     if (autoDispatch == null) continue;
-                    if (autoDispatch.Index != 0)
+                    if (!AutoDispatchEnabled(processor))
                     {
                         Change(processor, id, j =>
                         {
@@ -625,7 +645,7 @@ internal sealed class DispatchClock : IDisposable
         if (triggered != now.Date) { pendingDaily.Remove(id); return; }
         if (working.Contains(id) || Busy(processor) || processor.IsConnecting) return;
         var dispatch = Read(processor);
-        if ((string)dispatch?["state"] == "pending" && Enabled(processor, Dispatch)
+        if ((string)dispatch?["state"] == "pending" && AutoDispatchEnabled(processor)
             && DateTimeOffset.Parse((string)dispatch["due"]) <= DateTimeOffset.Now) return;
         pendingDaily.Remove(id);
         var device = DispatchDevice.Snapshot(processor);
@@ -1192,6 +1212,10 @@ internal sealed class DispatchClock : IDisposable
     public void Dispose()
     {
         disposed = true;
+        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(PrepareForQueueKey), prepareForQueue))
+            AppDomain.CurrentDomain.SetData(PrepareForQueueKey, null);
+        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(AutoStartForQueueKey), autoStartForQueue))
+            AppDomain.CurrentDomain.SetData(AutoStartForQueueKey, null);
         foreach (var operation in operations.Values) operation.Cancel();
         Dispatcher.UIThread.Post(() =>
         {
@@ -1213,6 +1237,16 @@ internal sealed class DispatchClock : IDisposable
 
 internal static class DispatchDevice
 {
+    internal const string AutoStartOption = "定时任务允许自动启动模拟器";
+
+    internal static bool AutoStartEnabled(MaaProcessor processor)
+    {
+        var option = processor.ViewModel?.TaskItemViewModels
+            .FirstOrDefault(row => row.InterfaceItem?.Entry == "GameLoginStart")
+            ?.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == AutoStartOption);
+        return option?.Index == 0;
+    }
+
     private static AdbDeviceInfo SavedDevice(MaaProcessor processor) =>
         processor.InstanceConfiguration.GetValue("RememberAdb", true)
         && processor.InstanceConfiguration.TryGetValue<AdbDeviceInfo>("AdbDevice", out var saved,
@@ -1246,18 +1280,34 @@ internal static class DispatchDevice
         return new JObject { ["adb"] = adb, ["serial"] = selected.Serial };
     }
 
-    internal static void RebindSavedDevice(MaaProcessor processor, JObject target)
+    internal static void RebindSavedDevice(MaaProcessor processor, JObject target, bool updateSelection = false)
     {
         CheckTarget(processor, target);
         var active = processor.Config.AdbDevice;
-        if (!string.IsNullOrWhiteSpace(active.AdbSerial)) return;
         var saved = SavedDevice(processor);
-        if (saved == null) throw new InvalidOperationException("已保存的 ADB 设备配置不再可用");
-        active.Name = saved.Name;
-        active.AdbPath = (string)target["adb"];
-        active.AdbSerial = saved.AdbSerial;
-        active.Config = saved.Config;
-        active.Info = saved;
+        if (string.IsNullOrWhiteSpace(active.AdbSerial))
+        {
+            if (saved == null) throw new InvalidOperationException("已保存的 ADB 设备配置不再可用");
+            active.Name = saved.Name;
+            active.AdbPath = (string)target["adb"];
+            active.AdbSerial = saved.AdbSerial;
+            active.Config = saved.Config;
+            active.Info = saved;
+        }
+        if (!updateSelection) return;
+
+        // Normal queue start also validates CurrentDevice. Restore that UI selection
+        // only when it still points at the device recorded by this preparation.
+        var serial = (string)target["serial"];
+        var selection = active.Info;
+        if (selection == null || !string.Equals(selection.AdbSerial, serial, StringComparison.Ordinal))
+            selection = saved != null && string.Equals(saved.AdbSerial, serial, StringComparison.Ordinal) ? saved : null;
+        var viewModel = processor.ViewModel;
+        if (selection == null || viewModel == null) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(processor.ViewModel, viewModel)) viewModel.CurrentDevice = selection;
+        });
     }
 
     internal static void CheckTarget(MaaProcessor processor, JObject target)

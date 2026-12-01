@@ -40,6 +40,7 @@ LOG_ENTRY = re.compile(r"^\[(?P<day>\d{4}-\d{2}-\d{2}) [^\]]+\]\[INF\] ")
 class AffairsSession:
     selected: tuple[str, ...]
     history_path: Path | None = None
+    account_mode: bool = False
     last_sweeps: dict[str, date] = field(default_factory=dict)
     done: dict[str, str] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)
@@ -385,9 +386,23 @@ class DailyAffairsInitialize(CustomAction):
             if not isinstance(params, dict) or not all(params.get(key) for key in ("instance_id", "config_dir", "logs_dir")):
                 raise ValueError("缺少当前实例的扫荡记录位置")
             instance_id = params["instance_id"]
-            key = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()
+            account_id = params.get("account_id")
+            session.account_mode = account_mode = account_id is not None
+            if account_mode and (not isinstance(account_id, str) or re.fullmatch(r"[a-f0-9]{32}", account_id) is None):
+                raise ValueError("账号 ID 格式无效")
+            identity = f"{instance_id}\n{account_id}" if account_mode else instance_id
+            key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
             session.history_path = Path(params["config_dir"]) / "daily-affairs" / f"{key}.json"
-            session.last_sweeps = _read_sweep_history(session.history_path, Path(params["logs_dir"]), instance_id, today)
+            if account_mode:
+                try:
+                    stored = json.loads(session.history_path.read_text(encoding="utf-8"))
+                    if not isinstance(stored, dict):
+                        raise ValueError("扫荡日期记录格式无效")
+                    session.last_sweeps = {kind: date.fromisoformat(stored[kind]) for kind in KINDS if kind in stored}
+                except (FileNotFoundError, ValueError, TypeError):
+                    session.last_sweeps = {}
+            else:
+                session.last_sweeps = _read_sweep_history(session.history_path, Path(params["logs_dir"]), instance_id, today)
         except (OSError, TypeError, ValueError) as error:
             session.handed_off = True
             print(f"[每日政务] 无法读取扫荡日期记录，本轮跳过三个前置扫荡。{error}", flush=True)
@@ -396,7 +411,7 @@ class DailyAffairsInitialize(CustomAction):
         eligible = []
         for kind in selected:
             last = session.last_sweeps.get(kind)
-            if last is not None and today - last < SWEEP_INTERVAL:
+            if not account_mode and last is not None and today - last < SWEEP_INTERVAL:
                 due = last + SWEEP_INTERVAL
                 print(f"[每日政务] {LABELS[kind]}上次耗券日期为 {last:%Y-%m-%d}，最早 {due:%Y-%m-%d} 再扫荡。", flush=True)
             else:
@@ -460,7 +475,8 @@ class DailyAffairsAction(CustomAction):
                     except OSError as error:
                         print(f"[每日政务] {LABELS[kind]}的扫荡日期未能写入。{error}", flush=True)
                 session.done[kind] = reason
-                print(f"[每日政务] {LABELS[kind]}：{reason}。", flush=True)
+                scope = "[每日政务 / 多账号]" if session.account_mode else "[每日政务]"
+                print(f"{scope} {LABELS[kind]}：{reason}。", flush=True)
                 session.pending = None
                 session.opened = None
                 session.return_home = True

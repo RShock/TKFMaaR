@@ -30,10 +30,31 @@ def migrate_daily_affairs_options(config):
     config["TkfmDailyAffairsOptionsV1"] = True
 
 
+def migrate_account_switch_task(config):
+    current_tasks = config.setdefault("CurrentTasks", [])
+    account_entry = "切换账号<|||>AccountSwitchStart"
+    if not any(item.endswith("<|||>AccountSwitchStart") for item in current_tasks):
+        index = next(
+            (i + 1 for i, item in enumerate(current_tasks) if item.startswith("启动游戏<|||>")),
+            len(current_tasks),
+        )
+        current_tasks.insert(index, account_entry)
+
+    tasks = config.setdefault("TaskItems", [])
+    if not any(task.get("entry") == "AccountSwitchStart" for task in tasks):
+        task = {"name": "切换账号", "entry": "AccountSwitchStart"}
+        index = next(
+            (i + 1 for i, item in enumerate(tasks) if item.get("entry") == "GameLoginStart"),
+            len(tasks),
+        )
+        tasks.insert(index, task)
+
+
 def migrate(config):
     # This also applies to instances whose task choices were already migrated.
     config["UseSeparateScreenshotTasker"] = False
     migrate_daily_affairs_options(config)
+    migrate_account_switch_task(config)
     if config.get("TkfmGameOptionsV2") is True:
         return
     tasks = config.get("TaskItems", [])

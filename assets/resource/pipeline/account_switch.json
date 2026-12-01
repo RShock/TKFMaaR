@@ -1,0 +1,563 @@
+{
+    "AccountSwitchStart": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "queue"
+                }
+            }
+        }
+    },
+    "AccountSwitchNavigate": {
+        "timeout": 17000,
+        "rate_limit": 350,
+        "next": [
+            "AccountSwitchBlankForm",
+            "[JumpBack]AccountSwitchChooseMember",
+            "[JumpBack]AccountSwitchConfirmSignOut",
+            "[JumpBack]AccountSwitchConfirmTitle",
+            "[JumpBack]AccountSwitchOpenSignOut",
+            "[JumpBack]AccountSwitchOpenProviders",
+            "[JumpBack]AccountSwitchConfirmRollover",
+            "[JumpBack]AccountSwitchReturnTitle",
+            "[JumpBack]AccountSwitchOtherTab",
+            "[JumpBack]AccountSwitchOpenSettings",
+            "[JumpBack]AccountSwitchOpenMenu",
+            "[JumpBack]GameSkipStartupAnimation",
+            "[JumpBack]CommonWaitLoading",
+            "[JumpBack]GameWaitResourceCheck",
+            "[JumpBack]TkfmRecoveryAdvertisement",
+            "[JumpBack]GameCloseAnnouncement",
+            "[JumpBack]GameCloseEventSignIn",
+            "[JumpBack]TkfmRecoverySignIn"
+        ],
+        "on_error": [
+            "AccountSwitchNavigationMiss"
+        ]
+    },
+    "AccountSwitchNavigationMiss": {},
+    "AccountSwitchRestart": {
+        "action": {
+            "type": "StopApp",
+            "param": {
+                "package": "com.pinkcore.tkfm"
+            }
+        },
+        "next": [
+            "AccountSwitchLaunch"
+        ]
+    },
+    "AccountSwitchLaunch": {
+        "action": {
+            "type": "StartApp",
+            "param": {
+                "package": "com.pinkcore.tkfm"
+            }
+        },
+        "next": ["AccountSwitchNavigate"]
+    },
+    "AccountSwitchFormReady": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/LoginForm720.png",
+                "roi": [274, 350, 180, 90],
+                "threshold": 0.91
+            }
+        }
+    },
+    "AccountSwitchRecoverForm": {
+        "next": [
+            "AccountSwitchBlankForm",
+            "[JumpBack]AccountSwitchChooseMember",
+            "[JumpBack]AccountSwitchOpenProviders"
+        ],
+        "timeout": 15000,
+        "rate_limit": 350
+    },
+    "AccountSwitchBlankForm": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["AccountSwitchFormReady", "__AccountSwitchEmptyEmail", "__AccountSwitchEmptyPassword"]
+            }
+        }
+    },
+    "__AccountSwitchEmptyEmail": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/EmptyEmail720.png",
+                "roi": [237, 440, 156, 38],
+                "threshold": 0.93
+            }
+        }
+    },
+    "__AccountSwitchEmptyPassword": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/EmptyPassword720.png",
+                "roi": [237, 492, 229, 40],
+                "threshold": 0.93
+            }
+        }
+    },
+    "AccountSwitchChooseMember": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/MemberLogin720.png",
+                "roi": [198, 617, 166, 165],
+                "threshold": 0.91
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "max_hit": 2
+    },
+    "AccountSwitchConfirmSignOut": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/SwitchPrompt720.png",
+                "roi": [105, 564, 333, 58],
+                "threshold": 0.91
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [490, 740]
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [480, 730, 20, 20],
+            "timeout": 1500
+        },
+        "post_delay": 12000,
+        "max_hit": 1
+    },
+    "AccountSwitchConfirmTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/ReturnTitlePrompt720.png",
+                "roi": [104, 596, 275, 61],
+                "threshold": 0.91
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [490, 705]
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [480, 695, 20, 20],
+            "timeout": 1500
+        },
+        "post_delay": 1200,
+        "max_hit": 1
+    },
+    "__AccountSwitchTitleCycle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/SwitchTitle720.png",
+                "roi": [16, 43, 66, 62],
+                "threshold": 0.94
+            }
+        }
+    },
+    "__AccountSwitchTitleHeart": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/TitleHeart720.png",
+                "roi": [89, 44, 64, 62],
+                "threshold": 0.92
+            }
+        }
+    },
+    "AccountSwitchOpenSignOut": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__AccountSwitchTitleCycle"
+                    ],
+                    "absent": [
+                        "TkfmRecoverySessionExpiredTarget",
+                        "TkfmRecoveryExitGameTarget",
+                        "AccountSwitchConfirmSignOut"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 550,
+        "max_hit": 2
+    },
+    "AccountSwitchOpenProviders": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__AccountSwitchTitleHeart",
+                        "__GameTitleStartText"
+                    ],
+                    "absent": [
+                        "__AccountSwitchTitleCycle",
+                        "TkfmRecoverySessionExpiredTarget",
+                        "TkfmRecoveryExitGameTarget"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [360, 1148]
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [350, 1138, 20, 20],
+            "timeout": 1500
+        },
+        "post_delay": 1200,
+        "max_hit": 2
+    },
+    "AccountSwitchConfirmRollover": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "TkfmRecoverySessionExpiredTarget"
+                    ],
+                    "absent": []
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "max_hit": 2
+    },
+    "AccountSwitchReturnTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/ReturnTitle720.png",
+                "roi": [95, 793, 253, 82],
+                "threshold": 0.91
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 550,
+        "max_hit": 2
+    },
+    "AccountSwitchOtherTab": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__AccountSwitchOtherLabel",
+                        "__AccountSwitchGeneralTab"
+                    ],
+                    "absent": [
+                        "AccountSwitchReturnTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 550,
+        "max_hit": 2
+    },
+    "__AccountSwitchOtherLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/Other720.png",
+                "roi": [450, 104, 83, 65],
+                "threshold": 0.87
+            }
+        }
+    },
+    "__AccountSwitchGeneralTab": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/GeneralTab720.png",
+                "roi": [170, 101, 116, 66],
+                "threshold": 0.88
+            }
+        }
+    },
+    "AccountSwitchOpenSettings": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/Settings720.png",
+                "roi": [518, 626, 156, 106],
+                "threshold": 0.91
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 550,
+        "max_hit": 2
+    },
+    "AccountSwitchOpenMenu": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__AccountSwitchMenuLabel",
+                        "GameMainReady"
+                    ],
+                    "absent": [
+                        "AccountSwitchOpenSettings"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 550,
+        "max_hit": 2
+    },
+    "__AccountSwitchMenuLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/HomeMenu720.png",
+                "roi": [545, 1168, 133, 81],
+                "threshold": 0.89
+            }
+        }
+    },
+    "AccountSwitchSlideCaptcha": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/SliderHandle720.png",
+                "roi": [220, 735, 200, 80],
+                "threshold": 0.88
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "drag_slider"
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": ["AccountSwitchSliderSolved"]
+    },
+    "AccountSwitchSliderSolved": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/SliderSuccess720.png",
+                "roi": [220, 735, 200, 80],
+                "threshold": 0.95
+            }
+        },
+        "timeout": 300,
+        "rate_limit": 50,
+        "next": ["AccountSwitchSubmitLogin"]
+    },
+    "AccountSwitchSubmitLogin": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/LoginButton720.png",
+                "roi": [160, 825, 400, 90],
+                "threshold": 0.9
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        }
+    },
+    "AccountSwitchLoginErrorCheck": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": [
+                    "登\\s*[入录]\\s*[錯错]\\s*[誤误]"
+                ],
+                "roi": [160, 585, 400, 80]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "login_error"
+                }
+            }
+        },
+        "timeout": 3000,
+        "rate_limit": 100
+    },
+    "AccountSwitchAuthenticate": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "authenticate"
+                }
+            }
+        }
+    },
+    "AccountSwitchAfterLogin": {
+        "timeout": 95000,
+        "rate_limit": 400,
+        "next": [
+            "[JumpBack]AccountSwitchConfirmRollover",
+            "[JumpBack]GameLoginReconnect",
+            "[JumpBack]GameSkipStartupAnimation",
+            "[JumpBack]CommonWaitLoading",
+            "[JumpBack]GameWaitResourceCheck",
+            "[JumpBack]GameCloseGift",
+            "[JumpBack]GameCloseAnnouncement",
+            "[JumpBack]GameCloseEventSignIn",
+            "[JumpBack]GameCloseSignIn",
+            "[JumpBack]AccountSwitchAuthenticatedTitle",
+            "GameMainReady"
+        ]
+    },
+    "AccountSwitchAuthenticatedTitle": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__AccountSwitchTitleCycle",
+                        "__GameTitleStartText"
+                    ],
+                    "absent": [
+                        "TkfmRecoverySessionExpiredTarget",
+                        "TkfmRecoveryExitGameTarget"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [360, 1148]
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [350, 1138, 20, 20],
+            "timeout": 1500
+        },
+        "post_delay": 1200,
+        "max_hit": 3
+    }
+}

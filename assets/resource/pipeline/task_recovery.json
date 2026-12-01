@@ -36,6 +36,8 @@
                 "TkfmRecoveryLoginBegin",
                 "TkfmRecoveryResumeLogin",
                 "TkfmRecoveryLoginSucceeded",
+                "TkfmRecoveryMemberLogin",
+                "TkfmRecoveryMemberLoginSucceeded",
                 "TkfmRecoveryLoginTapTitle",
                 "TkfmRecoveryLoginCancelExit",
                 "TkfmRecoveryLoginNetworkConfirm",
@@ -677,7 +679,8 @@
                     ],
                     "absent": [
                         "CommonMainReady",
-                        "TkfmRecoveryLoginTarget"
+                        "TkfmRecoveryLoginTarget",
+                        "TkfmRecoveryMemberLoginTarget"
                     ]
                 }
             }
@@ -767,6 +770,51 @@
                     "TkfmRecoveryExitGameCancel"
                 ],
                 "box_index": 1
+            }
+        }
+    },
+    "TkfmRecoveryMemberLoginTarget": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["AccountSwitchFormReady", "AccountSwitchChooseMember", "AccountSwitchOpenProviders"]
+            }
+        }
+    },
+    "TkfmRecoveryMemberLoginObserved": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryLoginAvailable", "TkfmRecoveryMemberLoginTarget"]}
+        },
+        "next": ["TkfmRecoveryResumeLogin"],
+        "on_error": ["TkfmTaskFailure"],
+        "timeout": 1000
+    },
+    "TkfmRecoveryMemberLogin": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryMemberLoginTarget"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {"mode": "recover_member_login"}
+            }
+        },
+        "next": ["TkfmRecoveryMemberLoginSucceeded"],
+        "on_error": ["TkfmTaskFailure"],
+        "timeout": 1000,
+        "max_hit": 1
+    },
+    "TkfmRecoveryMemberLoginSucceeded": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryLoginBookkeeping",
+                "custom_action_param": {"mode": "finish_member"}
             }
         }
     },
@@ -877,6 +925,8 @@
         },
         "next": [
             "TkfmRecoveryLoginExpired",
+            "TkfmRecoveryMemberLogin",
+            "TkfmRecoveryMemberLoginTarget",
             "TkfmRecoveryWebPageUnavailablePriority",
             "TkfmRecoveryLoginCancelExit",
             "TkfmRecoveryLoginNetworkConfirm",
