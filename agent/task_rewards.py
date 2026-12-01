@@ -2,9 +2,8 @@
 
 import re
 import time
-from calendar import monthrange
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from bootstrap import configure_runtime
 
@@ -20,7 +19,8 @@ from common import param_mode, safe_json_loads
 
 DAILY_PAGE_CHECK = "__DailyTaskRewardsDailyPageReady"
 TABS = ("Daily", "Weekly", "Monthly", "Activity", "Guild")
-ALTERNATING_TABS = {"Daily", "Guild"}
+REPEAT_CLAIM_TABS = frozenset({"Daily", "Guild", "Weekly"})
+CLAIM_INTERVAL_SECONDS = 3.0
 GAME_TIMEZONE = timezone(timedelta(hours=8))
 CLAIM_TABS = {f"DailyTaskRewardsClaim{tab}Available": tab for tab in TABS}
 RESPONSE_TIMEOUT = 20
@@ -32,14 +32,8 @@ PAGE_BOX = (0, 0, 720, 1280)
 
 
 
-def _visit_plan(today: date) -> tuple[str, ...]:
-    tabs = ["Daily", "Guild", "Daily", "Guild"]
-    if today.weekday() >= 5:
-        tabs.append("Weekly")
-    if monthrange(today.year, today.month)[1] - today.day < 7:
-        tabs.append("Monthly")
-    tabs.append("Activity")
-    return tuple(tabs)
+def _visit_plan() -> tuple[str, ...]:
+    return ("Daily", "Guild", "Weekly", "Monthly", "Activity")
 
 
 @dataclass
@@ -57,9 +51,8 @@ class ClaimRequest:
 class RewardSession:
     visits: tuple[str, ...]
     visit_index: int = 0
-    visit_sent: bool = False
-    visit_confirmed: bool = False
     attempts: dict[str, int] = field(default_factory=dict)
+    last_claim_at: dict[str, float] = field(default_factory=dict)
     popup_closes: dict[tuple[str | None, str], int] = field(default_factory=dict)
     inventory_popups: int = 0
     last_daily_response_confirmed: bool = False
@@ -95,15 +88,11 @@ def _claim_limit(context, tab):
     limit = node.get("max_hit", 3)
     if type(limit) is not int or not 0 < limit <= 3 or node.get("enabled") is False:
         return 0
-    return min(limit, 2) if tab in ALTERNATING_TABS else limit
+    return limit
 
 
 def _can_claim(context, session, tab):
-    return (
-        tab == session.current_tab
-        and session.attempts.get(tab, 0) < _claim_limit(context, tab)
-        and (tab not in ALTERNATING_TABS or not session.visit_sent)
-    )
+    return tab == session.current_tab and session.attempts.get(tab, 0) < _claim_limit(context, tab)
 
 
 def _claimed_count(context, image):
@@ -147,7 +136,7 @@ def _response_evidence(context, image, session):
 class DailyTaskRewardsInitialize(CustomAction):
     def run(self, context, argv):
         today = datetime.now(GAME_TIMEZONE).date()
-        visits = _visit_plan(today)
+        visits = _visit_plan()
         _SESSIONS[context.tasker.controller.uuid] = RewardSession(visits)
         print(f"[奖励领取] {today}（UTC+8）页签顺序：" + " → ".join(TAB_LABELS[tab] for tab in visits), flush=True)
         return True
@@ -158,12 +147,9 @@ class DailyTaskRewardsAdvance(CustomAction):
     def run(self, context, argv):
         session = _session(context)
         tab = param_mode(argv.custom_action_param)
-        if tab == "claimed_visit" and session.visit_index < 2 and session.visit_confirmed:
-            tab = session.current_tab
         if tab is None or tab != session.current_tab or session.pending is not None:
             return False
         session.visit_index += 1
-        session.visit_sent = session.visit_confirmed = False
         return True
 
 
@@ -224,13 +210,19 @@ class DailyTaskRewardsClaim(CustomAction):
             if width <= 0 or height <= 0:
                 return False
             # Reserve before input. An uncertain response cannot issue a new request.
+            if tab in REPEAT_CLAIM_TABS and (last_claim_at := session.last_claim_at.get(tab)) is not None:
+                remaining = CLAIM_INTERVAL_SECONDS - (time.monotonic() - last_claim_at)
+                if remaining > 0:
+                    print(f"[奖励领取] {TAB_LABELS[tab]}页等待 {remaining:.1f} 秒后再领取。", flush=True)
+                    time.sleep(remaining)
             image = context.tasker.controller.cached_image
             if image is None:
                 return False
             claimed_before = _claimed_count(context, image)
+            issued_at = time.monotonic()
             session.attempts[tab] = used + 1
-            session.pending = ClaimRequest(tab, time.monotonic(), claimed_before)
-            session.visit_sent = True
+            session.last_claim_at[tab] = issued_at
+            session.pending = ClaimRequest(tab, issued_at, claimed_before)
             if tab == "Daily":
                 session.last_daily_response_confirmed = False
             point = (x + width // 2, y + height // 2)
@@ -342,7 +334,7 @@ class DailyTaskRewardsResponseState(CustomRecognition):
         mode = None
         try:
             mode = param_mode(argv.custom_recognition_param)
-            if mode not in {"pending", "wait", "timeout", "observe", "open", "finished", "claimed_visit", *TABS}:
+            if mode not in {"pending", "wait", "timeout", "observe", "open", "finished", *TABS}:
                 return _miss("unknown_response_mode")
             session = _session(context)
             if mode in TABS:
@@ -355,12 +347,6 @@ class DailyTaskRewardsResponseState(CustomRecognition):
                     box=PAGE_BOX if session.current_tab is None and session.pending is None else None,
                     detail={"visits_completed": session.visit_index},
                 )
-            if mode == "claimed_visit":
-                tab = session.current_tab
-                if session.visit_index >= 2 or not session.visit_confirmed or session.pending is not None:
-                    return _miss("no_confirmed_first_visit_claim")
-                page = _find(context, argv.image, f"__DailyTaskRewards{tab}PageReady")
-                return CustomRecognition.AnalyzeResult(box=page.box if page else None, detail={"tab": tab})
             if mode == "open":
                 icon = _home_entry(context, argv.image, session)
                 return CustomRecognition.AnalyzeResult(
@@ -408,7 +394,6 @@ class DailyTaskRewardsReconcile(CustomAction):
             if now - pending.observed_at < 0.5:
                 return True
             kind = evidence[0]
-            session.visit_confirmed = kind != "unconfirmed_retry"
             if pending.tab == "Daily":
                 session.last_daily_response_confirmed = kind != "unconfirmed_retry"
                 if pending.inventory_seen:

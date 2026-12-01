@@ -57,7 +57,7 @@ public sealed class TkfmDailyCompletion : IMaaCustomAction
             if (context.IsCancellationRequested) return false;
             if (skip)
             {
-                processor.AddLog("[领取协会奖励] 当前为工作日，按设置跳过。", changeColor: false);
+                processor.AddLog("[领取协会奖励] 当前为工作日，按“仅在周末执行”设置跳过。", changeColor: false);
                 return true; // Keep the queue running. The status service maps this result to Skipped.
             }
             var result = context.RunTask("DailyGuildRewardRun", "{}");
@@ -374,7 +374,11 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                         var title = row.Children.OfType<Grid>().FirstOrDefault(grid => Grid.GetColumn(grid) == 1);
                         var lastRun = HistoryKey(vm, task) is { } key ? record[key] as JObject : null;
                         bool taskFailurePaused = failurePaused && task.RunState == TaskRunState.Running;
-                        var text = RowStatus(task.RunState, taskFailurePaused, lastRun);
+                        bool guildWeekendSkip = TaskKey(task) == GuildRewardTask
+                            && task.RunState == TaskRunState.Skipped
+                            && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+                            && task.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1;
+                        var text = RowStatus(task.RunState, taskFailurePaused, lastRun, guildWeekendSkip);
                         var hasBadge = title != null && text != null;
                         var status = row.Children.OfType<Grid>().FirstOrDefault(grid => Grid.GetColumn(grid) == 5);
                         var spinner = status?.Children.OfType<Control>()
@@ -397,7 +401,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         catch (Exception ex) { Report(ex); }
     }
 
-    private static StatusBadge? RowStatus(TaskRunState state, bool failurePaused, JObject? lastRun)
+    private static StatusBadge? RowStatus(TaskRunState state, bool failurePaused, JObject? lastRun,
+        bool guildWeekendSkip)
     {
         switch (state)
         {
@@ -406,7 +411,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             case TaskRunState.Queued:
                 return new StatusBadge("排队中");
             case TaskRunState.Skipped:
-                return new StatusBadge("本轮未执行");
+                return new StatusBadge(guildWeekendSkip ? "仅在周末执行" : "本轮未执行");
             case TaskRunState.Succeeded:
             case TaskRunState.Failed:
             case TaskRunState.Stopped:

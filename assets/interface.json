@@ -237,6 +237,7 @@
         "仅在周六周日开启": {
             "type": "switch",
             "default_case": "Yes",
+            "description": "开启后工作日跳过，任务行显示“仅在周末执行”；关闭后每天执行。",
             "cases": [
                 {
                     "name": "Yes",

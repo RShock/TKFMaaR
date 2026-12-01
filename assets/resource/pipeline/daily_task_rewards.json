@@ -337,7 +337,6 @@
             "[JumpBack]CommonWaitLoading",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsAdvanceClaimedVisit",
             "DailyTaskRewardsClaimDailyAvailable",
             "DailyTaskRewardsVerifyDailyComplete",
             "DailyTaskRewardsVerifyDailyInventorySkip",
@@ -447,7 +446,7 @@
         "next": [
             "DailyTaskRewardsClaimWeekly"
         ],
-        "max_hit": 3,
+        "max_hit": 2,
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
@@ -683,7 +682,6 @@
             "[JumpBack]CommonWaitLoading",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsAdvanceClaimedVisit",
             "DailyTaskRewardsClaimGuildAvailable",
             "DailyTaskRewardsVerifyGuildComplete",
             "DailyTaskRewardsSelectGuild"
@@ -1838,29 +1836,6 @@
             "[JumpBack]DailyTaskRewardsHandleResponse"
         ],
         "timeout": 10000
-    },
-    "DailyTaskRewardsAdvanceClaimedVisit": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "claimed_visit"
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "claimed_visit"
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ]
     },
     "__DailyTaskRewardsPlanFinished": {
         "recognition": {
