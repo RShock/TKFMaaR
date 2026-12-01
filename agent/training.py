@@ -27,6 +27,9 @@ MAX_BATCH = 10
 INPUT_INTERVAL = 0.12
 RESPONSE_TIMEOUT = 5.0
 TIER_VALUES = {3: (500, 600), 2: (200, 240)}
+NUMBER_TOKEN = re.compile(r"(?<![0-9])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9])")
+PERCENT_TOKEN = re.compile(r"(?<![0-9.])(\d+(?:\.\d{1,2})?)\s*%(?![0-9])")
+FRACTION_TOKEN = re.compile(r"(?<!\d)(\d+)\s*/\s*(\d+)(?!\d)")
 
 
 @dataclass
@@ -102,20 +105,29 @@ def _ocr(context, image, roi):
 
 def _integer(text):
     normalized = re.sub(r"\s+", "", text).replace("，", ",")
-    match = re.fullmatch(r"[xX×]?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)", normalized)
-    return int(match[1].replace(",", "")) if match else None
+    matches = list(NUMBER_TOKEN.finditer(normalized))
+    return int(matches[0].group().replace(",", "")) if len(matches) == 1 else None
 
 
 def _percent(text):
     normalized = re.sub(r"\s+", "", text).replace("％", "%")
-    match = re.fullmatch(r"[（(]?(\d+(?:\.\d{1,2})?)%[）)]?", normalized)
-    if not match:
+    matches = list(PERCENT_TOKEN.finditer(normalized))
+    if len(matches) != 1:
         return None
     try:
-        value = Decimal(match[1]) * 100
+        value = Decimal(matches[0][1]) * 100
         return int(value) if value == int(value) and 0 <= value <= 10000 else None
     except (InvalidOperation, ValueError):
         return None
+
+
+def _fraction(text):
+    normalized = re.sub(r"\s+", "", text)
+    matches = list(FRACTION_TOKEN.finditer(normalized))
+    if len(matches) != 1:
+        return None
+    current, total = map(int, matches[0].groups())
+    return (current, total) if 0 <= current <= 5000 and total > 0 else None
 
 
 def _page(context, image):
@@ -150,19 +162,20 @@ def _read_stock_fallback(context, image, x, shift):
         result = context.run_recognition_direct("OCR", JOCR(only_rec=True, threshold=0.9), view)
         if result is None or not result.hit or len(result.filtered_results) != 1:
             return None
-        text = result.filtered_results[0].text.strip().replace("，", ",")
-        if not re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+", text):
+        text = result.filtered_results[0].text.strip()
+        value = _integer(text)
+        if value is None:
             return None
-        readings.append(int(text.replace(",", "")))
+        readings.append(value)
     return readings[0] if readings[0] == readings[1] else None
 
 
 def _snapshot(context, image, tab, shift):
     energy_matches = []
     for text, _ in _ocr(context, image, (555, 60, 140, 46)):
-        match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", text.strip())
-        if match and 0 <= int(match[1]) <= 5000 and int(match[2]) > 0:
-            energy_matches.append(int(match[1]))
+        match = _fraction(text)
+        if match:
+            energy_matches.append(match[0])
     percentages = [_percent(text) for text, _ in _ocr(context, image, (580, 355, 120, 60))]
     percentages = [value for value in percentages if value is not None]
     if len(energy_matches) != 1 or len(percentages) != 1:
@@ -182,8 +195,7 @@ def _snapshot(context, image, tab, shift):
                 if value is not None:
                     percents.append(value)
             elif 1033 + shift <= cy < 1070 + shift:
-                match = re.fullmatch(r"[+＋]([\d,]+)", normalized)
-                value = _integer(match[1]) if match else None
+                value = _integer(normalized)
                 if value is not None and 0 < value <= 100000:
                     values.append(value)
             elif 1122 + shift <= cy <= 1165 + shift and cx >= x + 8:
