@@ -168,8 +168,12 @@
         {
             "name": "领取协会奖励",
             "entry": "DailyGuildRewardStart",
-            "option": ["仅在周六周日开启"],
-            "doc": ["进入协会，点击「魔核共建」650 档图标。识别并确认领取物品弹窗后才算完成。"]
+            "option": [
+                "仅在周六周日开启"
+            ],
+            "doc": [
+                "进入协会，点击「魔核共建」650 档图标。识别并确认领取物品弹窗后才算完成。"
+            ]
         }
     ],
     "option": {
@@ -381,15 +385,25 @@
             "cases": [
                 {
                     "name": "Yes",
-                    "option": ["分数接近上限时停刷"],
+                    "option": [
+                        "分数接近上限时停刷"
+                    ],
                     "pipeline_override": {
-                        "CustomStageScoreConfig": {"attach": {"enabled": true}}
+                        "CustomStageScoreConfig": {
+                            "attach": {
+                                "enabled": true
+                            }
+                        }
                     }
                 },
                 {
                     "name": "No",
                     "pipeline_override": {
-                        "CustomStageScoreConfig": {"attach": {"enabled": false}}
+                        "CustomStageScoreConfig": {
+                            "attach": {
+                                "enabled": false
+                            }
+                        }
                     }
                 }
             ]
@@ -408,7 +422,11 @@
                 }
             ],
             "pipeline_override": {
-                "CustomStageScoreConfig": {"attach": {"limit_thousands": "{分数上限（千分）}"}}
+                "CustomStageScoreConfig": {
+                    "attach": {
+                        "limit_thousands": "{分数上限（千分）}"
+                    }
+                }
             }
         },
         "优先加成角色": {
@@ -478,13 +496,21 @@
                 {
                     "name": "Yes",
                     "pipeline_override": {
-                        "DailyGuildRewardStart": {"attach": {"weekends_only": true}}
+                        "DailyGuildRewardStart": {
+                            "attach": {
+                                "weekends_only": true
+                            }
+                        }
                     }
                 },
                 {
                     "name": "No",
                     "pipeline_override": {
-                        "DailyGuildRewardStart": {"attach": {"weekends_only": false}}
+                        "DailyGuildRewardStart": {
+                            "attach": {
+                                "weekends_only": false
+                            }
+                        }
                     }
                 }
             ]
