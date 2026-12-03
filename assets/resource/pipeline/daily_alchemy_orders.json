@@ -363,30 +363,6 @@
             }
         }
     },
-    "DailyAlchemyOrdersVerifyComplete": {
-        "next": [
-            "DailyAlchemyOrdersScanOrder"
-        ],
-        "timeout": 12000
-    },
-    "DailyAlchemyOrdersAwaitDeliveryResult": {
-        "next": [
-            "DailyAlchemyOrdersScanOrder"
-        ],
-        "timeout": 12000
-    },
-    "DailyAlchemyOrdersDeliverySucceeded": {
-        "next": [
-            "DailyAlchemyOrdersScanOrder"
-        ],
-        "timeout": 12000
-    },
-    "DailyAlchemyOrdersDeliveryRetry": {
-        "next": [
-            "DailyAlchemyOrdersScanOrder"
-        ],
-        "timeout": 12000
-    },
     "DailyAlchemyOrdersCloseDeliveryReward": {
         "recognition": {
             "type": "And",

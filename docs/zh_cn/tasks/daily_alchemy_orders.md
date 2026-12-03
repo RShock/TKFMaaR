@@ -49,7 +49,7 @@ flowchart TD
     End -->|主页| Done[自然结束子任务]
 ```
 
-`DailyAlchemyOrdersFinishRouter` 仅处理返回阶段的奖励、加载、主页和仍在炼金页时的返回重试，不重新打开抽屉。旧 `VerifyComplete`、`AwaitDeliveryResult`、`DeliverySucceeded`、`DeliveryRetry` 名称保留为统一入口的兼容路由，不再承担逐步成功状态。
+`DailyAlchemyOrdersFinishRouter` 仅处理返回阶段的奖励、加载、主页和仍在炼金页时的返回重试，不重新打开抽屉。
 
 ## 图片识别依据
 
