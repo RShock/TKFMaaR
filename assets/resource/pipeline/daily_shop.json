@@ -298,14 +298,6 @@
             "DailyShopExchangeScanTop"
         ]
     },
-    "DailyShopExchangeResetTop2": {
-        "recognition": {
-            "type": "DirectHit"
-        },
-        "next": [
-            "DailyShopExchangeScanTop"
-        ]
-    },
     "DailyShopExchangeScanTop": {
         "next": [
             "[JumpBack]CommonWaitLoading",
@@ -832,14 +824,6 @@
         }
     },
     "DailyShopGuildResetTop1": {
-        "recognition": {
-            "type": "DirectHit"
-        },
-        "next": [
-            "DailyShopGuildScanTop"
-        ]
-    },
-    "DailyShopGuildResetTop2": {
         "recognition": {
             "type": "DirectHit"
         },
