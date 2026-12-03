@@ -5,12 +5,15 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MaaFramework.Binding;
 using MaaFramework.Binding.Custom;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
+using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Pages;
 using MFAAvalonia.Views.UserControls.Settings;
@@ -41,6 +44,8 @@ internal sealed class TkfmRuntimeSettingsUI : IDisposable
     private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Dictionary<Control, IDisposable> enabled = new Dictionary<Control, IDisposable>();
     private readonly Dictionary<StackPanel, TextBlock> notices = new Dictionary<StackPanel, TextBlock>();
+    private TopLevel? taskSelectionRoot;
+    private long nextTaskSelectionToastAt;
     private bool disposed;
     private bool errorReported;
 
@@ -89,14 +94,67 @@ internal sealed class TkfmRuntimeSettingsUI : IDisposable
         notice.IsVisible = visible;
     }
 
+    private void SetTaskSelectionRoot(TopLevel? root)
+    {
+        if (ReferenceEquals(root, taskSelectionRoot)) return;
+        if (taskSelectionRoot != null)
+        {
+            taskSelectionRoot.RemoveHandler(InputElement.PointerPressedEvent, OnTaskSelectionPointerPressed);
+            taskSelectionRoot.RemoveHandler(InputElement.KeyDownEvent, OnTaskSelectionKey);
+            taskSelectionRoot.RemoveHandler(InputElement.KeyUpEvent, OnTaskSelectionKey);
+        }
+        taskSelectionRoot = root;
+        if (root == null) return;
+        root.AddHandler(InputElement.PointerPressedEvent, OnTaskSelectionPointerPressed, RoutingStrategies.Tunnel);
+        root.AddHandler(InputElement.KeyDownEvent, OnTaskSelectionKey, RoutingStrategies.Tunnel);
+        root.AddHandler(InputElement.KeyUpEvent, OnTaskSelectionKey, RoutingStrategies.Tunnel);
+    }
+
+    private void OnTaskSelectionPointerPressed(object? sender, PointerPressedEventArgs args)
+    {
+        var kind = args.GetCurrentPoint(taskSelectionRoot).Properties.PointerUpdateKind;
+        if (kind == PointerUpdateKind.LeftButtonPressed || kind == PointerUpdateKind.RightButtonPressed)
+            ObserveTaskSelection(args.Source);
+    }
+
+    private void OnTaskSelectionKey(object? sender, KeyEventArgs args)
+    {
+        if (args.Key == Key.Space || args.Key == Key.Enter)
+            ObserveTaskSelection(args.Source);
+    }
+
+    private void ObserveTaskSelection(object? source)
+    {
+        if (source is not Visual visual) return;
+        var box = visual.GetVisualAncestors().Prepend(visual).OfType<CheckBox>().FirstOrDefault();
+        if (box == null || !box.IsEffectivelyEnabled || box.Parent is not Grid { Name: "ListGrid" }
+            || box.DataContext is not DragItemViewModel task || task.IsResourceOptionItem
+            || task.OwnerViewModel is not TaskQueueViewModel vm
+            || (!vm.IsRunning && !vm.Processor.IsTaskRunActive)) return;
+
+        // Capture the model before the native checkbox handles input, then let its binding save the change.
+        bool? previous = task.IsCheckedWithNull;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed || task.IsCheckedWithNull == previous) return;
+            long now = Environment.TickCount64;
+            if (now < nextTaskSelectionToastAt) return;
+            nextTaskSelectionToastAt = now + 3000;
+            ToastHelper.Info("任务勾选已修改", "修改会在下次执行时生效。");
+        }, DispatcherPriority.ContextIdle);
+    }
+
     private void Refresh(object sender, EventArgs args)
     {
-        if (disposed || Instances.TopLevel == null || TaskListBusy()) return;
+        if (disposed) return;
         try
         {
+            var root = Instances.TopLevel;
+            SetTaskSelectionRoot(root);
+            if (root == null || TaskListBusy()) return;
             var current = new HashSet<Control>();
             var currentPanels = new HashSet<StackPanel>();
-            foreach (var view in Instances.TopLevel.GetVisualDescendants().OfType<TaskQueueView>())
+            foreach (var view in root.GetVisualDescendants().OfType<TaskQueueView>())
             {
                 if (!(view.DataContext is TaskQueueViewModel vm) || vm.Processor.IsClosed
                     || vm.Processor.IsConnecting) continue;
@@ -109,7 +167,7 @@ internal sealed class TkfmRuntimeSettingsUI : IDisposable
                         vm.IsRunning || vm.Processor.IsTaskRunActive, currentPanels);
                 }
             }
-            foreach (var view in Instances.TopLevel.GetVisualDescendants().OfType<GameSettingsUserControl>())
+            foreach (var view in root.GetVisualDescendants().OfType<GameSettingsUserControl>())
             {
                 var processor = MaaProcessorManager.Instance.Current;
                 if (processor == null || processor.IsClosed || processor.IsConnecting) continue;
@@ -143,6 +201,7 @@ internal sealed class TkfmRuntimeSettingsUI : IDisposable
         disposed = true;
         timer.Stop();
         timer.Tick -= Refresh;
+        SetTaskSelectionRoot(null);
         foreach (var lease in enabled.Values) lease.Dispose();
         enabled.Clear();
         foreach (var item in notices) item.Key.Children.Remove(item.Value);

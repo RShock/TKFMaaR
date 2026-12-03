@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MaaFramework.Binding;
@@ -16,6 +17,7 @@ using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Pages;
+using MFAAvalonia.Views.UserControls.Dashboard;
 
 // UI and callback gate only. MaaFramework has no native tasker pause API; blocking
 // the synchronous Node.*.Starting callback freezes the pipeline at a recoverable boundary.
@@ -48,6 +50,14 @@ internal sealed class TkfmTaskPauseService : IDisposable
     private readonly List<Button> buttons = new List<Button>();
     private readonly Dictionary<Button, PauseState> stopButtons = new Dictionary<Button, PauseState>();
     private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+    private readonly Style taskListToolbarStyle = new Style(selector => selector
+        .OfType<TaskQueueView>().Descendant()
+        .OfType<DashboardCard>().Name("TaskListCard").Template()
+        .OfType<Button>().Name("MaximizeButton"))
+    {
+        Setters = { new Setter(Visual.IsVisibleProperty, false) }
+    };
+    private TopLevel? styledRoot;
     private bool disposed;
 
     internal TkfmTaskPauseService()
@@ -79,6 +89,12 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
             if (TaskListBusy()) return;
             var root = Instances.TopLevel;
+            if (!ReferenceEquals(root, styledRoot))
+            {
+                styledRoot?.Styles.Remove(taskListToolbarStyle);
+                root?.Styles.Add(taskListToolbarStyle);
+                styledRoot = root;
+            }
             if (root != null)
             {
                 foreach (var view in root.GetVisualDescendants().OfType<TaskQueueView>().ToArray())
@@ -277,6 +293,8 @@ internal sealed class TkfmTaskPauseService : IDisposable
         AppDomain.CurrentDomain.SetData(FailurePauseQueryKey, null);
         timer.Stop();
         timer.Tick -= Refresh;
+        styledRoot?.Styles.Remove(taskListToolbarStyle);
+        styledRoot = null;
         foreach (var state in states.Values) state.Dispose();
         states.Clear();
         foreach (var button in buttons)
