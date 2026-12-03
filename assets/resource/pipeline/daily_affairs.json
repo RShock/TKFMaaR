@@ -481,6 +481,7 @@
             "DailyAffairsCurrentTab",
             "DailyAffairsExpedition",
             "DailyAffairsReturnHome",
+            "DailyAffairsSystemBack",
             "DailyAffairsBack",
             "DailyAffairsScroll",
             "DailyAffairsPendingWait"
@@ -908,6 +909,30 @@
             "target": true,
             "timeout": 1500
         }
+    },
+    "DailyAffairsSystemBack": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "system_back"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "system_back"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "post_delay": 250
     },
     "DailyAffairsBack": {
         "recognition": {

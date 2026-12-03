@@ -21,7 +21,7 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick, JOCR, JSwipe
+from maa.pipeline import JActionType, JClick, JClickKey, JOCR, JSwipe
 
 from common import param_mode, safe_json_loads
 
@@ -47,7 +47,7 @@ class AffairsSession:
     pending: dict | None = None
     opened: str | None = None
     maximized: int = 0
-    return_home: bool = False
+    leaving_category: str | None = None
     handed_off: bool = False
     actions: dict[tuple[str, str], int] = field(default_factory=dict)
     cached_key: bytes | None = None
@@ -255,7 +255,7 @@ def _observe(context, image, session):
     settings = _find(context, image, "SettingsTitle")
     if settings:
         close = _find(context, image, "SettingsClose")
-        if kind is None or session.return_home or session.opened != kind:
+        if kind is None or session.leaving_category or session.opened != kind:
             return _choice("close_sweep", close.box) if close else None
         if session.pending:
             if time.monotonic() - session.pending["time"] >= 20:
@@ -269,7 +269,11 @@ def _observe(context, image, session):
         remaining = 3 - session.reserved.get(kind, 0)
         maximum = min(snapshot["ticket"], snapshot["coupon"], snapshot["stamina"], remaining)
         if maximum <= 0:
-            return _choice("close_sweep", close.box, skip="门票、扫荡券、体力或本轮额度不足") if close else None
+            if not close:
+                return None
+            if snapshot["ticket"] == 0:
+                return _choice("close_sweep", close.box, skip="扫荡设置显示门票为0，正常跳过", no_tickets=True)
+            return _choice("close_sweep", close.box, skip="扫荡券、体力或本轮额度不足")
         if single and (maximum != 1 or snapshot["stamina"] - snapshot["stamina_after"] != 1):
             return None
         if not single and (session.maximized == 0 or snapshot["count"] != maximum):
@@ -294,54 +298,66 @@ def _observe(context, image, session):
         return _choice("expedition", button.box) if button else None
 
     castle = _find(context, image, "Castle")
-    if session.return_home or kind is None:
+    if kind is None:
         if castle:
             return _choice("return_home", castle.box)
         back = _find(context, image, "Back")
         return _choice("back", back.box) if back else None
 
-    detail = _find(context, image, kind + "Detail")
-    ticket_icon = _find(context, image, kind + "Ticket")
-    sweep = _find(context, image, "OpenSweep") if ticket_icon else None
-    if detail and ticket_icon and sweep and _find(context, image, kind + "DetailRank"):
-        tickets = _tickets(context, image)
-        if tickets is None:
-            return None
-        if session.pending:
-            pending = session.pending
-            expected = pending["snapshot"]["ticket_after"]
-            if tickets == expected:
-                return _choice("settled", tickets=tickets)
-            if tickets < pending["snapshot"]["ticket"]:
-                return _choice("skip", reason="门票扣除与预期不一致，停止本项追加消耗")
-            if time.monotonic() - pending["time"] >= 20:
-                return _choice("skip", reason="提交后未确认门票扣除，保留已提交额度")
-            return _choice("pending_wait")
-        if tickets == 0:
-            return _choice("skip", reason="门票为0，正常跳过")
-        if session.reserved.get(kind, 0):
-            return _choice("skip", reason="本项已有提交记录，不重复消耗")
-        stamina = _stamina(context, image)
-        if stamina is None:
-            return None
-        if stamina == 0:
-            return _choice("skip", reason="当前体力为0，不用药、不购买，正常跳过")
-        return _choice("open_sweep", sweep.box)
+    leaving = session.leaving_category
+    if leaving:
+        # While leaving, only the completed category's stage pages can send BACK.
+        # Re-observe after every key press and stop as soon as the categories appear.
+        if castle and _find(context, image, leaving + "Ticket") and any(
+            _find(context, image, name) for name in (leaving + "Detail", leaving + "ListMarker", "OpenSweep")
+        ):
+            back = _find(context, image, "Back")
+            return _choice("system_back", back.box) if back else None
+    else:
+        detail = _find(context, image, kind + "Detail")
+        ticket_icon = _find(context, image, kind + "Ticket")
+        sweep = _find(context, image, "OpenSweep") if ticket_icon else None
+        if detail and ticket_icon and _find(context, image, kind + "DetailRank"):
+            tickets = _tickets(context, image)
+            if tickets is None:
+                return None
+            if session.pending:
+                pending = session.pending
+                expected = pending["snapshot"]["ticket_after"]
+                if tickets == expected:
+                    return _choice("settled", tickets=tickets)
+                if tickets < pending["snapshot"]["ticket"]:
+                    return _choice("skip", reason="门票扣除与预期不一致，停止本项追加消耗")
+                if time.monotonic() - pending["time"] >= 20:
+                    return _choice("skip", reason="提交后未确认门票扣除，保留已提交额度")
+                return _choice("pending_wait")
+            if tickets == 0:
+                return _choice("skip", reason="门票为0，正常跳过", no_tickets=True)
+            if not sweep:
+                return None
+            if session.reserved.get(kind, 0):
+                return _choice("skip", reason="本项已有提交记录，不重复消耗")
+            stamina = _stamina(context, image)
+            if stamina is None:
+                return None
+            if stamina == 0:
+                return _choice("skip", reason="当前体力为0，不用药、不购买，正常跳过")
+            return _choice("open_sweep", sweep.box)
 
-    # A complete list row is distinct from the large stage title. Never fall
-    # back to the ordinary high-cost levels when the ticket stage is missing.
-    if ticket_icon and sweep and castle:
-        back = _find(context, image, "Back")
-        return _choice("back", back.box, wrong_stage=True) if back else None
-    if ticket_icon and castle and _find(context, image, kind + "ListMarker"):
-        if not session.pending and _tickets(context, image) == 0:
-            return _choice("skip", reason="列表显示本类门票0/3，直接跳过")
-        stage = _highest_row(context, image, kind)
-        if stage:
-            return _choice("stage", stage.box, score=round(stage.score, 3))
-        if session.actions.get((kind, "scroll"), 0) < 6:
-            return _choice("scroll")
-        return _choice("skip", reason="最高门票关卡未找到或未解锁，不降级消耗")
+        # A complete list row is distinct from the large stage title. Never fall
+        # back to the ordinary high-cost levels when the ticket stage is missing.
+        if ticket_icon and sweep and castle:
+            back = _find(context, image, "Back")
+            return _choice("back", back.box, wrong_stage=True) if back else None
+        if ticket_icon and castle and _find(context, image, kind + "ListMarker"):
+            if not session.pending and _tickets(context, image) == 0:
+                return _choice("skip", reason="列表显示本类门票0/3，直接跳过", no_tickets=True)
+            stage = _highest_row(context, image, kind)
+            if stage:
+                return _choice("stage", stage.box, score=round(stage.score, 3))
+            if session.actions.get((kind, "scroll"), 0) < 6:
+                return _choice("scroll")
+            return _choice("skip", reason="最高门票关卡未找到或未解锁，不降级消耗")
 
     category = _find(context, image, kind + "Category")
     if category and castle:
@@ -361,9 +377,24 @@ def _observe(context, image, session):
     tab = _find(context, image, "CurrentTab")
     if tab:
         return _choice("current_tab", tab.box)
-    if castle:
+    if castle and not leaving:
         return _choice("return_home", castle.box)
     return None
+
+
+def _finish_category(session, kind, reason, record_date):
+    if record_date:
+        session.last_sweeps[kind] = date.today()
+        try:
+            _write_sweep_history(session.history_path, session.last_sweeps)
+        except OSError as error:
+            print(f"[每日政务] {LABELS[kind]}的扫荡日期未能写入。{error}", flush=True)
+    session.done[kind] = reason
+    scope = "[每日政务 / 多账号]" if session.account_mode else "[每日政务]"
+    print(f"{scope} {LABELS[kind]}：{reason}。", flush=True)
+    session.pending = None
+    session.opened = None
+    session.leaving_category = kind if any(item not in session.done for item in session.selected) else None
 
 
 @AgentServer.custom_action("DailyAffairsInitialize")
@@ -413,7 +444,7 @@ class DailyAffairsInitialize(CustomAction):
             last = session.last_sweeps.get(kind)
             if not account_mode and last is not None and today - last < SWEEP_INTERVAL:
                 due = last + SWEEP_INTERVAL
-                print(f"[每日政务] {LABELS[kind]}上次耗券日期为 {last:%Y-%m-%d}，最早 {due:%Y-%m-%d} 再扫荡。", flush=True)
+                print(f"[每日政务] {LABELS[kind]}上次确认扣券或无票的日期为 {last:%Y-%m-%d}，最早 {due:%Y-%m-%d} 再检查。", flush=True)
             else:
                 eligible.append(kind)
         session.selected = tuple(eligible)
@@ -466,26 +497,9 @@ class DailyAffairsAction(CustomAction):
                 session.handed_off = True
                 print("[每日政务] 前置流程结束，已回主页，继续原配置的体力关卡。", flush=True)
                 return True
-            if mode in {"settled", "skip"}:
-                reason = detail.get("reason", CONFIRMED)
-                if mode == "settled":
-                    session.last_sweeps[kind] = date.today()
-                    try:
-                        _write_sweep_history(session.history_path, session.last_sweeps)
-                    except OSError as error:
-                        print(f"[每日政务] {LABELS[kind]}的扫荡日期未能写入。{error}", flush=True)
-                session.done[kind] = reason
-                scope = "[每日政务 / 多账号]" if session.account_mode else "[每日政务]"
-                print(f"{scope} {LABELS[kind]}：{reason}。", flush=True)
-                session.pending = None
-                session.opened = None
-                session.return_home = True
+            if mode in {"settled", "skip"} and kind:
+                _finish_category(session, kind, detail.get("reason", CONFIRMED), mode == "settled" or detail.get("no_tickets"))
                 return True
-            if mode == "close_sweep" and detail.get("skip") and kind:
-                session.done[kind] = detail["skip"]
-                print(f"[每日政务] {LABELS[kind]}：{detail['skip']}，跳过本项。", flush=True)
-                session.pending = None
-                session.return_home = True
             if mode == "submit":
                 snapshot = detail["snapshot"]
                 session.reserved[kind] = session.reserved.get(kind, 0) + snapshot["count"]
@@ -497,8 +511,9 @@ class DailyAffairsAction(CustomAction):
                 )
             if mode == "result_done" and session.pending:
                 session.pending["result_seen"] = True
-            key = (kind or "Done", mode)
-            limit = 6 if mode == "scroll" else 12
+            action_kind = session.leaving_category if mode == "system_back" else kind
+            key = (action_kind or "Done", mode)
+            limit = {"scroll": 6, "system_back": 4}.get(mode, 12)
             if session.actions.get(key, 0) >= limit:
                 return False
             session.actions[key] = session.actions.get(key, 0) + 1
@@ -506,6 +521,8 @@ class DailyAffairsAction(CustomAction):
                 result = context.run_action_direct(
                     JActionType.Swipe, JSwipe(begin=(360, 1080), end=[(360, 420)], duration=[450])
                 )
+            elif mode == "system_back":
+                result = context.run_action_direct(JActionType.ClickKey, JClickKey(key=[4]))
             else:
                 x, y, width, height = box
                 result = context.run_action_direct(
@@ -525,8 +542,10 @@ class DailyAffairsAction(CustomAction):
                 print(f"[每日政务] {LABELS[kind]}：已点击右侧菱形最大次数按钮，重新读取次数及消耗预览。", flush=True)
             elif mode == "close_sweep":
                 session.opened = None
-            elif mode == "expedition":
-                session.return_home = False
+                if kind and detail.get("skip"):
+                    _finish_category(session, kind, detail["skip"], detail.get("no_tickets"))
+            elif mode in {"category", "expedition"}:
+                session.leaving_category = None
             return True
         except Exception as error:
             print(f"[每日政务] 动作失败：{error}；保留本轮资源账目。", flush=True)
