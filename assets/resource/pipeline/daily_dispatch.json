@@ -273,35 +273,6 @@
             }
         }
     },
-    "DailyDispatchCloseDrawerDone": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "CommonMainReady"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": [
-                    35,
-                    630
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchDone"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
-    },
     "DailyDispatchScanOverview": {
         "recognition": {
             "type": "OCR",
