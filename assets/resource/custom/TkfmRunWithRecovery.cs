@@ -550,7 +550,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             var overrides = new JObject();
             foreach (string name in new[] {
                 "GameLoginDispatch", "GameLoginExistingDispatch", "GameLoginExistingReturnDispatch",
-                "GameLoginReconnect", "GameSkipStartupAnimation", "CommonWaitLoading", "GameWaitResourceCheck",
+                "GameLoginReconnect", "GameSkipStartupAnimation", "GameWaitResourceCheck",
                 "GameCloseGift", "GameCloseAnnouncement", "GameCloseEventSignIn", "GameCloseSignIn",
                 "GameLoginWaitTapScreen", "TkfmRecoveryReturnMap", "TkfmRecoveryBackButton"
             })
@@ -564,6 +564,13 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                     ["on_error"] = new JArray("TkfmTaskFailure"), ["timeout"] = 1000
                 };
             }
+            overrides["GameWaitResourceCheck"]["action"] = new JObject
+            {
+                ["param"] = new JObject
+                {
+                    ["custom_action_param"] = new JObject { ["mode"] = "login_resource_check" }
+                }
+            };
             // These are local login controls, so exhausted ordinary popup
             // allowances cannot hide a fresh login's announcement or card.
             // Each attempt gets bounded navigation only; no business quota is reset.

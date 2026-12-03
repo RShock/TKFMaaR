@@ -41,8 +41,9 @@
         "action": {
             "type": "DoNothing"
         },
-        "timeout": 360000,
+        "timeout": 10000,
         "next": [
+            "[JumpBack]TkfmRecoveryWaitLoading",
             "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "TkfmRecoveryWebPageUnavailablePriority",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
@@ -50,7 +51,6 @@
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
             "[JumpBack]GameSkipStartupAnimation",
-            "[JumpBack]CommonWaitLoading",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
             "GameCloseGift",
@@ -226,7 +226,14 @@
                 ]
             }
         },
-        "max_hit": 180
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmWaitForLoading",
+                "custom_action_param": {"mode": "resource_check"}
+            }
+        },
+        "on_error": ["TkfmTaskFailure"]
     },
     "GameCloseEventSignIn": {
         "recognition": {
@@ -499,8 +506,9 @@
         "action": {
             "type": "DoNothing"
         },
-        "timeout": 360000,
+        "timeout": 10000,
         "next": [
+            "[JumpBack]TkfmRecoveryWaitLoading",
             "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "TkfmRecoveryWebPageUnavailablePriority",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
@@ -508,7 +516,6 @@
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
             "[JumpBack]GameSkipStartupAnimation",
-            "[JumpBack]CommonWaitLoading",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
             "[JumpBack]GameCloseAnnouncement",
@@ -603,12 +610,12 @@
         },
         "timeout": 10000,
         "next": [
+            "[JumpBack]TkfmRecoveryWaitLoading",
             "[JumpBack]TkfmRecoveryMemberLoginObserved",
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
             "[JumpBack]GameSkipStartupAnimation",
-            "[JumpBack]CommonWaitLoading",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
             "[JumpBack]GameCloseAnnouncement",
