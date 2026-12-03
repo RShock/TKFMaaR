@@ -655,50 +655,6 @@
             "Node.Action.Starting": "启动准备：识别到左上返回箭头，点击图片中心后继续判断当前页面（与异常恢复共享最多两次）。"
         }
     },
-    "__GameLoginDispatchOverview": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    90,
-                    780,
-                    170,
-                    80
-                ],
-                "expected": [
-                    "地城派遣"
-                ]
-            }
-        }
-    },
-    "__GameLoginTrainingDetail": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "__DailyTrainingCommonSelected",
-                    "__DailyTrainingEventSelected"
-                ]
-            }
-        }
-    },
-    "__GameLoginTaskPage": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TasksPageTitle720.png"
-                ],
-                "roi": [
-                    260,
-                    140,
-                    200,
-                    90
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
     "GameLoginWaitForAdvertisement": {
         "recognition": {
             "type": "DirectHit"

@@ -600,17 +600,6 @@
             "Node.Action.Starting": "异常恢复：已确认战斗结算页，点击「返回地图」。"
         }
     },
-    "TkfmRecoveryVisibleGame": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "__CommonMainExpeditionButton",
-                    "DailyShopAlreadyInShop"
-                ]
-            }
-        }
-    },
     "TkfmRecoveryAnnouncementClosed": {
         "recognition": {
             "type": "OCR",
