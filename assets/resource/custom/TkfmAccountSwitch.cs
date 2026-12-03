@@ -51,8 +51,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private const int SliderHandleCenterX = 268;
     private const int SliderHandleCenterY = 786;
     private const int SliderPuzzleSquareHalfWidth = 25;
-    // The square body is 50 px wide; shift one eighth of that width to the right.
-    private const int SliderHorizontalCorrectionX = SliderPuzzleSquareHalfWidth / 4;
+    private const int SliderPuzzleSquareWidth = SliderPuzzleSquareHalfWidth * 2;
+    // One eighth of the square body still under-travels on wider drags; apply two eighths.
+    private const int SliderHorizontalCorrectionX = SliderPuzzleSquareWidth / 4;
     private const int SliderSourceCornerX = SliderHandleCenterX + SliderPuzzleSquareHalfWidth;
     private const int SliderSourceCornerY = 717;
     private const int SliderBaselineWidth = 720;
@@ -63,6 +64,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private const int SliderTargetSearchMaxX = 458;
     private const int SliderTargetSearchMinY = 650;
     private const int SliderTargetSearchMaxY = 728;
+    private const int SliderPuzzleRingRadius = 2;
+    // The overlay is semi-transparent white. The inner boundary ring must stay bright,
+    // while the ring gain rejects similarly shaped contrast inside the artwork.
+    private const double SliderPuzzleMinimumInnerMean = 190;
+    private const double SliderPuzzleMinimumRingGain = 10;
     private static readonly ConcurrentDictionary<string, AccountProfile> CurrentAccounts = new();
     private static readonly ConcurrentDictionary<string, AccountRunProgress> AccountProgress = new();
     private static readonly ConcurrentDictionary<string, string> GlobalFaults = new();
@@ -72,10 +78,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private sealed record AccountProfile(string Id, string Email, string Password);
     private sealed record AccountRunProgress(string Account, int Current, int Total, int Failed);
     private sealed record SliderDrag(int StartX, int StartY, int EndX, int EndY);
-    private sealed record SliderPuzzleMask(int Width, int Height, bool[] Interior, int SquareLeft, int SquareTop,
-        int SquareRight, int SquareBottom);
-    private sealed record SliderTarget(double Score, int X, int Y, double InteriorMean, double ExteriorMean,
-        double InteriorGain, double BottomGain, double RightGain);
+    private sealed record SliderPuzzleMask(int[] InnerX, int[] InnerY, int[] OuterX, int[] OuterY,
+        int SquareLeft, int SquareTop, int SquareRight, int SquareBottom);
+    private sealed record SliderTarget(double Score, int X, int Y, double InnerMean, double OuterMean,
+        double RingGain);
 
     private sealed class AccountGlobalFaultException : Exception
     {
@@ -574,10 +580,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             int fallbackEndX = (int)Math.Round(imageWidth * 0.55);
             if (fallbackEndX <= startX)
             {
-                processor.AddLog("[切换账号] 未找到完整拼图轮廓，且 55% 兜底终点不位于手柄右侧。", "Orange");
+                processor.AddLog("[切换账号] 未找到拼图边界环匹配目标，且 55% 兜底终点不位于手柄右侧。", "Orange");
                 return false;
             }
-            processor.AddLog($"[切换账号] 未找到完整拼图轮廓，使用 55% 宽度兜底拖动到 ({fallbackEndX},{startY})。", "Orange");
+            processor.AddLog($"[切换账号] 未找到拼图边界环匹配目标，使用 55% 宽度兜底拖动到 ({fallbackEndX},{startY})。", "Orange");
             return DragWithEasing(context, processor, new SliderDrag(startX, startY, fallbackEndX, startY));
         }
         int deltaX = (int)Math.Round((target.X - SliderSourceCornerX + SliderHorizontalCorrectionX) * scaleX);
@@ -594,9 +600,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         var drag = new SliderDrag(startX, startY, endX, endY);
         processor.AddLog($"[切换账号] 整块拼图轮廓：拼图锚点 ({SliderSourceCornerX},{SliderSourceCornerY})，" +
             $"目标 ({target.X},{target.Y})，手柄 ({startX},{startY}) -> ({endX},{endY})，拖动 ({deltaX},{deltaY})，" +
-            $"图像 {imageWidth}x{imageHeight}，整块拼图得分 {target.Score:F1}，" +
-            $"内部/外部 {target.InteriorMean:F1}/{target.ExteriorMean:F1}，" +
-            $"下边增益 {target.BottomGain:F1}，右边增益 {target.RightGain:F1}。",
+            $"图像 {imageWidth}x{imageHeight}，边界环得分 {target.Score:F1}，" +
+            $"环内/环外 {target.InnerMean:F1}/{target.OuterMean:F1}，" +
+            $"边界环增益 {target.RingGain:F1}。",
             changeColor: false);
         return DragWithEasing(context, processor, drag);
     }
@@ -664,16 +670,22 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         if (maxX < minX || maxY < minY)
             throw new InvalidOperationException("滑块拼图轮廓模板没有非透明区域");
 
-        int width = maxX - minX + 1;
-        int height = maxY - minY + 1;
+        int sourceWidth = maxX - minX + 1;
+        int sourceHeight = maxY - minY + 1;
+        int margin = SliderPuzzleRingRadius;
+        int width = sourceWidth + margin * 2;
+        int height = sourceHeight + margin * 2;
         var interior = new bool[width * height];
-        for (int y = 0; y < height; y++)
+        for (int y = 0; y < sourceHeight; y++)
         {
-            for (int x = 0; x < width; x++)
-                interior[y * width + x] = bitmap.GetPixel(x + minX, y + minY).Alpha >= 128;
+            for (int x = 0; x < sourceWidth; x++)
+            {
+                interior[(y + margin) * width + x + margin] =
+                    bitmap.GetPixel(x + minX, y + minY).Alpha >= 128;
+            }
         }
 
-        int squareBottom = height - 1;
+        int squareBottom = margin + sourceHeight - 1;
         int squareLeft = width;
         int squareRight = -1;
         for (int x = 0; x < width; x++)
@@ -682,6 +694,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             squareLeft = Math.Min(squareLeft, x);
             squareRight = Math.Max(squareRight, x);
         }
+        if (squareLeft > squareRight)
+            throw new InvalidOperationException("滑块拼图轮廓模板缺少平直底边");
+
         int squareWidth = squareRight - squareLeft + 1;
         int squareTop = squareBottom;
         for (int y = 0; y <= squareBottom; y++)
@@ -692,10 +707,56 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             squareTop = y;
             break;
         }
-        if (squareLeft > squareRight)
-            throw new InvalidOperationException("滑块拼图轮廓模板缺少平直底边");
 
-        return new SliderPuzzleMask(width, height, interior, squareLeft, squareTop, squareRight, squareBottom);
+        var innerRing = new bool[width * height];
+        var outerRing = new bool[width * height];
+        int radiusSquared = SliderPuzzleRingRadius * SliderPuzzleRingRadius;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int index = y * width + x;
+                bool isInterior = interior[index];
+                for (int dy = -SliderPuzzleRingRadius; dy <= SliderPuzzleRingRadius; dy++)
+                {
+                    for (int dx = -SliderPuzzleRingRadius; dx <= SliderPuzzleRingRadius; dx++)
+                    {
+                        if (dx * dx + dy * dy > radiusSquared) continue;
+                        int nx = x + dx;
+                        int ny = y + dy;
+                        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                        bool neighborInterior = interior[ny * width + nx];
+                        if (isInterior && !neighborInterior) innerRing[index] = true;
+                        if (!isInterior && neighborInterior) outerRing[index] = true;
+                    }
+                }
+            }
+        }
+
+        var innerX = new List<int>();
+        var innerY = new List<int>();
+        var outerX = new List<int>();
+        var outerY = new List<int>();
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int index = y * width + x;
+                if (innerRing[index])
+                {
+                    innerX.Add(x);
+                    innerY.Add(y);
+                }
+                if (outerRing[index])
+                {
+                    outerX.Add(x);
+                    outerY.Add(y);
+                }
+            }
+        }
+
+        return new SliderPuzzleMask(innerX.ToArray(), innerY.ToArray(), outerX.ToArray(), outerY.ToArray(),
+            squareLeft, squareTop, squareRight, squareBottom);
     }
 
     private static bool TryFindSliderTarget(byte[] gray, string maskPath, out SliderTarget target)
@@ -724,77 +785,44 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             {
                 int maskLeft = x - puzzle.SquareRight;
                 int maskTop = y - puzzle.SquareBottom;
-                long interiorSum = 0;
-                long exteriorSum = 0;
-                int interiorCount = 0;
-                int exteriorCount = 0;
-                for (int my = 0; my < puzzle.Height; my++)
+                long innerSum = 0;
+                long outerSum = 0;
+                int innerCount = 0;
+                int outerCount = 0;
+                for (int i = 0; i < puzzle.InnerX.Length; i++)
                 {
-                    int gy = maskTop + my;
-                    if (gy < 0 || gy >= SliderBaselineHeight) continue;
-                    for (int mx = 0; mx < puzzle.Width; mx++)
-                    {
-                        int gx = maskLeft + mx;
-                        if (gx < SliderDetectionMinX || gx >= SliderBaselineWidth) continue;
-                        int value = gray[gy * SliderBaselineWidth + gx];
-                        if (puzzle.Interior[my * puzzle.Width + mx])
-                        {
-                            interiorSum += value;
-                            interiorCount++;
-                        }
-                        else
-                        {
-                            exteriorSum += value;
-                            exteriorCount++;
-                        }
-                    }
+                    int gy = maskTop + puzzle.InnerY[i];
+                    int gx = maskLeft + puzzle.InnerX[i];
+                    if (gy < 0 || gy >= SliderBaselineHeight
+                        || gx < SliderDetectionMinX || gx >= SliderBaselineWidth) continue;
+                    innerSum += gray[gy * SliderBaselineWidth + gx];
+                    innerCount++;
                 }
-                if (interiorCount < 700 || exteriorCount < 900) continue;
+                for (int i = 0; i < puzzle.OuterX.Length; i++)
+                {
+                    int gy = maskTop + puzzle.OuterY[i];
+                    int gx = maskLeft + puzzle.OuterX[i];
+                    if (gy < 0 || gy >= SliderBaselineHeight
+                        || gx < SliderDetectionMinX || gx >= SliderBaselineWidth) continue;
+                    outerSum += gray[gy * SliderBaselineWidth + gx];
+                    outerCount++;
+                }
+                if (innerCount == 0 || outerCount == 0) continue;
 
-                double interiorMean = interiorSum / (double)interiorCount;
-                double exteriorMean = exteriorSum / (double)exteriorCount;
-                int squareWidth = puzzle.SquareRight - puzzle.SquareLeft + 1;
-                int squareHeight = puzzle.SquareBottom - puzzle.SquareTop + 1;
-                if (!TryMeanRegion(gray, x - squareWidth + 1, y - 7, squareWidth, 8, out double bottomInside)
-                    || !TryMeanRegion(gray, x - squareWidth + 1, y + 4, squareWidth, 7, out double bottomOutside)
-                    || !TryMeanRegion(gray, x - 7, y - squareHeight + 1, 8, squareHeight, out double rightInside)
-                    || !TryMeanRegion(gray, x + 4, y - squareHeight + 1, 7, squareHeight, out double rightOutside))
+                double innerMean = innerSum / (double)innerCount;
+                double outerMean = outerSum / (double)outerCount;
+                double ringGain = innerMean - outerMean;
+                if (innerMean < SliderPuzzleMinimumInnerMean
+                    || ringGain < SliderPuzzleMinimumRingGain
+                    || ringGain <= bestScore)
                     continue;
-
-                double interiorGain = interiorMean - exteriorMean;
-                double bottomGain = bottomInside - bottomOutside;
-                double rightGain = rightInside - rightOutside;
-                // Shape is fixed, while the semi-transparent fill takes the background colour.
-                // Maximising the inside/outside lightness gain is therefore the closest mask fit.
-                double score = interiorGain + 0.50 * bottomGain + 0.80 * rightGain
-                    + 0.05 * (interiorMean - 190);
-                if (interiorMean < 185 || interiorGain < 8 || bottomGain < 8 || rightGain < 4 || score <= bestScore)
-                    continue;
-                bestScore = score;
-                best = new SliderTarget(score, x, y, interiorMean, exteriorMean, interiorGain, bottomGain, rightGain);
+                bestScore = ringGain;
+                best = new SliderTarget(ringGain, x, y, innerMean, outerMean, ringGain);
             }
         }
 
-        if (best == null || best.Score < 20) return false;
+        if (best == null || best.Score < SliderPuzzleMinimumRingGain) return false;
         target = best;
-        return true;
-    }
-
-    private static bool TryMeanRegion(byte[] gray, int x, int y, int width, int height, out double mean)
-    {
-        mean = 0;
-        int x0 = Math.Max(SliderDetectionMinX, x);
-        int x1 = Math.Min(SliderBaselineWidth, x + width);
-        int y0 = Math.Max(0, y);
-        int y1 = Math.Min(SliderBaselineHeight, y + height);
-        if (x0 >= x1 || y0 >= y1) return false;
-        long sum = 0;
-        for (int row = y0; row < y1; row++)
-        {
-            int offset = row * SliderBaselineWidth + x0;
-            for (int column = x0; column < x1; column++) sum += gray[offset + column - x0];
-        }
-        mean = sum / (double)((x1 - x0) * (y1 - y0));
         return true;
     }
 
