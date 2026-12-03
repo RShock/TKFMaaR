@@ -157,11 +157,6 @@
             "Node.Action.Starting": "重新连线已达五次，网络仍未恢复，结束本次登录并交由统一异常恢复处理"
         }
     },
-    "GameLoginRestartOnce": {
-        "next": [
-            "GameLoginStopAfterTimeout"
-        ]
-    },
     "GameLoginStopAfterTimeout": {
         "recognition": {
             "type": "DirectHit"
@@ -426,37 +421,6 @@
             }
         }
     },
-    "GameLoginConfirmMain": {
-        "next": [
-            "GameLoginDispatch"
-        ]
-    },
-    "GameLoginMainInterrupted": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "TkfmRecoverySessionExpiredTarget",
-                    "GameLoginReconnect",
-                    "GameSkipStartupAnimation",
-                    "CommonWaitLoading",
-                    "GameWaitResourceCheck",
-                    "GameCloseGift",
-                    "GameCloseAnnouncement",
-                    "GameCloseEventSignIn",
-                    "GameCloseSignIn",
-                    "GameTapTitleScreen"
-                ]
-            }
-        },
-        "action": {
-            "type": "DoNothing"
-        },
-        "next": [
-            "GameLoginAfterAdvertisement"
-        ],
-        "max_hit": 5
-    },
     "GameLoginAfterAdvertisement": {
         "recognition": {
             "type": "DirectHit"
@@ -486,25 +450,6 @@
             "type": "DirectHit"
         },
         "inverse": true
-    },
-    "GameLoginNeedsCompletion": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "TkfmRecoverySessionExpiredTarget",
-                    "GameLoginReconnect",
-                    "GameTapTitleScreen",
-                    "GameWaitResourceCheck",
-                    "GameCloseGift",
-                    "GameCloseAnnouncement",
-                    "GameCloseEventSignIn",
-                    "GameCloseSignIn",
-                    "GameSkipStartupAnimation",
-                    "CommonWaitLoading"
-                ]
-            }
-        }
     },
     "GameSkipStartupAnimation": {
         "recognition": {
@@ -751,26 +696,6 @@
                     90
                 ],
                 "threshold": 0.85
-            }
-        }
-    },
-    "__GameLoginGamePageVisible": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "CommonMainReady",
-                    "DailyShopAlreadyInShop",
-                    "__DailyFriendStaminaProfilePage",
-                    "__DailyAlchemyOrdersPageReady",
-                    "__DailyRecruitmentOverviewTitle",
-                    "__DailyRecruitmentSetupReady",
-                    "__GameLoginDispatchOverview",
-                    "__GameLoginTrainingDetail",
-                    "__GameLoginTaskPage",
-                    "CommonReturnMainFromStaminaStageList",
-                    "CommonReturnMainFromSummon"
-                ]
             }
         }
     },

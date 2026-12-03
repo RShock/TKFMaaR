@@ -110,18 +110,12 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 && !RunOnce(context, processor, initialize, InitializationOverride(processor, initialize)))
                 throw new InvalidOperationException("无法初始化任务账目：" + initialize);
             string? nonRetryableHit = (string?)param["non_retryable_hit"];
-            ulong previousNonRetryableHits = 0;
-            if (!string.IsNullOrWhiteSpace(nonRetryableHit))
-                context.GetHitCount(nonRetryableHit, out previousNonRetryableHits);
-            ulong previousContinueQueueHits = 0;
-            if (!string.IsNullOrWhiteSpace(continueQueueFailureHit))
-                context.GetHitCount(continueQueueFailureHit, out previousContinueQueueHits);
-            if (EnsureGameRunning(context, processor)
-                && RunAttempt(context, processor, entry, successAnyHit))
-                return !Cancelled(context, processor);
-            if (Cancelled(context, processor)) return false;
-            if (FinishContinueQueueFailure(context, processor, continueQueueFailureHit, previousContinueQueueHits))
-                return false;
+            ulong previousNonRetryableHits = HitCount(context, nonRetryableHit);
+            ulong previousContinueQueueHits = HitCount(context, continueQueueFailureHit);
+            var firstAttempt = EvaluateAttempt(context, processor,
+                EnsureGameRunning(context, processor) && RunAttempt(context, processor, entry, successAnyHit),
+                continueQueueFailureHit, previousContinueQueueHits);
+            if (firstAttempt != AttemptOutcome.Failed) return firstAttempt == AttemptOutcome.Succeeded;
             RecordFailure(context, label + "首次执行失败");
             if (accountQueue && !accountHomeRetry) return false;
             if (IncompleteMemberLogin(context))
@@ -131,9 +125,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                     ? PauseForFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure)
                     : FinishFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure);
             }
-            if (!string.IsNullOrWhiteSpace(nonRetryableHit)
-                && context.GetHitCount(nonRetryableHit, out var nonRetryableHits)
-                && nonRetryableHits > previousNonRetryableHits)
+            if (HitCount(context, nonRetryableHit) > previousNonRetryableHits)
             {
                 string reason = (string?)param["non_retryable_reason"] ?? label + "尚未满足游戏内的前置条件。";
                 if (accountQueue) return false;
@@ -183,16 +175,14 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             string retryOverride = RetryOverride(entry).ToString(Formatting.None);
             processor.AddLog("[异常恢复] " + label + "：从任务入口重新执行（仅一次）。", changeColor: false);
             // Navigation reset also resets the selected-tab failure marker.
-            previousContinueQueueHits = 0;
-            if (RunAttempt(context, processor, entry, successAnyHit, retryOverride))
+            var retry = EvaluateAttempt(context, processor,
+                RunAttempt(context, processor, entry, successAnyHit, retryOverride), continueQueueFailureHit, 0);
+            if (retry == AttemptOutcome.Succeeded)
             {
-                if (Cancelled(context, processor)) return false;
                 processor.AddLog("[异常恢复] " + label + "重试成功。", changeColor: false);
                 return true;
             }
-            if (Cancelled(context, processor)) return false;
-            if (FinishContinueQueueFailure(context, processor, continueQueueFailureHit, previousContinueQueueHits))
-                return false;
+            if (retry != AttemptOutcome.Failed) return false;
             RecordFailure(context, label + "重试后仍异常");
             if (accountQueue) return false;
             return FinishFailure(processor, label + "重试后仍异常，恢复重跑额度已用尽。", continueAfterFailure);
@@ -219,22 +209,29 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         }
     }
 
-    private static bool FinishContinueQueueFailure(IMaaContext context, MaaProcessor processor,
-        string? failureHit, ulong previousHits)
-    {
-        if (string.IsNullOrWhiteSpace(failureHit) || !context.GetHitCount(failureHit, out var hits)
-            || hits <= previousHits) return false;
+    private enum AttemptOutcome { Succeeded, Failed, Cancelled, ContinueQueue }
 
+    private static AttemptOutcome EvaluateAttempt(IMaaContext context, MaaProcessor processor, bool succeeded,
+        string? continueQueueFailureHit, ulong previousHits)
+    {
+        if (Cancelled(context, processor)) return AttemptOutcome.Cancelled;
+        if (succeeded) return AttemptOutcome.Succeeded;
+        if (HitCount(context, continueQueueFailureHit) <= previousHits) return AttemptOutcome.Failed;
+        RecordContinueQueueFailure(context, processor);
+        return AttemptOutcome.ContinueQueue;
+    }
+
+    private static void RecordContinueQueueFailure(IMaaContext context, MaaProcessor processor)
+    {
         const string reason = "消耗体力：已确认「限时活动」选中，未找到指定活动或关卡。";
         RecordFailure(context, reason);
         var continueQueue = AppDomain.CurrentDomain.GetData(ContinueQueueFailureKey) as Func<MaaProcessor, bool>;
         if (continueQueue?.Invoke(processor) != true)
         {
             processor.AddLog("[异常恢复] " + reason + " 无法应用本次队列继续策略。", "OrangeRed");
-            return true;
+            return;
         }
         processor.AddLog("[异常恢复] " + reason + " 当前步骤记为失败，继续下一步骤。", "OrangeRed");
-        return true;
     }
 
     private static void RecordFailure(IMaaContext context, string reason)
@@ -310,16 +307,15 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     private static bool Cancelled(IMaaContext context, MaaProcessor processor) =>
         context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
 
-    private static ulong WebPageFaultCount(IMaaContext context)
-    {
-        context.GetHitCount("TkfmRecoveryWebPageUnavailable", out var errors);
-        context.GetHitCount("TkfmRecoveryWebPageUnavailablePriority", out var priority);
-        return errors + priority;
-    }
+    private static ulong HitCount(IMaaContext context, string? node) =>
+        !string.IsNullOrWhiteSpace(node) && context.GetHitCount(node, out var hits) ? hits : 0;
+
+    private static ulong WebPageFaultCount(IMaaContext context) =>
+        HitCount(context, "TkfmRecoveryWebPageUnavailable")
+        + HitCount(context, "TkfmRecoveryWebPageUnavailablePriority");
 
     private static bool IncompleteMemberLogin(IMaaContext context) =>
-        context.GetHitCount(MemberLogin, out var attempted) && attempted > 0
-        && (!context.GetHitCount(MemberLoginSucceeded, out var completed) || completed == 0);
+        HitCount(context, MemberLogin) > 0 && HitCount(context, MemberLoginSucceeded) == 0;
 
     private static JObject MemberLoginOverride(MaaProcessor processor)
     {
@@ -389,11 +385,11 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
 
         var before = new ulong[successAnyHit.Count];
         for (int i = 0; i < successAnyHit.Count; i++)
-            if (context.GetHitCount(successAnyHit[i], out var count)) before[i] = count;
+            before[i] = HitCount(context, successAnyHit[i]);
 
         if (!RunOnce(context, processor, entry, overrides)) return false;
         for (int i = 0; i < successAnyHit.Count; i++)
-            if (context.GetHitCount(successAnyHit[i], out var count) && count > before[i]) return true;
+            if (HitCount(context, successAnyHit[i]) > before[i]) return true;
 
         processor.AddLog("[异常恢复] " + entry + "返回成功，但未命中完成节点："
             + string.Join(" / ", successAnyHit) + "。安全返回主页不等于任务完成。", "OrangeRed");

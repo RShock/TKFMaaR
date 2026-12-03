@@ -611,29 +611,6 @@
             }
         }
     },
-    "TkfmRecoveryAdvertisementClosed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "TkfmRecoveryVisibleGame"
-                    ],
-                    "absent": [
-                        "TkfmRecoverySessionExpiredTarget",
-                        "GameCloseGift",
-                        "GameCloseAnnouncement",
-                        "GameCloseEventSignIn",
-                        "TkfmRecoveryMonthlyCardTarget"
-                    ]
-                }
-            }
-        },
-        "focus": {
-            "Node.Action.Succeeded": "异常恢复：广告已关闭且游戏页面已识别，回到中断处继续识别；保留购买记录和资源额度。"
-        }
-    },
     "TkfmRecoveryAnnouncementClosed": {
         "recognition": {
             "type": "OCR",
