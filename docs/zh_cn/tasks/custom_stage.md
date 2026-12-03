@@ -107,18 +107,18 @@ flowchart TD
 
 ## 实现映射
 
-| 模块 | 文件或节点 |
-| --- | --- |
-| 唯一用户任务 | assets/interface.json：消耗体力 / DailyStaminaStart |
-| 内置列表和固定自定义存储项生成 | tools/build_stamina_activities.py / __TKFM_CUSTOM_STAGE__ |
-| 下拉框扩展、当前任务内添加管理、右侧实时画面缓存裁剪及配置装配 | assets/resource/custom/TkfmCustomStage.cs |
-| 任务稳定引用 | 体力消耗关卡Option.Data.custom_stage_profile_id；当前会话合并至pipeline_override.CustomStageConfig.attach.profile_id |
-| 限时活动页签 | CustomStageLimitedActivitySelected、Common/LimitedActivitySelected720.png、Common/LimitedActivityTab720.png |
-| 无状态图片导航 | custom_stage.json：CustomStageActivityRouter、CustomStageMainExpedition、CustomStageOpenLimitedActivities、CustomStageOpenEntry、CustomStageLimitedListRouter、CustomStageOpenTarget、CustomStageScrollDown |
-| 详情确认与战斗 | CustomStageConfirmDetail、CustomStageDirectBattle、既有DailyStamina节点 |
-| 活动分数 | CustomStageScoreBefore、CustomStageScoreAfter、CustomStageScoreAfterRound、TkfmCustomStage |
-| 唯一异常恢复 | CustomStageWithRecovery → CustomStageActivityRouter |
-| 兼容保留的配置和图片 | 实例TkfmCustomStageProfilesV1、安装目录userdata/resource/image/UserStages/；沿用UserStages相对引用 |
+| 模块                                                           | 文件或节点                                                                                                                                                                                                  |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 唯一用户任务                                                   | assets/interface.json：消耗体力 / DailyStaminaStart                                                                                                                                                         |
+| 内置列表和固定自定义存储项生成                                 | tools/build_stamina_activities.py / **TKFM_CUSTOM_STAGE**                                                                                                                                                   |
+| 下拉框扩展、当前任务内添加管理、右侧实时画面缓存裁剪及配置装配 | assets/resource/custom/TkfmCustomStage.cs                                                                                                                                                                   |
+| 任务稳定引用                                                   | 体力消耗关卡Option.Data.custom_stage_profile_id；当前会话合并至pipeline_override.CustomStageConfig.attach.profile_id                                                                                        |
+| 限时活动页签                                                   | CustomStageLimitedActivitySelected、Common/LimitedActivitySelected720.png、Common/LimitedActivityTab720.png                                                                                                 |
+| 无状态图片导航                                                 | custom_stage.json：CustomStageActivityRouter、CustomStageMainExpedition、CustomStageOpenLimitedActivities、CustomStageOpenEntry、CustomStageLimitedListRouter、CustomStageOpenTarget、CustomStageScrollDown |
+| 详情确认与战斗                                                 | CustomStageConfirmDetail、CustomStageDirectBattle、既有DailyStamina节点                                                                                                                                     |
+| 活动分数                                                       | CustomStageScoreBefore、CustomStageScoreAfter、CustomStageScoreAfterRound、TkfmCustomStage                                                                                                                  |
+| 唯一异常恢复                                                   | CustomStageWithRecovery → CustomStageActivityRouter                                                                                                                                                         |
+| 兼容保留的配置和图片                                           | 实例TkfmCustomStageProfilesV1、安装目录userdata/resource/image/UserStages/；沿用UserStages相对引用                                                                                                          |
 
 ## 限制和完成状态
 

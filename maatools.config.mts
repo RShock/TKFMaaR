@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import type { FullConfig } from "@nekosu/maa-tools";
+import {readFileSync} from "node:fs";
+import type {FullConfig} from "@nekosu/maa-tools";
 
 const requirements = readFileSync(new URL("./tools/requirements.txt", import.meta.url), "utf8");
 const pins = [...requirements.matchAll(/^maafw==([0-9]+\.[0-9]+\.[0-9]+)$/gm)];

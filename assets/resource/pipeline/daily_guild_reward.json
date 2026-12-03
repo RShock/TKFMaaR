@@ -35,7 +35,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyGuildReward/GuildUnselected720.png",
-                "roi": [303, 1167, 114, 76],
+                "roi": [
+                    303,
+                    1167,
+                    114,
+                    76
+                ],
                 "threshold": 0.89
             }
         }
@@ -45,7 +50,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyGuildReward/GuildSelected720.png",
-                "roi": [303, 1167, 114, 76],
+                "roi": [
+                    303,
+                    1167,
+                    114,
+                    76
+                ],
                 "threshold": 0.89
             }
         }
@@ -53,7 +63,10 @@
     "DailyGuildRewardOpen": {
         "recognition": {
             "type": "And",
-            "param": {"all_of": ["__DailyGuildRewardGuildUnselected", "CommonMainReady"], "box_index": 0}
+            "param": {"all_of": [
+                    "__DailyGuildRewardGuildUnselected",
+                    "CommonMainReady"
+                ], "box_index": 0}
         },
         "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
@@ -65,7 +78,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyGuildReward/RewardIcon650720.png",
-                "roi": [551, 1030, 83, 78],
+                "roi": [
+                    551,
+                    1030,
+                    83,
+                    78
+                ],
                 "threshold": 0.88
             }
         }
@@ -76,7 +94,10 @@
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["__DailyGuildRewardIcon650", "__DailyGuildRewardGuildSelected"],
+                    "required": [
+                        "__DailyGuildRewardIcon650",
+                        "__DailyGuildRewardGuildSelected"
+                    ],
                     "absent": [
                         "__DailyTaskRewardsRewardPopup",
                         "__DailyTaskRewardsInventoryFullTarget",
@@ -90,7 +111,10 @@
         "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "max_hit": 1,
-        "next": ["DailyGuildRewardConfirm", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "DailyGuildRewardConfirm",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "on_error": ["DailyGuildRewardResponseUnconfirmed"],
         "timeout": 8000,
         "focus": {"Node.Action.Starting": "领取协会奖励：点击魔核共建 650 档奖励，等待领取物品弹窗。"}
@@ -103,7 +127,10 @@
         "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "max_hit": 1,
-        "next": ["DailyGuildRewardConfirmed", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "DailyGuildRewardConfirmed",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "on_error": ["DailyGuildRewardResponseUnconfirmed"],
         "timeout": 8000
     },
@@ -119,7 +146,10 @@
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
                     "required": ["__DailyGuildRewardGuildSelected"],
-                    "absent": ["__DailyTaskRewardsRewardPopup", "__DailyTaskRewardsRewardConfirmButton"]
+                    "absent": [
+                        "__DailyTaskRewardsRewardPopup",
+                        "__DailyTaskRewardsRewardConfirmButton"
+                    ]
                 }
             }
         },

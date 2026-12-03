@@ -97,4 +97,4 @@ flowchart TD
 
 - `CommonEnsureMain` 返回父流程；`CommonStopOnMain` 则在主界面识别成功后停止整个任务。
 
-公共广告关闭入口CommonCloseMainGift及兼容节点__CommonGiftTabs复用GameCloseGift的箭头、精选、月卡同帧识图，点击箭头图片中心；不保留页签OCR或固定返回坐标兜底。调教详情的公共返回识别同样改用稳定的选中道具页签。
+公共广告关闭入口CommonCloseMainGift及兼容节点\_\_CommonGiftTabs复用GameCloseGift的箭头、精选、月卡同帧识图，点击箭头图片中心；不保留页签OCR或固定返回坐标兜底。调教详情的公共返回识别同样改用稳定的选中道具页签。

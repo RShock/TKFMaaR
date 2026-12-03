@@ -50,16 +50,16 @@ flowchart TD
 
 ## 页面识别
 
-| 页面状态   | 识别目标                                   | 识别方式      | ROI/素材                                  |
-| ---------- | ------------------------------------------ | ------------- | ----------------------------------------- |
-| 主界面入口 | 召唤按钮                                   | TemplateMatch | `Common/MainSummonButton720.png`         |
-| 征才总览   | 全境征才、张贴榜单、一键录取               | OCR/And       | 标题、四栏及底部按钮区                    |
-| 词条决策   | 五槽各一个已知词条、刷新次数；连续两次一致 | Agent 内 OCR  | `TAG_SLOT_ROIS`、`TAG_ROI`、`REFRESH_ROI` |
-| 招募设置   | 招募时间、开始招募                         | OCR           | 设置页和底部按钮                          |
-| 阻挡弹窗   | 提示、确认、警告；不自动点击弹窗           | OCR           | `__DailyRecruitmentBlockingPrompt`        |
-| 立即处理   | 紧急征召、人才录取、空栏位、票券提示及确定 | TemplateMatch/Agent | `DailyRecruitment/*720.png`，各栏局部 ROI |
-| 加速确认   | 紧急录用证提示与完整蓝色确定按钮 | TemplateMatch/And | `EmergencyPrompt720.png`、`EmergencyConfirmButton720.png`；按钮ROI `[382,748,220,75]` |
-| 批量收取   | 一键录取、SKIP、Character Get、关闭 | TemplateMatch/And | 底部按钮、右上角及结果汇总标题 |
+| 页面状态   | 识别目标                                   | 识别方式            | ROI/素材                                                                              |
+| ---------- | ------------------------------------------ | ------------------- | ------------------------------------------------------------------------------------- |
+| 主界面入口 | 召唤按钮                                   | TemplateMatch       | `Common/MainSummonButton720.png`                                                      |
+| 征才总览   | 全境征才、张贴榜单、一键录取               | OCR/And             | 标题、四栏及底部按钮区                                                                |
+| 词条决策   | 五槽各一个已知词条、刷新次数；连续两次一致 | Agent 内 OCR        | `TAG_SLOT_ROIS`、`TAG_ROI`、`REFRESH_ROI`                                             |
+| 招募设置   | 招募时间、开始招募                         | OCR                 | 设置页和底部按钮                                                                      |
+| 阻挡弹窗   | 提示、确认、警告；不自动点击弹窗           | OCR                 | `__DailyRecruitmentBlockingPrompt`                                                    |
+| 立即处理   | 紧急征召、人才录取、空栏位、票券提示及确定 | TemplateMatch/Agent | `DailyRecruitment/*720.png`，各栏局部 ROI                                             |
+| 加速确认   | 紧急录用证提示与完整蓝色确定按钮           | TemplateMatch/And   | `EmergencyPrompt720.png`、`EmergencyConfirmButton720.png`；按钮ROI `[382,748,220,75]` |
+| 批量收取   | 一键录取、SKIP、Character Get、关闭        | TemplateMatch/And   | 底部按钮、右上角及结果汇总标题                                                        |
 
 ## 异常与分支
 

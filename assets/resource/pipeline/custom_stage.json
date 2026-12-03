@@ -44,7 +44,12 @@
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [50, 140, 620, 900],
+                "roi": [
+                    50,
+                    140,
+                    620,
+                    900
+                ],
                 "expected": ["[扫掃][荡蕩]\\s*(?:[2-9]|[1-9][0-9]+)\\s*次"]
             }
         }
@@ -113,7 +118,10 @@
             "CustomStageStageNotFound"
         ],
         "timeout": 6000,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageScoreAfter": {
         "recognition": {
@@ -388,7 +396,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "Common/LimitedActivitySelected720.png",
-                "roi": [486, 88, 138, 84],
+                "roi": [
+                    486,
+                    88,
+                    138,
+                    84
+                ],
                 "method": 10001,
                 "threshold": 0.9
             }
@@ -510,33 +523,55 @@
     "__CustomStageCaesarSelectedTitle": {
         "recognition": {
             "type": "TemplateMatch",
-            "param": {"template": "CustomStage/CaesarSelectedTitle720.png", "roi": [65, 765, 133, 64], "threshold": 0.9}
+            "param": {"template": "CustomStage/CaesarSelectedTitle720.png", "roi": [
+                    65,
+                    765,
+                    133,
+                    64
+                ], "threshold": 0.9}
         }
     },
     "__CustomStageCaesarFirstCard": {
         "recognition": {
             "type": "TemplateMatch",
-            "param": {"template": "CustomStage/CaesarFirstCard720.png", "roi": [72, 656, 190, 97], "threshold": 0.9}
+            "param": {"template": "CustomStage/CaesarFirstCard720.png", "roi": [
+                    72,
+                    656,
+                    190,
+                    97
+                ], "threshold": 0.9}
         }
     },
     "__CustomStageConfiguredCaesarSelected": {
         "recognition": {
             "type": "And",
             "param": {
-                "all_of": ["__CustomStageEntryFirstCardMatch", "__CustomStageCaesarFirstCard", "__CustomStageCaesarSelectedTitle"]
+                "all_of": [
+                    "__CustomStageEntryFirstCardMatch",
+                    "__CustomStageCaesarFirstCard",
+                    "__CustomStageCaesarSelectedTitle"
+                ]
             }
         }
     },
     "__CustomStageConfiguredEventSelected": {
         "recognition": {
             "type": "Or",
-            "param": {"any_of": ["__CustomStageEntryBannerMatch", "__CustomStageConfiguredCaesarSelected"]}
+            "param": {"any_of": [
+                    "__CustomStageEntryBannerMatch",
+                    "__CustomStageConfiguredCaesarSelected"
+                ]}
         }
     },
     "__CustomStageEventAttackButton": {
         "recognition": {
             "type": "TemplateMatch",
-            "param": {"template": "CustomStage/EventAttack720.png", "roi": [268, 1070, 184, 162], "threshold": 0.9}
+            "param": {"template": "CustomStage/EventAttack720.png", "roi": [
+                    268,
+                    1070,
+                    184,
+                    162
+                ], "threshold": 0.9}
         }
     },
     "CustomStageAttackEntry": {
@@ -545,10 +580,18 @@
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["__CustomStageEventAttackButton", "CustomStageLimitedActivitySelected", "__CustomStageConfiguredEventSelected"],
+                    "required": [
+                        "__CustomStageEventAttackButton",
+                        "CustomStageLimitedActivitySelected",
+                        "__CustomStageConfiguredEventSelected"
+                    ],
                     "absent": [
-                        "TkfmRecoveryLoginTarget", "TkfmRecoveryReturnTitleTarget", "GameCloseGift",
-                        "GameCloseAnnouncement", "GameCloseEventSignIn", "TkfmRecoveryMonthlyCardTarget"
+                        "TkfmRecoveryLoginTarget",
+                        "TkfmRecoveryReturnTitleTarget",
+                        "GameCloseGift",
+                        "GameCloseAnnouncement",
+                        "GameCloseEventSignIn",
+                        "TkfmRecoveryMonthlyCardTarget"
                     ]
                 }
             }
@@ -691,14 +734,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [545, 640], "end": [175, 640], "duration": 700}
+            "param": {"begin": [
+                    545,
+                    640
+                ], "end": [
+                    175,
+                    640
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageSearchDownFirst": {
         "recognition": {
@@ -707,14 +762,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [360, 940], "end": [360, 570], "duration": 700}
+            "param": {"begin": [
+                    360,
+                    940
+                ], "end": [
+                    360,
+                    570
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageSearchLeft": {
         "recognition": {
@@ -723,14 +790,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [175, 640], "end": [545, 640], "duration": 700}
+            "param": {"begin": [
+                    175,
+                    640
+                ], "end": [
+                    545,
+                    640
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageSearchUp": {
         "recognition": {
@@ -739,14 +818,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [360, 570], "end": [360, 940], "duration": 700}
+            "param": {"begin": [
+                    360,
+                    570
+                ], "end": [
+                    360,
+                    940
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageSearchRightAgain": {
         "recognition": {
@@ -755,14 +846,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [545, 640], "end": [175, 640], "duration": 700}
+            "param": {"begin": [
+                    545,
+                    640
+                ], "end": [
+                    175,
+                    640
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageSearchDownAgain": {
         "recognition": {
@@ -771,14 +874,26 @@
         },
         "action": {
             "type": "Swipe",
-            "param": {"begin": [360, 940], "end": [360, 570], "duration": 700}
+            "param": {"begin": [
+                    360,
+                    940
+                ], "end": [
+                    360,
+                    570
+                ], "duration": 700}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 350,
-        "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
+        "next": [
+            "CustomStageScoreResumeList",
+            "[JumpBack]CommonWaitLoading"
+        ],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
+        "on_error": [
+            "DailyStaminaLimitedStageMissing",
+            "CustomStageNavigationNotFound"
+        ]
     },
     "CustomStageNavigationNotFound": {
         "next": [
@@ -805,7 +920,12 @@
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [90, 595, 550, 65],
+                "roi": [
+                    90,
+                    595,
+                    550,
+                    65
+                ],
                 "expected": ["活动进度\\s*需完成.{1,40}后开启"]
             }
         },
@@ -818,10 +938,23 @@
         "recognition": {
             "type": "ColorMatch",
             "param": {
-                "roi": [520, 1129, 107, 6],
+                "roi": [
+                    520,
+                    1129,
+                    107,
+                    6
+                ],
                 "method": 4,
-                "lower": [145, 140, 135],
-                "upper": [185, 180, 180],
+                "lower": [
+                    145,
+                    140,
+                    135
+                ],
+                "upper": [
+                    185,
+                    180,
+                    180
+                ],
                 "count": 480,
                 "connected": true
             }
@@ -973,7 +1106,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "CustomStage/EventExchange720.png",
-                "roi": [594, 170, 118, 56],
+                "roi": [
+                    594,
+                    170,
+                    118,
+                    56
+                ],
                 "threshold": 0.9
             }
         }

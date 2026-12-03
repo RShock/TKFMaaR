@@ -1,21 +1,51 @@
 {
     "__DailyAffairsWarLevel": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level60720.png", "roi": [94, 100, 88, 1090], "threshold": 0.94}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level60720.png", "roi": [
+                    94,
+                    100,
+                    88,
+                    1090
+                ], "threshold": 0.94}}
     },
     "__DailyAffairsCommerceLevel": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level60720.png", "roi": [94, 100, 88, 1090], "threshold": 0.94}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level60720.png", "roi": [
+                    94,
+                    100,
+                    88,
+                    1090
+                ], "threshold": 0.94}}
     },
     "__DailyAffairsIntelLevel": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level40720.png", "roi": [94, 100, 88, 1090], "threshold": 0.94}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/Level40720.png", "roi": [
+                    94,
+                    100,
+                    88,
+                    1090
+                ], "threshold": 0.94}}
     },
     "__DailyAffairsWarDetailRank": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankIV720.png", "roi": [390, 150, 105, 58], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankIV720.png", "roi": [
+                    390,
+                    150,
+                    105,
+                    58
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsCommerceDetailRank": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankIV720.png", "roi": [390, 150, 105, 58], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankIV720.png", "roi": [
+                    390,
+                    150,
+                    105,
+                    58
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsIntelDetailRank": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankHigh720.png", "roi": [406, 150, 77, 58], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/RankHigh720.png", "roi": [
+                    406,
+                    150,
+                    77,
+                    58
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsWarCategory": {
         "recognition": {
@@ -288,40 +318,106 @@
         }
     },
     "__DailyAffairsSettingsTitle": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SettingsTitle720.png", "roi": [0, 50, 720, 1100], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SettingsTitle720.png", "roi": [
+                    0,
+                    50,
+                    720,
+                    1100
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsSettingsClose": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SettingsClose720.png", "roi": [0, 200, 720, 1080], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SettingsClose720.png", "roi": [
+                    0,
+                    200,
+                    720,
+                    1080
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsMaxDiamond": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/MaxDiamond720.png", "roi": [0, 60, 720, 1140], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/MaxDiamond720.png", "roi": [
+                    0,
+                    60,
+                    720,
+                    1140
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsSweepStart": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SweepStartText720.png", "roi": [0, 100, 720, 1180], "threshold": 0.90}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/SweepStartText720.png", "roi": [
+                    0,
+                    100,
+                    720,
+                    1180
+                ], "threshold": 0.9}}
     },
     "__DailyAffairsOpenSweep": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/OpenSweep720.png", "roi": [0, 0, 720, 1280], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/OpenSweep720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsResultTitle": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/ResultTitle720.png", "roi": [0, 70, 720, 850], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/ResultTitle720.png", "roi": [
+                    0,
+                    70,
+                    720,
+                    850
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsResultDone": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/ResultDone720.png", "roi": [0, 350, 720, 930], "threshold": 0.85}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/ResultDone720.png", "roi": [
+                    0,
+                    350,
+                    720,
+                    930
+                ], "threshold": 0.85}}
     },
     "__DailyAffairsWarPreviewIcon": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/WarPreviewIcon720.png", "roi": [0, 0, 720, 1280], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/WarPreviewIcon720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsIntelPreviewIcon": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/IntelPreviewIcon720.png", "roi": [0, 0, 720, 1280], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/IntelPreviewIcon720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsCommercePreviewIcon": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/CommercePreviewIcon720.png", "roi": [0, 0, 720, 1280], "threshold": 0.92}}
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"template": "DailyAffairs/CommercePreviewIcon720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.92}
+        }
     },
     "__DailyAffairsCouponPreviewIcon": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/CouponPreviewIcon720.png", "roi": [0, 0, 720, 1280], "threshold": 0.92}}
+        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/CouponPreviewIcon720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.92}}
     },
     "__DailyAffairsStaminaPreviewIcon": {
-        "recognition": {"type": "TemplateMatch", "param": {"template": "DailyAffairs/StaminaPreviewIcon720.png", "roi": [0, 0, 720, 1280], "threshold": 0.92}}
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"template": "DailyAffairs/StaminaPreviewIcon720.png", "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ], "threshold": 0.92}
+        }
     },
     "__DailyAffairsCastle": {
         "recognition": {

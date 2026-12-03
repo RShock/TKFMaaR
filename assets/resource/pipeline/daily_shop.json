@@ -51,7 +51,10 @@
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["__DailyShopMainButton", "__DailyShopHomeExpedition"],
+                    "required": [
+                        "__DailyShopMainButton",
+                        "__DailyShopHomeExpedition"
+                    ],
                     "absent": [
                         "TkfmRecoveryReturnTitleTarget",
                         "TkfmRecoverySessionExpiredTarget",

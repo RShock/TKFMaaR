@@ -459,7 +459,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyAlchemyOrders/HomeExpedition720.png",
-                "roi": [480, 820, 240, 210],
+                "roi": [
+                    480,
+                    820,
+                    240,
+                    210
+                ],
                 "threshold": 0.9
             }
         }
@@ -469,7 +474,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyAlchemyOrders/HomeCastleSelected720.png",
-                "roi": [55, 1165, 145, 85],
+                "roi": [
+                    55,
+                    1165,
+                    145,
+                    85
+                ],
                 "threshold": 0.9
             }
         }

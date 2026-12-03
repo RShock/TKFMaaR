@@ -383,7 +383,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyStamina/SweepDisabled720.png",
-                "roi": [495, 1113, 157, 73],
+                "roi": [
+                    495,
+                    1113,
+                    157,
+                    73
+                ],
                 "method": 10001,
                 "threshold": 0.985
             }
@@ -393,7 +398,10 @@
         "recognition": {
             "type": "And",
             "param": {
-                "all_of": ["__DailyStaminaSweepButton", "__CustomStageSweepDisabledFill"]
+                "all_of": [
+                    "__DailyStaminaSweepButton",
+                    "__CustomStageSweepDisabledFill"
+                ]
             }
         }
     },
@@ -401,7 +409,10 @@
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["__DailyStaminaSweepDisabledTemplate", "__DailyStaminaSweepDisabledByFill"]
+                "any_of": [
+                    "__DailyStaminaSweepDisabledTemplate",
+                    "__DailyStaminaSweepDisabledByFill"
+                ]
             }
         }
     },
@@ -1114,7 +1125,10 @@
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["__CustomStageLimitedTabSelectedArtwork", "__CustomStageLimitedTabUnderline"],
+                    "required": [
+                        "__CustomStageLimitedTabSelectedArtwork",
+                        "__CustomStageLimitedTabUnderline"
+                    ],
                     "absent": [
                         "CommonWaitLoading",
                         "TkfmRecoveryWebPageUnavailableTarget",

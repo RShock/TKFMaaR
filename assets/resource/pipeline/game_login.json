@@ -751,7 +751,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "AccountSwitch/SwitchTitle720.png",
-                "roi": [0, 30, 87, 85],
+                "roi": [
+                    0,
+                    30,
+                    87,
+                    85
+                ],
                 "threshold": 0.85
             }
         }

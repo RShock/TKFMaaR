@@ -53,7 +53,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "GameLogin/ReturnTitleQuestion720.png",
-                "roi": [100, 585, 420, 95],
+                "roi": [
+                    100,
+                    585,
+                    420,
+                    95
+                ],
                 "threshold": 0.9
             }
         }
@@ -63,7 +68,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "GameLogin/ReturnTitleCancel720.png",
-                "roi": [110, 665, 245, 90],
+                "roi": [
+                    110,
+                    665,
+                    245,
+                    90
+                ],
                 "threshold": 0.9
             }
         }
@@ -72,7 +82,10 @@
         "recognition": {
             "type": "And",
             "param": {
-                "all_of": ["TkfmRecoveryReturnTitleQuestion", "TkfmRecoveryReturnTitleCancel"],
+                "all_of": [
+                    "TkfmRecoveryReturnTitleQuestion",
+                    "TkfmRecoveryReturnTitleCancel"
+                ],
                 "box_index": 1
             }
         }
@@ -112,7 +125,12 @@
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [0, 0, 720, 1280],
+                "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ],
                 "expected": ["网页无法打开"],
                 "threshold": 0.3
             }
@@ -188,7 +206,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "GameLogin/NetworkUnstableReason720.png",
-                "roi": [105, 582, 370, 55],
+                "roi": [
+                    105,
+                    582,
+                    370,
+                    55
+                ],
                 "threshold": 0.9
             }
         }
@@ -197,7 +220,10 @@
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["__TkfmRecoveryNetworkUnstableReason", "__TkfmRecoverySessionExpiredReasonText"]
+                "any_of": [
+                    "__TkfmRecoveryNetworkUnstableReason",
+                    "__TkfmRecoverySessionExpiredReasonText"
+                ]
             }
         }
     },
@@ -484,7 +510,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "GameLogin/MonthlyCardTitle720.png",
-                "roi": [0, 750, 190, 80],
+                "roi": [
+                    0,
+                    750,
+                    190,
+                    80
+                ],
                 "threshold": 0.9
             }
         }
@@ -565,7 +596,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "Common/BattleReturnMap720.png",
-                "roi": [380, 1170, 180, 65],
+                "roi": [
+                    380,
+                    1170,
+                    180,
+                    65
+                ],
                 "threshold": 0.87
             }
         }
@@ -777,7 +813,11 @@
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["AccountSwitchFormReady", "AccountSwitchChooseMember", "AccountSwitchOpenProviders"]
+                "any_of": [
+                    "AccountSwitchFormReady",
+                    "AccountSwitchChooseMember",
+                    "AccountSwitchOpenProviders"
+                ]
             }
         }
     },
@@ -785,7 +825,10 @@
         "enabled": false,
         "recognition": {
             "type": "And",
-            "param": {"all_of": ["TkfmRecoveryLoginAvailable", "TkfmRecoveryMemberLoginTarget"]}
+            "param": {"all_of": [
+                    "TkfmRecoveryLoginAvailable",
+                    "TkfmRecoveryMemberLoginTarget"
+                ]}
         },
         "next": ["TkfmRecoveryResumeLogin"],
         "on_error": ["TkfmTaskFailure"],

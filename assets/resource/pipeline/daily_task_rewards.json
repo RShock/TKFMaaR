@@ -1437,7 +1437,12 @@
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [85, 550, 550, 140],
+                "roi": [
+                    85,
+                    550,
+                    550,
+                    140
+                ],
                 "expected": [],
                 "threshold": 0.3
             }
@@ -1448,7 +1453,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "GameLogin/SessionExpiredConfirm720.png",
-                "roi": [235, 655, 250, 150],
+                "roi": [
+                    235,
+                    655,
+                    250,
+                    150
+                ],
                 "threshold": 0.94
             }
         }

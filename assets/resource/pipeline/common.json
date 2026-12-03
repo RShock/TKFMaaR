@@ -153,7 +153,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "Common/LoadingGlyphs720.png",
-                "roi": [54, 2, 211, 23],
+                "roi": [
+                    54,
+                    2,
+                    211,
+                    23
+                ],
                 "green_mask": true,
                 "method": 10001,
                 "threshold": 0.55
@@ -165,7 +170,12 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "Common/ConnectingGlyphs720.png",
-                "roi": [8, 2, 304, 23],
+                "roi": [
+                    8,
+                    2,
+                    304,
+                    23
+                ],
                 "green_mask": true,
                 "method": 10001,
                 "threshold": 0.55
