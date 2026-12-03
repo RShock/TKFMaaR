@@ -4,10 +4,7 @@ permissions:
   contents: read
 
 env:
-  # 版本控制：
-  # - 设置 VERSION 为空字符串时，下载 latest 版本
-  # - 设置 VERSION 为具体版本号时（如 v1.2.3），下载指定版本
-  MAAFW_VERSION: "v5.14.3"
+  # MaaFramework is pinned in tools/requirements.txt.
   MFAA_VERSION: "v2.16.2"
   PYTHON_VERSION: "3.12"
   PYTHON_ABI: "cp312"
@@ -138,14 +135,25 @@ jobs:
         with:
           submodules: true
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+
+      - name: Read MaaFramework pin
+        id: maafw_pin
+        shell: bash
+        run: |
+          version=$(python3 tools/runtime_versions.py)
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
       - name: Download MaaFramework
         id: download_maafw
         uses: robinraju/release-downloader@v1
         with:
           repository: MaaXYZ/MaaFramework
           fileName: "MAA-${{ matrix.os }}-${{ matrix.arch }}*"
-          latest: ${{ env.MAAFW_VERSION == '' }}
-          tag: ${{ env.MAAFW_VERSION }}
+          tag: ${{ steps.maafw_pin.outputs.tag }}
           out-file-path: "deps"
           extract: true
 
@@ -156,10 +164,26 @@ jobs:
         with:
           repository: MaaXYZ/MFAAvalonia
           fileName: "MFAAvalonia-*-${{ (matrix.os == 'win' && 'win') || (matrix.os == 'macos' && 'osx') || (matrix.os == 'linux' && 'linux') }}-${{ (matrix.arch == 'x86_64' && 'x64') || (matrix.arch == 'aarch64' && 'arm64') }}*"
-          latest: ${{ env.MFAA_VERSION == '' }}
           tag: ${{ env.MFAA_VERSION }}
           out-file-path: "MFA"
           extract: true
+
+      - name: Verify runtime release tags
+        env:
+          DOWNLOADED_MAAFW_TAG: ${{ steps.download_maafw.outputs.tag_name }}
+          DOWNLOADED_MFAA_TAG: ${{ steps.download_mfa.outputs.tag_name }}
+          PINNED_MAAFW_TAG: ${{ steps.maafw_pin.outputs.tag }}
+          TARGET_OS: ${{ matrix.os }}
+        shell: bash
+        run: |
+          if [[ "$DOWNLOADED_MAAFW_TAG" != "$PINNED_MAAFW_TAG" ]]; then
+            echo "MaaFramework release tag differs from the project pin."
+            exit 1
+          fi
+          if [[ "$TARGET_OS" != "android" && "$DOWNLOADED_MFAA_TAG" != "$MFAA_VERSION" ]]; then
+            echo "MFAAvalonia release tag differs from the project pin."
+            exit 1
+          fi
 
       - name: Download portable Python
         if: matrix.os != 'android'
@@ -171,11 +195,6 @@ jobs:
           out-file-path: "python-runtime"
           extract: true
           extract-path: "install"
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "${{ env.PYTHON_VERSION }}"
 
       - name: Set up startup hook SDK
         if: matrix.os != 'android'
@@ -228,12 +247,7 @@ jobs:
         if: matrix.os != 'android'
         shell: bash
         run: |
-          MAAFW_VERSION="${{ steps.download_maafw.outputs.tag_name }}"
-          MAAFW_VERSION="${MAAFW_VERSION#v}"
-          if [[ -z "${MAAFW_VERSION}" ]]; then
-            echo "The downloaded MaaFramework release did not provide a version tag."
-            exit 1
-          fi
+          MAAFW_VERSION=$(python3 tools/runtime_versions.py)
 
           # MaaFw wheels contain another copy of the native runtime. The Agent
           # uses MAAFW_BINARY_PATH to share the runtime already bundled for MFA.

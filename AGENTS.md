@@ -20,9 +20,9 @@ Git 跟踪运行代码、资源、构建与校验工具、功能流程说明和�
 
 ## Python 版本基线
 
-本项目开发与发布统一使用 Python 3.12；`tools/requirements.txt` 中的 `maafw` 版本必须与 CI 的 `MAAFW_VERSION` 以及插件使用的 MaaFramework native runtime 保持一致。当前评估并切换到 MaaFramework 5.14.3 与 MFAAvalonia 2.16.2，升级后仍须完成本地资源校验和实机回归。Python 3.14 可用于其他项目，但不作为本项目首选验证环境。
+开发与发布使用 Python 3.12。`tools/requirements.txt` 的 `maafw` 精确版本同时用于 Python、CI 原生包下载、Schema 同步及 maa-tools。`tools/run_dev.ps1` 在关闭前端前校验实际共享 DLL。MaaFramework 5.14.3 与 MFAAvalonia 2.16.2 是当前兼容组合。升级按独立兼容性迁移处理，核对 Schema、Agent API、原生 ABI、前端反射字段并完成资源校验与实机回归。
 
-Windows 本地开发环境使用 `.venv312/`，VS Code 默认解释器和终端均指向该目录；新终端设置 `PYTHONUTF8=1`，避免中文 Windows 控制台编码导致校验输出异常。`.python-version` 声明 Python 3.12，`maatools.config.mts` 固定校验运行时 5.14.3，资源校验 CI 也显式使用 Python 3.12。环境搭建与验收见 `docs/zh_cn/develop/development_environment.md`。虚拟环境、日志、截图和本地配置只保存在被 Git 忽略的路径中，不自动上传。
+Windows 本地开发环境使用 `.venv312/`，VS Code 默认解释器和终端均指向该目录；新终端设置 `PYTHONUTF8=1`，避免中文 Windows 控制台编码导致校验输出异常。`.python-version` 声明 Python 3.12，`maatools.config.mts` 读取项目固定的 MaaFramework 版本，资源校验 CI 也显式使用 Python 3.12。环境搭建与验收见 `docs/zh_cn/develop/development_environment.md`。虚拟环境、日志、截图和本地配置只保存在被 Git 忽略的路径中，不自动上传。
 
 ## 构建、测试与开发命令
 

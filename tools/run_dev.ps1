@@ -26,6 +26,10 @@ foreach ($requiredPath in ($requiredPaths + $sourceIcons)) {
     }
 }
 
+# Validate the shared DLL before closing the running frontend or writing settings.
+& $pythonPath (Join-Path $projectRoot 'tools/check_environment.py') --native-dir $nativePath
+if ($LASTEXITCODE -ne 0) { throw '开发运行时与项目锁定版本不一致，未启动开发版。' }
+
 $interface = Get-Content -LiteralPath $sourceInterfacePath -Raw -Encoding utf8 |
     ConvertFrom-Json -AsHashtable -Depth 100
 foreach ($resource in $interface.resource) {

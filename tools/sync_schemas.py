@@ -2,12 +2,10 @@
 
 import json
 from pathlib import Path
-import re
 import tempfile
 from urllib.request import urlopen
 
-
-ROOT = Path(__file__).resolve().parent.parent
+from runtime_versions import ROOT, maafw_version
 SCHEMAS = (
     "interface.schema.json",
     "interface_config.schema.json",
@@ -19,8 +17,7 @@ SCHEMAS = (
 
 
 def main() -> None:
-    requirements = (ROOT / "tools/requirements.txt").read_text(encoding="utf-8")
-    pinned = re.search(r"^maafw==([\d.]+)$", requirements, re.MULTILINE).group(1)
+    pinned = maafw_version()
     target_dir = ROOT / "deps/tools"
     target_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="schemas-", dir=target_dir.parent) as staging:
