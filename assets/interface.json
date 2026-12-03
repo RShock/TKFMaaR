@@ -500,6 +500,217 @@
                                 "DailyStaminaTrainingStart",
                                 "DailyStaminaReturnMainFromStageDetail"
                             ]
+                        },
+                        "DailyStaminaAppliedCase": {
+                            "attach": {
+                                "case_name": "日常调教本"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "圣诞45体",
+                    "description": "出征 → 限时活动 → 飙雪女郎（实图）→ 黄色房屋（实图）→ 训练-03「过弯特训」（实图，45体力），随后复用再次挑战、体力不足退出和扫荡开关。",
+                    "pipeline_override": {
+                        "DailyStaminaPresetRouteStart": {
+                            "next": [
+                                "DailyStaminaRouteActivitySectionStart"
+                            ]
+                        },
+                        "DailyStaminaPresetActivitySection": {
+                            "recognition": {
+                                "type": "TemplateMatch",
+                                "param": {
+                                    "template": "Common/LimitedActivityTab720.png",
+                                    "roi": [
+                                        460,
+                                        80,
+                                        260,
+                                        100
+                                    ],
+                                    "threshold": 0.82
+                                }
+                            }
+                        },
+                        "DailyStaminaPresetInnerRouteStart": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "DailyStaminaPresetStageListAnySelectable"
+                                    ]
+                                }
+                            },
+                            "next": [
+                                "DailyStaminaRouteInnerNormalListStart"
+                            ]
+                        },
+                        "DailyStaminaPresetActivityName": {
+                            "recognition": {
+                                "type": "TemplateMatch",
+                                "param": {
+                                    "template": "DailyStamina/ChristmasEvent720.png",
+                                    "roi": [
+                                        70,
+                                        750,
+                                        250,
+                                        100
+                                    ],
+                                    "threshold": 0.8
+                                }
+                            }
+                        },
+                        "DailyStaminaPresetStageListTarget": {
+                            "recognition": {
+                                "type": "TemplateMatch",
+                                "param": {
+                                    "template": "DailyStamina/ChristmasTraining03_720.png",
+                                    "roi": [
+                                        0,
+                                        160,
+                                        720,
+                                        1000
+                                    ],
+                                    "threshold": 0.82
+                                }
+                            }
+                        },
+                        "DailyStaminaPresetStaminaEnough": {
+                            "recognition": {
+                                "type": "Custom",
+                                "param": {
+                                    "custom_recognition": "DailyStaminaCompare",
+                                    "custom_recognition_param": {
+                                        "mode": "enough",
+                                        "cost": 45,
+                                        "reserve": 0,
+                                        "stamina_roi": [
+                                            500,
+                                            0,
+                                            180,
+                                            45
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "DailyStaminaPresetStaminaLow": {
+                            "recognition": {
+                                "type": "Custom",
+                                "param": {
+                                    "custom_recognition": "DailyStaminaCompare",
+                                    "custom_recognition_param": {
+                                        "mode": "low",
+                                        "cost": 45,
+                                        "reserve": 0,
+                                        "stamina_roi": [
+                                            500,
+                                            0,
+                                            180,
+                                            45
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "CustomStageIntermediateImage": {
+                            "enabled": true,
+                            "recognition": {
+                                "type": "TemplateMatch",
+                                "param": {
+                                    "template": "DailyStamina/ChristmasHouse720.png",
+                                    "roi": [
+                                        390,
+                                        850,
+                                        210,
+                                        250
+                                    ],
+                                    "threshold": 0.8
+                                }
+                            }
+                        },
+                        "CustomStageOpenIntermediate": {
+                            "enabled": true,
+                            "next": [
+                                "[JumpBack]CommonWaitLoading",
+                                "DailyStaminaPresetInnerRouteStart",
+                                "CustomStageOpenIntermediate"
+                            ]
+                        },
+                        "DailyStaminaRouteActivityListEnterSelected": {
+                            "post_wait_freezes": 0,
+                            "post_delay": 20000
+                        },
+                        "DailyStaminaPresetStageListAnySelectable": {
+                            "enabled": true,
+                            "recognition": {
+                                "type": "TemplateMatch",
+                                "param": {
+                                    "template": "DailyStamina/ChristmasTraining03_720.png",
+                                    "roi": [
+                                        0,
+                                        160,
+                                        720,
+                                        1000
+                                    ],
+                                    "threshold": 0.82
+                                }
+                            }
+                        },
+                        "CommonReturnMainFromStaminaStageList": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "DailyStaminaPresetStageListAnySelectable"
+                                    ]
+                                }
+                            }
+                        },
+                        "DailyStaminaRouteActivitySectionStart": {
+                            "next": [
+                                "[JumpBack]CommonWaitLoading",
+                                "DailyStaminaRouteActivityListFindSelected",
+                                "DailyStaminaRouteActivitySectionClick"
+                            ]
+                        },
+                        "DailyStaminaRouteActivitySectionClick": {
+                            "recognition": {
+                                "type": "Custom",
+                                "param": {
+                                    "custom_recognition": "TaskCompletionGuard",
+                                    "custom_recognition_param": {
+                                        "required": [
+                                            "DailyStaminaPresetActivitySection"
+                                        ],
+                                        "absent": [
+                                            "CustomStageLimitedActivitySelected"
+                                        ]
+                                    }
+                                }
+                            },
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "hold_ms": 150
+                                    }
+                                }
+                            }
+                        },
+                        "DailyStaminaRouteActivityListFindSelected": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "CustomStageLimitedActivitySelected"
+                                    ]
+                                }
+                            }
+                        },
+                        "DailyStaminaAppliedCase": {
+                            "attach": {
+                                "case_name": "圣诞45体"
+                            }
                         }
                     }
                 },
@@ -507,7 +718,12 @@
                     "name": "__TKFM_CUSTOM_STAGE__",
                     "label": "自定义关卡（连接设备后选择或添加）",
                     "pipeline_override": {
-                        "DailyStaminaStart": {
+                        "DailyStaminaAppliedCase": {
+                            "attach": {
+                                "case_name": "__TKFM_CUSTOM_STAGE__"
+                            }
+                        },
+                        "DailyStaminaRunSelectedCase": {
                             "recognition": {
                                 "type": "DirectHit"
                             },
@@ -533,6 +749,7 @@
                         "DailyStaminaStageDetailModeDecision": {
                             "next": [
                                 "[Anchor]DailyStaminaLowDecision",
+                                "CustomStageSweepDisabledReady",
                                 "DailyStaminaRefillWithPotionWhenLow",
                                 "DailyStaminaRefillWithCurrencyWhenLow",
                                 "DailyStaminaReturnMainWhenLow",
@@ -588,7 +805,7 @@
                     }
                 }
             ],
-            "description": "勾选后先读取自动扫荡设置第一排扫荡券数量；低于20或无法可靠识别时，点击设置页X关闭扫荡并改为出征。"
+            "description": "军团扫荡置灰时改为普通战斗。扫荡可用时读取设置第一排扫荡券数量，低于 20 或读数不明时关闭设置并改为普通战斗。"
         },
         "扫荡不足时手动补刷": {
             "type": "switch",

@@ -6,6 +6,7 @@ from bootstrap import configure_runtime
 configure_runtime()
 
 from maa.agent.agent_server import AgentServer
+from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
@@ -28,6 +29,24 @@ _OCR_DIGIT_TRANSLATION = str.maketrans(
         "B": "8",
     }
 )
+
+
+@AgentServer.custom_action("DailyStaminaCheckSelectedCase")
+class DailyStaminaCheckSelectedCase(CustomAction):
+    def run(self, context, argv):
+        expected = (context.get_node_data("DailyStaminaExpectedCase") or {}).get("attach", {}).get("case_name")
+        applied = (context.get_node_data("DailyStaminaAppliedCase") or {}).get("attach", {}).get("case_name")
+        if not applied or (expected and expected != applied):
+            saved_label = expected if expected and expected != "__TKFM_STAMINA_RESELECT__" else "未确认"
+            print(
+                f"[消耗体力] 关卡选择无法确认（已保存：{saved_label}，实际加载：{applied or '无'}）。"
+                "请重新选择体力消耗关卡后再运行。",
+                flush=True,
+            )
+            return False
+        label = "自定义关卡" if applied == "__TKFM_CUSTOM_STAGE__" else applied
+        print(f"[消耗体力] 本轮关卡策略「{label}」。", flush=True)
+        return True
 
 
 def _parse_sweep_ticket_count(text):

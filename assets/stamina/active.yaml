@@ -13,6 +13,9 @@ templates:
   daily_affairs_list:
     route_type: daily_affairs
 
+  activity_list:
+    route_type: normal_list
+
 activities:
   - name: "日常调教本"
     template: daily_affairs_list
@@ -85,3 +88,71 @@ activities:
           - "DailyStaminaReturnMainWhenLow"
           - "DailyStaminaTrainingStart"
           - "DailyStaminaReturnMainFromStageDetail"
+
+  - name: "圣诞45体"
+    description: "出征 → 限时活动 → 飙雪女郎（实图）→ 黄色房屋（实图）→ 训练-03「过弯特训」（实图，45体力），随后复用再次挑战、体力不足退出和扫荡开关。"
+    template: activity_list
+    activity_section:
+      expected: ["限时活动"]
+      roi: [480, 90, 150, 80]
+      recognition:
+        type: TemplateMatch
+        param:
+          template: "Common/LimitedActivityTab720.png"
+          roi: [460, 80, 260, 100]
+          threshold: 0.82
+    activity_name:
+      expected: ["飙雪女郎"]
+      recognition:
+        type: TemplateMatch
+        param:
+          template: "DailyStamina/ChristmasEvent720.png"
+          roi: [70, 750, 250, 100]
+          threshold: 0.8
+    stage_entry:
+      type: TemplateMatch
+      param:
+        template: "DailyStamina/ChristmasHouse720.png"
+        roi: [390, 850, 210, 250]
+        threshold: 0.8
+    stage:
+      expected: ["过弯特训"]
+      recognition:
+        type: TemplateMatch
+        param:
+          template: "DailyStamina/ChristmasTraining03_720.png"
+          roi: [0, 160, 720, 1000]
+          threshold: 0.82
+      any_selectable:
+        expected: ["过弯特训"]
+        recognition:
+          type: TemplateMatch
+          param:
+            template: "DailyStamina/ChristmasTraining03_720.png"
+            roi: [0, 160, 720, 1000]
+            threshold: 0.82
+    stamina:
+      cost: 45
+    extra_overrides:
+      DailyStaminaRouteActivitySectionStart:
+        next:
+          - "[JumpBack]CommonWaitLoading"
+          - "DailyStaminaRouteActivityListFindSelected"
+          - "DailyStaminaRouteActivitySectionClick"
+      DailyStaminaRouteActivitySectionClick:
+        recognition:
+          type: Custom
+          param:
+            custom_recognition: TaskCompletionGuard
+            custom_recognition_param:
+              required: ["DailyStaminaPresetActivitySection"]
+              absent: ["CustomStageLimitedActivitySelected"]
+        action:
+          param:
+            custom_action_param:
+              hold_ms: 150
+      DailyStaminaRouteActivityListFindSelected:
+        recognition:
+          type: And
+          param:
+            all_of: ["CustomStageLimitedActivitySelected"]

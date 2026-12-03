@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -87,17 +87,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             var node = JObject.Parse(raw);
             string requestedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
             string requested = ((string)node["attach"]?["profile_name"] ?? "").Trim();
-            bool usedInstanceDefault = false;
             if (requestedId.Length == 0 && requested.Length == 0)
-            {
-                // Older/saved task instances may not carry the UI-selected profile override.
-                // The custom action only runs for the custom case, so the instance's last
-                // saved selection is a safe fallback and avoids failing before navigation.
-                requestedId = ((string)config["selected"] ?? "").Trim();
-                if (requestedId.Length == 0)
-                    throw new InvalidOperationException("请在消耗体力的关卡下拉框中选择一份自定义关卡");
-                usedInstanceDefault = true;
-            }
+                throw new InvalidOperationException("当前消耗体力步骤没有指定自定义关卡，请重新选择");
             var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
             var matches = requestedId.Length > 0
                 ? profiles.Where(p => (string)p["id"] == requestedId).ToArray()
@@ -107,9 +98,6 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                     ? "所选自定义关卡未配置或已删除，请在消耗体力中重新选择关卡"
                     : "找不到唯一的配置“" + requested + "”，请检查配置名");
             var profile = matches[0];
-            if (usedInstanceDefault)
-                processor.AddLog("[自定义关卡] 当前步骤未保存关卡ID，已回退到实例最后选择的配置“"
-                    + (string)profile["name"] + "”。", changeColor: false);
             string resource = ResourceRoot(processor);
             string entry = TemplatePath(resource, (string)profile["entry"]);
             string stage = (string)profile["stage"];
@@ -167,6 +155,15 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                     ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
                 }
             };
+            string intermediate = (string)profile["intermediate"];
+            if (!string.IsNullOrWhiteSpace(intermediate))
+            {
+                overrides["CustomStageIntermediateImage"] = ImageRecognition(
+                    TemplatePath(resource, intermediate), new JArray(0, 160, 720, 1000));
+                overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
+                foreach (string entryNode in new[] { "CustomStageAttackEntry", "CustomStageOpenEntry" })
+                    overrides[entryNode] = new JObject { ["post_delay"] = 20000 };
+            }
             if (randomStage)
             {
                 overrides["CustomStageScoreResumeList"] = new JObject
@@ -557,8 +554,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
 // Only the stamina select row is extended. The native task and its other options stay in place.
 internal sealed class CustomStageChoice
 {
-    internal string Label, ProfileId;
-    internal int Index;
+    internal string Label, ProfileId, StaminaCase;
     internal bool Add;
     public override string ToString() => Label;
 }
@@ -598,6 +594,9 @@ internal sealed class CustomStageUI : IDisposable
         task.InterfaceItem?.Option?.FirstOrDefault(o => o.Name == "体力消耗关卡");
 
     private const string ProfileDataKey = "custom_stage_profile_id";
+    private const string StaminaCaseDataKey = "stamina_case_name";
+    private const string StaminaSelectionNode = "DailyStaminaExpectedCase";
+    private const string UnresolvedStaminaCase = "__TKFM_STAMINA_RESELECT__";
 
     private static string SelectedId(DragItemViewModel task)
     {
@@ -613,8 +612,11 @@ internal sealed class CustomStageUI : IDisposable
     {
         var option = StageOption(task);
         if (option == null || TkfmCustomStage.EditingBlocked(processor)) return;
-        option.Index = choice.Index;
-        option.Data ??= new Dictionary<string, string>();
+        if (MaaProcessor.Interface?.Option == null
+            || !MaaProcessor.Interface.Option.TryGetValue("体力消耗关卡", out var definition)) return;
+        int index = definition.Cases?.FindIndex(c => c.Name == choice.StaminaCase) ?? -1;
+        if (index < 0) return;
+        SetStaminaChoice(task, option, choice.StaminaCase, index);
         if (string.IsNullOrEmpty(choice.ProfileId)) option.Data.Remove(ProfileDataKey);
         else option.Data[ProfileDataKey] = choice.ProfileId;
         task.InterfaceItem.PipelineOverride ??= new Dictionary<string, JToken>();
@@ -635,7 +637,7 @@ internal sealed class CustomStageUI : IDisposable
             var old = task.InterfaceItem.Option?.FirstOrDefault(o => o.Name == "自定义关卡配置名");
             string oldName = old?.Data != null && old.Data.TryGetValue("配置名", out var text) ? (text ?? "").Trim() : "";
             var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>();
-            var profile = oldName.Length == 0 ? profiles.FirstOrDefault(p => (string)p["id"] == (string)config["selected"])
+            var profile = oldName.Length == 0 ? null
                 : profiles.FirstOrDefault(p => string.Equals((string)p["name"], oldName, StringComparison.OrdinalIgnoreCase));
             task.InterfaceItem.Entry = "DailyStaminaStart";
             task.InterfaceItem.Name = "消耗体力";
@@ -658,19 +660,58 @@ internal sealed class CustomStageUI : IDisposable
         if (changed) Persist(processor);
     }
 
-    private static void NormalizeStaminaChoices(MaaProcessor processor, int customIndex)
+    private static bool SetStaminaChoice(DragItemViewModel task, MaaInterface.MaaInterfaceSelectOption option,
+        string caseName, int index)
     {
-        // Only one built-in remains. Resolve custom selections by their stable ID,
-        // never by an index from the retired 19-item activity list.
+        option.Data ??= new Dictionary<string, string>();
+        task.InterfaceItem.PipelineOverride ??= new Dictionary<string, JToken>();
+        bool changed = option.Index != index || !option.Data.TryGetValue(StaminaCaseDataKey, out var saved)
+            || saved != caseName;
+        option.Index = index;
+        option.Data[StaminaCaseDataKey] = caseName;
+
+        // The native frontend merges the Case by index. Carry the saved name independently.
+        if (!task.InterfaceItem.PipelineOverride.TryGetValue(StaminaSelectionNode, out var expected)
+            || (string)expected["attach"]?["case_name"] != caseName)
+        {
+            task.InterfaceItem.PipelineOverride[StaminaSelectionNode] = new JObject
+            {
+                ["attach"] = new JObject { ["case_name"] = caseName }
+            };
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static void NormalizeStaminaChoices(MaaProcessor processor, MaaInterface.MaaInterfaceOption definition)
+    {
+        var cases = definition.Cases;
         bool changed = false;
         foreach (var task in processor.ViewModel.TaskItemViewModels.Where(t => t.InterfaceItem?.Entry == "DailyStaminaStart"))
         {
             var option = StageOption(task);
             if (option == null) continue;
-            int expected = string.IsNullOrEmpty(SelectedId(task)) ? 0 : customIndex;
-            if (option.Index == expected) continue;
-            option.Index = expected;
-            changed = true;
+            if (option.Data == null || !option.Data.TryGetValue(StaminaCaseDataKey, out var caseName)
+                || string.IsNullOrWhiteSpace(caseName))
+            {
+                // Migrate older rows once. A custom profile ID survives changes to the case list.
+                int existingIndex = option.Index ?? cases.FindIndex(c => c.Name == definition.DefaultCase);
+                caseName = !string.IsNullOrEmpty(SelectedId(task)) ? CaseName
+                    : cases.ElementAtOrDefault(existingIndex)?.Name ?? UnresolvedStaminaCase;
+            }
+            int index = cases.FindIndex(c => c.Name == caseName);
+            changed |= SetStaminaChoice(task, option, caseName, index);
+            // The frontend reloads task-level overrides from the Interface definition.
+            // Rehydrate the ID saved on the task row before the native merge.
+            if (caseName == CaseName && !task.InterfaceItem.PipelineOverride.ContainsKey("CustomStageConfig")
+                && option.Data.TryGetValue(ProfileDataKey, out var profileId) && !string.IsNullOrWhiteSpace(profileId))
+            {
+                task.InterfaceItem.PipelineOverride["CustomStageConfig"] = new JObject
+                {
+                    ["attach"] = new JObject { ["profile_id"] = profileId }
+                };
+                changed = true;
+            }
         }
         if (changed) Persist(processor);
     }
@@ -698,7 +739,7 @@ internal sealed class CustomStageUI : IDisposable
                 if (!TkfmCustomStage.Busy(processor))
                 {
                     Migrate(processor, customIndex);
-                    NormalizeStaminaChoices(processor, customIndex);
+                    NormalizeStaminaChoices(processor, definition);
                 }
                 if (subscriptions.ContainsKey(vm)) continue;
                 Action<DragItemViewModel, bool> handler = (task, visible) =>
@@ -723,14 +764,14 @@ internal sealed class CustomStageUI : IDisposable
                     if (row != null)
                     {
                         // Existing rows belong to the task that created their panel, including hidden caches.
-                        Refresh(row, definition, customIndex);
+                        Refresh(row, definition);
                         continue;
                     }
                     if (!combo.IsVisible || combo.GetVisualAncestors().OfType<Control>().Any(parent => !parent.IsVisible)) continue;
                     if (!ReferenceEquals(combo.ItemsSource, definition.Cases)
                         || !active.TryGetValue(vm, out var task) || task.InterfaceItem?.Entry != "DailyStaminaStart") continue;
                     if (TkfmCustomStage.EditingBlocked(vm.Processor)) continue;
-                    Install(combo, vm.Processor, task, definition, customIndex);
+                    Install(combo, vm.Processor, task, definition);
                 }
             }
         }
@@ -764,7 +805,7 @@ internal sealed class CustomStageUI : IDisposable
     }
 
     private void Install(ComboBox original, MaaProcessor processor, DragItemViewModel task,
-        MaaInterface.MaaInterfaceOption definition, int customIndex)
+        MaaInterface.MaaInterfaceOption definition)
     {
         if (!(original.Parent is Grid grid) || !(grid.Parent is StackPanel wrapper)) return;
         var combo = new ComboBox
@@ -790,15 +831,15 @@ internal sealed class CustomStageUI : IDisposable
             if (choice == null) return;
             if (choice.Add)
             {
-                row.Signature = null; row.Owner.Refresh(row, definition, customIndex); row.Owner.Open(row, true); return;
+                row.Signature = null; row.Owner.Refresh(row, definition); row.Owner.Open(row, true); return;
             }
             Select(processor, task, choice); row.Signature = null;
-            row.Owner.Refresh(row, definition, customIndex);
+            row.Owner.Refresh(row, definition);
         };
-        Refresh(row, definition, customIndex);
+        Refresh(row, definition);
     }
 
-    private void Refresh(CustomStageSelectRow row, MaaInterface.MaaInterfaceOption definition, int customIndex)
+    private void Refresh(CustomStageSelectRow row, MaaInterface.MaaInterfaceOption definition)
     {
         row.Owner = this;
         bool busy = TkfmCustomStage.EditingBlocked(row.Processor);
@@ -808,28 +849,38 @@ internal sealed class CustomStageUI : IDisposable
         var option = StageOption(row.Task);
         if (option == null) return;
         string id = SelectedId(row.Task);
-        string signature = config.ToString(Formatting.None) + "|" + option.Index + "|" + id;
+        string caseName = option.Data != null && option.Data.TryGetValue(StaminaCaseDataKey, out var saved)
+            ? saved : definition.Cases.ElementAtOrDefault(option.Index ?? 0)?.Name;
+        string signature = config.ToString(Formatting.None) + "|" + caseName + "|" + id;
         if (row.Signature == signature) return;
-        var choices = definition.Cases.Select((item, index) => new CustomStageChoice
+        var choices = definition.Cases.Where(item => item.Name != CaseName).Select(item => new CustomStageChoice
         {
-            Label = string.IsNullOrEmpty(item.DisplayName) ? item.Name : item.DisplayName, Index = index
-        }).Where(c => c.Index != customIndex).ToList();
+            Label = string.IsNullOrEmpty(item.DisplayName) ? item.Name : item.DisplayName, StaminaCase = item.Name
+        }).ToList();
         foreach (var profile in (config["profiles"] as JArray ?? new JArray()).OfType<JObject>())
             choices.Add(new CustomStageChoice
             {
-                Label = (string)profile["name"] + "（自定义）", ProfileId = (string)profile["id"], Index = customIndex
+                Label = (string)profile["name"] + "（自定义）", ProfileId = (string)profile["id"], StaminaCase = CaseName
             });
         CustomStageChoice selected;
-        if (option.Index == customIndex)
+        if (caseName == CaseName)
         {
             selected = choices.FirstOrDefault(c => c.ProfileId == id && !string.IsNullOrEmpty(id));
             if (selected == null)
             {
-                selected = new CustomStageChoice { Label = "自定义关卡已删除或未配置，请重新选择", ProfileId = id, Index = customIndex };
+                selected = new CustomStageChoice { Label = "自定义关卡已删除或未配置，请重新选择", ProfileId = id, StaminaCase = CaseName };
                 choices.Add(selected);
             }
         }
-        else selected = choices.FirstOrDefault(c => c.Index == (option.Index ?? 0) && string.IsNullOrEmpty(c.ProfileId));
+        else
+        {
+            selected = choices.FirstOrDefault(c => c.StaminaCase == caseName);
+            if (selected == null)
+            {
+                selected = new CustomStageChoice { Label = "原关卡已不可用，请重新选择" };
+                choices.Add(selected);
+            }
+        }
         choices.Add(new CustomStageChoice { Label = "＋ 添加自定义关卡…", Add = true });
         row.Updating = true;
         try { row.Combo.ItemsSource = choices; row.Combo.SelectedItem = selected; row.Signature = signature; }
@@ -849,8 +900,8 @@ internal sealed class CustomStageUI : IDisposable
                 var cases = MaaProcessor.Interface.Option["体力消耗关卡"].Cases;
                 int index = cases.FindIndex(c => c.Name == CaseName);
                 if (index < 0) return;
-                Select(row.Processor, row.Task, new CustomStageChoice { ProfileId = id, Index = index });
-                row.Signature = null; Refresh(row, MaaProcessor.Interface.Option["体力消耗关卡"], index);
+                Select(row.Processor, row.Task, new CustomStageChoice { ProfileId = id, StaminaCase = CaseName });
+                row.Signature = null; Refresh(row, MaaProcessor.Interface.Option["体力消耗关卡"]);
             };
             editor = window;
             await window.ShowDialog((Window)Instances.TopLevel);
@@ -867,12 +918,15 @@ internal sealed class CustomStageUI : IDisposable
     }
 }
 
+internal enum CustomStageImageRole { Entry, Intermediate, Stage }
+
 internal sealed class CustomStageDraft
 {
     internal readonly JObject Data;
     internal readonly JObject SavedData;
-    internal byte[] Entry, Stage, Page;
+    internal byte[] Entry, Intermediate, Stage, Page;
     internal int RenameOrder;
+    internal bool HasIntermediateScreenshot => Intermediate != null || !string.IsNullOrWhiteSpace((string)Data["intermediate"]);
     internal bool HasStageScreenshot => Stage != null || !string.IsNullOrWhiteSpace((string)Data["stage"]);
 
     internal CustomStageDraft(JObject data, bool saved = false)
@@ -896,9 +950,11 @@ internal sealed class CustomStageEditor : Window
     private readonly TextBox cost = new TextBox { Watermark = "每次消耗体力：1-999", MaxLength = 3 };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap };
     private readonly Image entryPreview = new Image { Height = 100, Stretch = Stretch.Uniform };
+    private readonly Image intermediatePreview = new Image { Height = 100, Stretch = Stretch.Uniform };
     private readonly Image stagePreview = new Image { Height = 100, Stretch = Stretch.Uniform };
     private readonly TextBlock randomStageHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock unsupportedCost = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Red };
+    private readonly Button clearIntermediate;
     private readonly Button clearStage;
     private readonly StackPanel form = new StackPanel { Spacing = 12 };
     private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -935,9 +991,13 @@ internal sealed class CustomStageEditor : Window
         form.Children.Add(name);
         form.Children.Add(new TextBlock { Text = "每次消耗体力（用于体力不足判断）" });
         form.Children.Add(cost);
-        form.Children.Add(Button("设置活动入口截图", async () => await Capture(false)));
+        form.Children.Add(Button("设置活动入口截图", async () => await Capture(CustomStageImageRole.Entry)));
         form.Children.Add(entryPreview);
-        form.Children.Add(Button("设置关卡截图", async () => await Capture(true)));
+        form.Children.Add(Button("设置中间入口截图（可选）", async () => await Capture(CustomStageImageRole.Intermediate)));
+        form.Children.Add(intermediatePreview);
+        clearIntermediate = Button("清除中间入口截图", ClearIntermediate);
+        form.Children.Add(clearIntermediate);
+        form.Children.Add(Button("设置关卡截图", async () => await Capture(CustomStageImageRole.Stage)));
         form.Children.Add(randomStageHint);
         form.Children.Add(unsupportedCost);
         form.Children.Add(stagePreview);
@@ -946,7 +1006,7 @@ internal sealed class CustomStageEditor : Window
         cost.TextChanged += (_, __) => UpdateCostMode();
         form.Children.Add(new TextBlock
         {
-            Text = "请在“限时活动”里选择一个打开后直接显示纵向关卡列表的活动。截图时框选活动或关卡名称，避开倒计时、体力数值和动画。",
+            Text = "活动入口和关卡列表之间还要点击一次时，可录制中间入口。框选可点击的按钮或图标，避开倒计时和动画。",
             TextWrapping = TextWrapping.Wrap
         });
         var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(20) };
@@ -998,7 +1058,9 @@ internal sealed class CustomStageEditor : Window
         Closed += (_, __) =>
         {
             closed = true; timer.Stop(); capture?.Close();
-            SetPreview(entryPreview, null); SetPreview(stagePreview, null);
+            SetPreview(entryPreview, null);
+            SetPreview(intermediatePreview, null);
+            SetPreview(stagePreview, null);
         };
         current = drafts.FirstOrDefault(d => (string)d.Data["id"] == selectedId)
             ?? drafts.FirstOrDefault(d => (string)d.Data["id"] == (string)config["selected"]) ?? drafts.FirstOrDefault();
@@ -1054,9 +1116,13 @@ internal sealed class CustomStageEditor : Window
         name.IsEnabled = cost.IsEnabled = delete.IsEnabled = current != null;
         delete.Content = confirmDelete == null ? "删除" : "确认删除";
         UpdateCostMode();
-        string entryError = LoadPreview(entryPreview, false);
-        string stageError = LoadPreview(stagePreview, true);
-        var errors = new[] { entryError, stageError }.Where(error => error != null).ToArray();
+        intermediatePreview.IsVisible = clearIntermediate.IsVisible = current?.HasIntermediateScreenshot == true;
+        var errors = new[]
+        {
+            LoadPreview(entryPreview, CustomStageImageRole.Entry),
+            LoadPreview(intermediatePreview, CustomStageImageRole.Intermediate),
+            LoadPreview(stagePreview, CustomStageImageRole.Stage)
+        }.Where(error => error != null).ToArray();
         status.Text = errors.Length > 0 ? string.Join("。", errors) + "。可重新截取或删除此配置。"
             : current == null ? "没有配置。点击新增开始设置。" : "编辑后点击“保存并使用此关卡”生效。";
         loading = false;
@@ -1074,6 +1140,16 @@ internal sealed class CustomStageEditor : Window
         if (unsupportedCost.IsVisible) unsupportedCost.Text = TkfmCustomStage.UnsupportedStageCostMessage(value);
     }
 
+    private void ClearIntermediate()
+    {
+        if (current == null || TkfmCustomStage.EditingBlocked(processor)) return;
+        Remember();
+        current.Intermediate = null;
+        current.Data.Remove("intermediate");
+        Load();
+        status.Text = "已清除中间入口截图，点击保存后生效。";
+    }
+
     private void ClearStage()
     {
         if (current == null || TkfmCustomStage.EditingBlocked(processor)) return;
@@ -1085,26 +1161,31 @@ internal sealed class CustomStageEditor : Window
         status.Text = "已清除关卡截图，点击保存后生效。";
     }
 
-    private string LoadPreview(Image view, bool stage)
+    private string LoadPreview(Image view, CustomStageImageRole role)
     {
         try
         {
-            SetPreview(view, ImageBytes(current, stage));
+            SetPreview(view, ImageBytes(current, role));
             return null;
         }
         catch (Exception)
         {
             SetPreview(view, null);
-            return (stage ? "关卡" : "活动入口") + "截图无法读取";
+            return CustomStageCapture.ImageLabel(role) + "截图无法读取";
         }
     }
 
-    private byte[] ImageBytes(CustomStageDraft draft, bool stage)
+    private byte[] ImageBytes(CustomStageDraft draft, CustomStageImageRole role)
     {
         if (draft == null) return null;
-        byte[] bytes = stage ? draft.Stage : draft.Entry;
+        var (bytes, key) = role switch
+        {
+            CustomStageImageRole.Stage => (draft.Stage, "stage"),
+            CustomStageImageRole.Intermediate => (draft.Intermediate, "intermediate"),
+            _ => (draft.Entry, "entry")
+        };
         if (bytes != null) return bytes;
-        string relative = (string)draft.Data[stage ? "stage" : "entry"];
+        string relative = (string)draft.Data[key];
         return string.IsNullOrWhiteSpace(relative) ? null
             : File.ReadAllBytes(Path.Combine(TkfmCustomStage.UserResourceRoot, "image", TkfmCustomStage.TemplatePath(resource, relative)));
     }
@@ -1129,7 +1210,13 @@ internal sealed class CustomStageEditor : Window
             candidate = stem + " " + suffix++;
         data["id"] = Guid.NewGuid().ToString("N"); data["name"] = candidate;
         var added = new CustomStageDraft(data);
-        if (copy && current != null) { added.Entry = current.Entry; added.Stage = current.Stage; added.Page = current.Page; }
+        if (copy && current != null)
+        {
+            added.Entry = current.Entry;
+            added.Intermediate = current.Intermediate;
+            added.Stage = current.Stage;
+            added.Page = current.Page;
+        }
         current = added; drafts.Add(added); confirmDelete = null; RefreshChoices();
     }
 
@@ -1176,7 +1263,7 @@ internal sealed class CustomStageEditor : Window
         status.Text = "已删除“" + (string)(removed.SavedData ?? removed.Data)["name"] + "”。";
     }
 
-    private async Task Capture(bool stage)
+    private async Task Capture(CustomStageImageRole role)
     {
         if (closed) return;
         if (current == null)
@@ -1199,13 +1286,25 @@ internal sealed class CustomStageEditor : Window
         try
         {
             Remember();
-            var window = new CustomStageCapture(processor, resource, stage);
+            var window = new CustomStageCapture(processor, resource, role);
             capture = window;
             var result = await window.ShowDialog<CustomStageSelection>(this);
             if (closed || result == null || TkfmCustomStage.EditingBlocked(processor)) return;
-            if (stage) { selected.Stage = result.Template; selected.Page = result.Page; }
-            else selected.Entry = result.Template;
-            Load(); status.Text = "已截取" + (stage ? "关卡" : "活动入口") + "，点击保存后生效。";
+            switch (role)
+            {
+                case CustomStageImageRole.Stage:
+                    selected.Stage = result.Template;
+                    selected.Page = result.Page;
+                    break;
+                case CustomStageImageRole.Intermediate:
+                    selected.Intermediate = result.Template;
+                    break;
+                default:
+                    selected.Entry = result.Template;
+                    break;
+            }
+            Load();
+            status.Text = "已截取" + CustomStageCapture.ImageLabel(role) + "，点击保存后生效。";
         }
         catch (Exception ex)
         {
@@ -1256,7 +1355,7 @@ internal sealed class CustomStageEditor : Window
                 string label = ((string)item["name"] ?? "").Trim();
                 bool selected = group.Contains(current);
                 bool overwriting = group.Count() > 1;
-                bool hasCaptures = draft.Entry != null || draft.Stage != null || draft.Page != null;
+                bool hasCaptures = draft.Entry != null || draft.Intermediate != null || draft.Stage != null || draft.Page != null;
 
                 // Old profiles with missing files must not block an unrelated save.
                 if (selected || overwriting || hasCaptures || !JToken.DeepEquals(item, draft.SavedData))
@@ -1269,6 +1368,8 @@ internal sealed class CustomStageEditor : Window
                     item["name"] = label;
                     item["cost"] = value;
                     ValidateScreenshot(label, "活动入口截图", draft.Entry, item["entry"]);
+                    if (draft.HasIntermediateScreenshot)
+                        ValidateScreenshot(label, "中间入口截图", draft.Intermediate, item["intermediate"]);
                     if (draft.HasStageScreenshot)
                     {
                         ValidateScreenshot(label, "关卡截图", draft.Stage, item["stage"]);
@@ -1294,7 +1395,11 @@ internal sealed class CustomStageEditor : Window
             {
                 // Immutable filenames prevent the native template cache from reusing replaced crops.
                 string revision = "UserStages/" + Guid.NewGuid().ToString("N");
-                foreach (var pair in new[] { (Key: "entry", Bytes: draft.Entry), (Key: "stage", Bytes: draft.Stage), (Key: "page", Bytes: draft.Page) })
+                foreach (var pair in new[]
+                {
+                    (Key: "entry", Bytes: draft.Entry), (Key: "intermediate", Bytes: draft.Intermediate),
+                    (Key: "stage", Bytes: draft.Stage), (Key: "page", Bytes: draft.Page)
+                })
                 {
                     if (pair.Bytes == null) continue;
                     string relative = revision + "/" + pair.Key + ".png";
@@ -1334,7 +1439,6 @@ internal sealed class CustomStageSelection
 internal sealed class CustomStageCapture : Window
 {
     private readonly MaaProcessor processor;
-    private readonly bool stage;
     private readonly Canvas canvas = new Canvas { Width = 720, Height = 1280, Background = Brushes.Black };
     private readonly Image image = new Image { Width = 720, Height = 1280, Stretch = Stretch.Fill };
     private readonly Rectangle selection = new Rectangle
@@ -1355,15 +1459,25 @@ internal sealed class CustomStageCapture : Window
     private bool frozen, canSelect, dragging, fetching, closed;
     private int left, top, width, height;
 
-    internal CustomStageCapture(MaaProcessor processor, string resource, bool stage)
+    internal static string ImageLabel(CustomStageImageRole role) => role switch
     {
-        this.processor = processor; this.stage = stage;
-        Title = stage ? "设置关卡截图 · 实时画面" : "设置活动入口截图 · 实时画面";
+        CustomStageImageRole.Stage => "关卡",
+        CustomStageImageRole.Intermediate => "中间入口",
+        _ => "活动入口"
+    };
+
+    internal CustomStageCapture(MaaProcessor processor, string resource, CustomStageImageRole role)
+    {
+        this.processor = processor;
+        Title = "设置" + ImageLabel(role) + "截图 · 实时画面";
         Width = 540; Height = 850; MinWidth = 390; MinHeight = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        hint.Text = stage
-            ? "在游戏中打开刚选的限时活动，找到目标关卡。点击“截取”，再框选关卡名称。"
-            : "在游戏中打开“出征 → 限时活动”。点击“截取”，再框选目标活动。";
+        hint.Text = role switch
+        {
+            CustomStageImageRole.Stage => "找到目标关卡。点击“截取”，再框选关卡名称。",
+            CustomStageImageRole.Intermediate => "进入活动，找到通往关卡列表的按钮。点击“截取”，再框选按钮上的稳定图案。",
+            _ => "在游戏中打开“出征 → 限时活动”。点击“截取”，再框选目标活动。"
+        };
         canvas.Children.Add(image); canvas.Children.Add(selection);
         canvas.PointerPressed += (_, e) =>
         {
@@ -1388,7 +1502,7 @@ internal sealed class CustomStageCapture : Window
             try { EnsureLiveView(); }
             catch (InvalidOperationException ex) { message.Text = ex.Message; return; }
             frozen = true; timer.Stop(); freeze.IsEnabled = false;
-            if (!stage)
+            if (role == CustomStageImageRole.Entry)
             {
                 refresh.IsEnabled = false;
                 try
@@ -1411,8 +1525,7 @@ internal sealed class CustomStageCapture : Window
                 finally { if (!closed) refresh.IsEnabled = true; }
             }
             canSelect = true;
-            hint.Text = stage ? "拖框选择要打的关卡，建议包含完整关卡名，避开星级、倒计时和动画。"
-                : "拖框选择要打的活动，建议包含稳定标题或独特图案，避开倒计时和动画。";
+            hint.Text = "拖框选中" + ImageLabel(role) + "的稳定文字或图案，避开倒计时和动画。";
             message.Text = "画面已冻结。按住鼠标左键并拖动，框选需要识别的图片。";
         };
         refresh.Click += async (_, __) =>
@@ -1430,7 +1543,7 @@ internal sealed class CustomStageCapture : Window
                 EnsureLiveView();
                 var result = new CustomStageSelection { Template = TkfmCustomStage.Crop(frame, left, top, width, height) };
                 // Capture a stable, fixed header separately from the user's moving list target.
-                if (stage) result.Page = TkfmCustomStage.Crop(frame, 50, 60, 600, 80);
+                if (role == CustomStageImageRole.Stage) result.Page = TkfmCustomStage.Crop(frame, 50, 60, 600, 80);
                 Close(result);
             }
             catch (Exception ex) { message.Text = "无法使用选区：" + ex.Message; }

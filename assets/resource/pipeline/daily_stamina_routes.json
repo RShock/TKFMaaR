@@ -1,11 +1,17 @@
 {
     "DailyStaminaRouteActivitySectionStart": {
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyStaminaRouteActivitySectionClick"
+        ],
+        "timeout": 10000
+    },
+    "DailyStaminaRouteActivitySectionClick": {
         "recognition": {
             "type": "And",
             "param": {
-                "all_of": [
-                    "DailyStaminaPresetActivitySection"
-                ]
+                "all_of": ["DailyStaminaPresetActivitySection"],
+                "box_index": 0
             }
         },
         "action": {
@@ -25,11 +31,7 @@
             "timeout": 1500
         },
         "post_delay": 500,
-        "timeout": 3000,
-        "on_error": [
-            "DailyStaminaRouteActivitySectionStart"
-        ],
-        "max_hit": 3
+        "timeout": 10000
     },
     "DailyStaminaRouteActivityListFindSelected": {
         "recognition": {
@@ -80,8 +82,8 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyStaminaPresetInnerRouteStart",
-            "DailyStaminaRouteActivityListEnterSelected",
-            "DailyStaminaStageNotFoundGiveUp"
+            "CustomStageOpenIntermediate",
+            "DailyStaminaRouteActivityListEnterSelected"
         ],
         "max_hit": 4,
         "pre_wait_freezes": 300
@@ -132,8 +134,7 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
-            "DailyStaminaRouteActivityListEnterSelected",
-            "DailyStaminaStageNotFoundGiveUp"
+            "DailyStaminaRouteActivityListEnterSelected"
         ],
         "post_delay": 500,
         "pre_wait_freezes": 300

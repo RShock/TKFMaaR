@@ -1,5 +1,26 @@
 {
     "DailyStaminaStart": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyStaminaCheckSelectedCase"
+            }
+        },
+        "next": [
+            "DailyStaminaRunSelectedCase"
+        ]
+    },
+    "DailyStaminaExpectedCase": {
+        "attach": {
+            "case_name": ""
+        }
+    },
+    "DailyStaminaAppliedCase": {
+        "attach": {
+            "case_name": ""
+        }
+    },
+    "DailyStaminaRunSelectedCase": {
         "recognition": {
             "type": "DirectHit"
         },
@@ -10,7 +31,11 @@
                 "custom_action_param": {
                     "entry": "DailyStaminaStartAttempt",
                     "label": "消耗体力",
-                    "initialize": "DailyAffairsInitialize"
+                    "initialize": "DailyAffairsInitialize",
+                    "home_retry_prefix": "DailyStaminaRouteActivity",
+                    "account_home_retry": true,
+                    "non_retryable_hit": "DailyStaminaStageNotFoundGiveUp",
+                    "non_retryable_reason": "未找到所选活动或关卡，请检查体力消耗关卡。"
                 }
             }
         }
@@ -27,24 +52,27 @@
             "type": "And",
             "param": {
                 "all_of": [
-                    "CommonMainReady"
-                ]
+                    "CommonMainReady",
+                    "__CommonMainExpeditionButton"
+                ],
+                "box_index": 1
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    571,
-                    912
-                ]
+                "custom_action": "ClickRecognitionCenter"
             }
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyStaminaPresetRouteStart"
         ],
-        "pre_wait_freezes": 300,
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
         "post_delay": 500
     },
     "DailyStaminaOpenTargetStage": {
@@ -199,7 +227,7 @@
             "param": {
                 "all_of": [
                     "DailyStaminaPresetStaminaLow",
-                    "__DailyStaminaSweepButton"
+                    "__DailyStaminaSweepButtonAvailable"
                 ],
                 "box_index": 1
             }
@@ -241,7 +269,7 @@
             "param": {
                 "all_of": [
                     "DailyStaminaPresetStaminaLow",
-                    "__DailyStaminaSweepButton"
+                    "__DailyStaminaSweepButtonAvailable"
                 ],
                 "box_index": 1
             }
@@ -307,7 +335,7 @@
             "param": {
                 "all_of": [
                     "DailyStaminaPresetStaminaEnough",
-                    "__DailyStaminaSweepButton"
+                    "__DailyStaminaSweepButtonAvailable"
                 ],
                 "box_index": 1
             }
@@ -347,6 +375,45 @@
                     "__DailyAffairsOpenSweep"
                 ],
                 "box_index": 0
+            }
+        }
+    },
+    "__DailyStaminaSweepDisabledTemplate": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyStamina/SweepDisabled720.png",
+                "roi": [495, 1113, 157, 73],
+                "method": 10001,
+                "threshold": 0.985
+            }
+        }
+    },
+    "__DailyStaminaSweepDisabledByFill": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["__DailyStaminaSweepButton", "__CustomStageSweepDisabledFill"]
+            }
+        }
+    },
+    "__DailyStaminaSweepDisabled": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["__DailyStaminaSweepDisabledTemplate", "__DailyStaminaSweepDisabledByFill"]
+            }
+        }
+    },
+    "__DailyStaminaSweepButtonAvailable": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["__DailyStaminaSweepButton"],
+                    "absent": ["__DailyStaminaSweepDisabled"]
+                }
             }
         }
     },
@@ -1041,10 +1108,39 @@
         ],
         "timeout": 12000
     },
+    "DailyStaminaLimitedStageMissing": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["__CustomStageLimitedTabSelectedArtwork", "__CustomStageLimitedTabUnderline"],
+                    "absent": [
+                        "CommonWaitLoading",
+                        "TkfmRecoveryWebPageUnavailableTarget",
+                        "TkfmRecoveryLoginTarget",
+                        "TkfmRecoveryMemberLoginTarget",
+                        "TkfmRecoveryReturnTitleTarget",
+                        "TkfmRecoverySessionExpiredTarget",
+                        "GameCloseGift",
+                        "GameCloseAnnouncement",
+                        "GameCloseEventSignIn",
+                        "TkfmRecoveryMonthlyCardTarget"
+                    ]
+                }
+            }
+        },
+        "next": ["TkfmTaskFailure"],
+        "timeout": 1
+    },
     "DailyStaminaStageNotFoundGiveUp": {
         "next": [
-            "CommonEnsureMain"
-        ]
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1,
+        "focus": {
+            "Node.Action.Starting": "[消耗体力] 未找到所选活动或关卡，本步骤失败。"
+        }
     },
     "DailyStaminaUsePotionPopup": {
         "enabled": false,
@@ -1082,6 +1178,7 @@
             "DailyStaminaFinishSweepResult",
             "DailyStaminaStartSweep",
             "DailyStaminaSweepDialog",
+            "CustomStageSweepDisabledReady",
             "DailyStaminaOpenSweep",
             "DailyStaminaStageDetailInitialDecision"
         ],
@@ -1170,6 +1267,7 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyStaminaCloseStaminaPurchasePopupAfterRefill",
+            "CustomStageSweepDisabledReady",
             "DailyStaminaReturnMainWhenLow",
             "DailyStaminaOpenSweep",
             "DailyStaminaManualStart",
@@ -1279,6 +1377,7 @@
             "DailyStaminaFinishSweepResult",
             "DailyStaminaStartSweep",
             "DailyStaminaSweepDialog",
+            "CustomStageSweepDisabledReady",
             "DailyStaminaOpenSweep",
             "DailyStaminaStageDetailInitialDecision"
         ],

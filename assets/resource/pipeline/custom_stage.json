@@ -113,7 +113,7 @@
             "CustomStageStageNotFound"
         ],
         "timeout": 6000,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageScoreAfter": {
         "recognition": {
@@ -288,6 +288,7 @@
                     "entry": "CustomStageActivityRouter",
                     "label": "自定义关卡",
                     "non_retryable_hit": "CustomStageSelectionFailure",
+                    "continue_queue_failure_hit": "DailyStaminaLimitedStageMissing",
                     "non_retryable_reason": "自定义关卡未能选中可游玩的关卡，详情见任务日志。",
                     "initialize": "DailyAffairsInitialize"
                 }
@@ -382,6 +383,17 @@
             }
         }
     },
+    "__CustomStageLimitedTabSelectedArtwork": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "Common/LimitedActivitySelected720.png",
+                "roi": [486, 88, 138, 84],
+                "method": 10001,
+                "threshold": 0.9
+            }
+        }
+    },
     "__CustomStageLimitedTabUnderline": {
         "recognition": {
             "type": "ColorMatch",
@@ -433,6 +445,7 @@
         "rate_limit": 1000,
         "max_hit": 30,
         "on_error": [
+            "DailyStaminaLimitedStageMissing",
             "CustomStageNavigationNotFound"
         ]
     },
@@ -685,7 +698,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageSearchDownFirst": {
         "recognition": {
@@ -701,7 +714,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageSearchLeft": {
         "recognition": {
@@ -717,7 +730,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageSearchUp": {
         "recognition": {
@@ -733,7 +746,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageSearchRightAgain": {
         "recognition": {
@@ -749,7 +762,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 2,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageSearchDownAgain": {
         "recognition": {
@@ -765,7 +778,7 @@
         "next": ["CustomStageScoreResumeList", "[JumpBack]CommonWaitLoading"],
         "rate_limit": 1000,
         "max_hit": 6,
-        "on_error": ["CustomStageNavigationNotFound"]
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageNavigationNotFound"]
     },
     "CustomStageNavigationNotFound": {
         "next": [
@@ -819,11 +832,10 @@
             "type": "And",
             "param": {
                 "all_of": [
-                    "__DailyStaminaSweepButton",
-                    "__CustomStageSweepDisabledFill",
+                    "__DailyStaminaSweepDisabled",
                     "__DailyStaminaTrainingStartButton"
                 ],
-                "box_index": 2
+                "box_index": 1
             }
         },
         "next": ["CustomStageDirectBattle"],
@@ -911,12 +923,32 @@
             "CustomStageDetailNotFound"
         ]
     },
+    "CustomStageOpenIntermediate": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CustomStageIntermediateImage"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "post_delay": 20000,
+        "next": ["CustomStageLimitedListRouter"],
+        "max_hit": 3
+    },
+    "CustomStageIntermediateImage": {
+        "enabled": false,
+        "recognition": {"type": "DirectHit"}
+    },
     "CustomStageLimitedListRouter": {
         "next": [
             "[JumpBack]CommonWaitLoading",
             "CustomStageOpenExpedition",
             "CustomStageScoreBefore",
             "CustomStageScoreResumeList",
+            "CustomStageOpenIntermediate",
             "CustomStageAttackEntry",
             "CustomStageOpenEntry",
             "CustomStageOpenLimitedActivities"
@@ -925,6 +957,7 @@
         "rate_limit": 1000,
         "max_hit": 30,
         "on_error": [
+            "DailyStaminaLimitedStageMissing",
             "CustomStageNavigationNotFound"
         ]
     },

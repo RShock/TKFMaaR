@@ -288,6 +288,14 @@ def validate_config(config):
                 raise ValueError(
                     f"{name}: stage.any_selectable or inner_title is required for {route_type}"
                 )
+        if route_type == "normal_list" and resolved.get("stage_entry"):
+            intermediate = resolved["stage_entry"]
+            if not isinstance(intermediate, dict) or intermediate.get("type") != "TemplateMatch":
+                raise ValueError(f"{name}: optional stage_entry must use TemplateMatch")
+            params = intermediate.get("param")
+            if not isinstance(params, dict) or not params.get("template"):
+                raise ValueError(f"{name}: stage_entry.param.template is required")
+            validate_roi(params.get("roi"), f"{name}.stage_entry.param.roi")
         if route_type == "special_icon":
             if not resolved.get("inner_title", {}).get("expected"):
                 raise ValueError(f"{name}: inner_title.expected is required")
@@ -374,7 +382,11 @@ def build_override(resolved):
             )
         },
         "DailyStaminaPresetStageListTarget": {
-            "recognition": ocr_recognition(stage, resolved.get("stage_roi"))
+            "recognition": (
+                copy.deepcopy(stage["recognition"])
+                if stage.get("recognition")
+                else ocr_recognition(stage, resolved.get("stage_roi"))
+            )
         },
         "DailyStaminaPresetStaminaEnough": {
             "recognition": build_stamina_recognition("enough", stamina)
@@ -401,13 +413,35 @@ def build_override(resolved):
     if route_type in ("special_icon", "challenge_button"):
         override["DailyStaminaPresetInnerUiTitle"] = {
             "enabled": True,
-            "recognition": ocr_recognition(resolved["inner_title"]),
+            "recognition": (
+                copy.deepcopy(resolved["inner_title"]["recognition"])
+                if resolved["inner_title"].get("recognition")
+                else ocr_recognition(resolved["inner_title"])
+            ),
         }
 
     if route_type == "special_icon":
         override["DailyStaminaPresetStageEntry"] = {
             "enabled": True,
             "recognition": resolved["stage_entry"],
+        }
+
+    if route_type == "normal_list" and (intermediate := resolved.get("stage_entry")):
+        override["CustomStageIntermediateImage"] = {
+            "enabled": True,
+            "recognition": copy.deepcopy(intermediate),
+        }
+        override["CustomStageOpenIntermediate"] = {
+            "enabled": True,
+            "next": [
+                "[JumpBack]CommonWaitLoading",
+                "DailyStaminaPresetInnerRouteStart",
+                "CustomStageOpenIntermediate",
+            ],
+        }
+        override["DailyStaminaRouteActivityListEnterSelected"] = {
+            "post_wait_freezes": 0,
+            "post_delay": 20000,
         }
 
     if route_type == "daily_affairs":
@@ -422,7 +456,11 @@ def build_override(resolved):
     if any_selectable:
         override["DailyStaminaPresetStageListAnySelectable"] = {
             "enabled": True,
-            "recognition": ocr_recognition(any_selectable)
+            "recognition": (
+                copy.deepcopy(any_selectable["recognition"])
+                if any_selectable.get("recognition")
+                else ocr_recognition(any_selectable)
+            ),
         }
         if route_type != "rerun_map":
             override["CommonReturnMainFromStaminaStageList"] = {
@@ -443,7 +481,11 @@ def build_override(resolved):
             {"next": ["RegularActivityStageListDecision"]},
         )
         override["RegularActivityPresetStageListMarker"] = {
-            "recognition": ocr_recognition(any_selectable)
+            "recognition": (
+                copy.deepcopy(any_selectable["recognition"])
+                if any_selectable.get("recognition")
+                else ocr_recognition(any_selectable)
+            )
         }
 
     return override
@@ -458,6 +500,7 @@ def build_cases(config):
         if activity.get("description"):
             case["description"] = activity["description"]
         case["pipeline_override"] = build_override(resolve_activity(config, activity))
+        case["pipeline_override"]["DailyStaminaAppliedCase"] = {"attach": {"case_name": case["name"]}}
         cases.append(case)
     # One stable storage slot for instance-local profiles. The frontend extension
     # expands it into named choices in the existing stamina select control.
@@ -466,7 +509,8 @@ def build_cases(config):
             "name": "__TKFM_CUSTOM_STAGE__",
             "label": "自定义关卡（连接设备后选择或添加）",
             "pipeline_override": {
-                "DailyStaminaStart": {
+                "DailyStaminaAppliedCase": {"attach": {"case_name": "__TKFM_CUSTOM_STAGE__"}},
+                "DailyStaminaRunSelectedCase": {
                     "recognition": {"type": "DirectHit"},
                     "action": {
                         "type": "Custom",
