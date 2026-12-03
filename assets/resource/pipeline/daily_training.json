@@ -63,49 +63,546 @@
         },
         "max_hit": 3
     },
-    "DailyTrainingOpenFilter": {
+    "DailyTrainingOpenBonusFilter": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingClickBonusFilter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingFindBonusOn",
+            "DailyTrainingOpenBonusFilter"
+        ],
+        "max_hit": 3,
+        "focus": {
+            "Node.Action.Succeeded": "[调教] 已点击左侧白色筛选按钮，等待筛选排序面板。"
+        }
+    },
+    "DailyTrainingFindBonusOn": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle"
+                ]
+            }
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 已打开筛选排序面板，开始检查加成开关。"
+        },
+        "next": [
+            "DailyTrainingBonusOnReady",
+            "DailyTrainingSetBonusOn",
+            "DailyTrainingFallbackToCanTrain",
+            "[JumpBack]DailyTrainingScrollToBonus"
+        ],
+        "timeout": 9000
+    },
+    "DailyTrainingBonusOnReady": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingBonusLabelTop",
+                    "__DailyTrainingBonusOnTop"
+                ],
+                "box_index": 0
+            }
+        },
+        "next": [
+            "DailyTrainingFindNotMax"
+        ]
+    },
+    "DailyTrainingSetBonusOn": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingBonusLabelTop",
+                    "__DailyTrainingBonusOffTop"
+                ],
+                "box_index": 2
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingBonusOnReady"
+        ],
+        "max_hit": 3
+    },
+    "DailyTrainingFindBonusOff": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle"
+                ]
+            }
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 已重新打开筛选排序面板，开始关闭加成筛选。"
+        },
+        "next": [
+            "DailyTrainingBonusOffReady",
+            "DailyTrainingSetBonusOff",
+            "DailyTrainingFallbackToCanTrain",
+            "[JumpBack]DailyTrainingScrollToBonus"
+        ],
+        "timeout": 9000
+    },
+    "DailyTrainingBonusOffReady": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingBonusLabelTop",
+                    "__DailyTrainingBonusOffTop"
+                ],
+                "box_index": 0
+            }
+        },
+        "next": [
+            "DailyTrainingFindNotMax"
+        ]
+    },
+    "DailyTrainingSetBonusOff": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingBonusLabelTop",
+                    "__DailyTrainingBonusOnTop"
+                ],
+                "box_index": 2
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingBonusOffReady"
+        ],
+        "max_hit": 3
+    },
+    "DailyTrainingFallbackToCanTrain": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingBonusMenuMissing"
+            }
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 点击筛选后 3 秒内未识别到「仅显示加成角色」，改用「可调教」筛选。"
+        },
+        "next": [
+            "DailyTrainingFilterPanelTop"
+        ],
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingPriorityFallback",
+                "custom_action_param": {
+                    "kind": "bonus_missing"
+                }
+            }
+        }
+    },
+    "DailyTrainingScrollToBonus": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle"
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Swipe",
+            "param": {
+                "begin": [
+                    350,
+                    380
+                ],
+                "end": [
+                    350,
+                    945
+                ],
+                "duration": 480
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "max_hit": 6
+    },
+    "DailyTrainingFindNotMax": {
+        "next": [
+            "DailyTrainingApplyNotMax",
+            "[JumpBack]DailyTrainingAdvanceProgress",
+            "[JumpBack]DailyTrainingScrollToProgressBottom"
+        ],
+        "timeout": 12000
+    },
+    "DailyTrainingScrollToProgressBottom": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle"
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Swipe",
+            "param": {
+                "begin": [
+                    350,
+                    945
+                ],
+                "end": [
+                    350,
+                    380
+                ],
+                "duration": 480
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "max_hit": 8
+    },
+    "DailyTrainingAdvanceProgress": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingProgressAtBottom",
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ],
+                    "absent": [
+                        "__DailyTrainingCanTrainAtBottom"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingFilterArrow"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 350,
+        "max_hit": 8
+    },
+    "DailyTrainingApplyNotMax": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingProgressAtBottom",
+                    "__DailyTrainingCanTrainAtBottom",
+                    "__DailyCharacterUpgradeFilterConfirm"
+                ],
+                "box_index": 3
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingFinishEmptyFallback",
+            "DailyTrainingReopenEmptyBonus",
+            "DailyTrainingEmptyAfterFallback",
+            "DailyTrainingEnterNextRoom"
+        ],
+        "max_hit": 4
+    },
+    "DailyTrainingReopenEmptyBonus": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyCharacterUpgradeEmptyFilter"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingClickBonusFilter",
+                "custom_action_param": {
+                    "reason": "empty"
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingFindBonusOff"
+        ],
+        "max_hit": 1,
+        "focus": {
+            "Node.Action.Succeeded": "[调教] 加成筛选无结果，已点击左侧白色筛选按钮。"
+        }
+    },
+    "DailyTrainingEmptyAfterFallback": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyCharacterUpgradeEmptyFilter"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "next": [
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1,
+        "focus": {
+            "Node.Recognition.Succeeded": "关闭加成后仍无可调教角色，本轮调教结束。"
+        }
+    },
+    "__DailyTrainingBonusLabelTop": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyCharacterUpgrade/BonusLabel720.png",
+                "roi": [
+                    218,
+                    511,
+                    288,
+                    89
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingBonusOnTop": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyCharacterUpgrade/BonusOn720.png",
+                "roi": [
+                    257,
+                    580,
+                    178,
+                    82
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingBonusOffTop": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyCharacterUpgrade/BonusOff720.png",
+                "roi": [
+                    257,
+                    580,
+                    178,
+                    82
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingProgressAtBottom": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/ProgressLabel720.png",
+                "roi": [
+                    98,
+                    796,
+                    125,
+                    68
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingCanTrainAtBottom": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/ProgressCanTrain720.png",
+                "roi": [
+                    452,
+                    804,
+                    149,
+                    61
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingFilterButton": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "__DailyTrainingFilterButtonImage",
+                    "__DailyTrainingFilterButtonLabel"
+                ]
+            }
+        }
+    },
+    "__DailyTrainingFilterButtonImage": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/FilterButton720.png",
+                "roi": [
+                    451,
+                    640,
+                    146,
+                    66
+                ],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__DailyTrainingFilterButtonLabel": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "expected": [
-                    "稀有度",
-                    "等级",
-                    "必杀技Lv",
-                    "HP",
-                    "ATK",
-                    "进化",
-                    "潜力Lv",
-                    "调教房间",
-                    "必杀技CD",
-                    "入手顺序",
-                    "图鉴顺序"
+                    "^(稀有度|(?:角色)?等级|必杀技Lv|HP|ATK|进化|潜力Lv|调教房间|必杀技CD|入手顺序|图鉴顺序)$"
                 ],
                 "roi": [
                     470,
-                    635,
-                    120,
-                    85
+                    645,
+                    117,
+                    55
                 ]
+            }
+        }
+    },
+    "DailyTrainingOpenFilter": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    536,
-                    680
-                ]
+                "custom_action": "ClickRecognitionCenter"
             }
         },
         "next": [
-            "DailyTrainingFilterPanelTop"
+            "DailyTrainingFilterPanelTop",
+            "DailyTrainingOpenFilter"
         ],
         "pre_wait_freezes": {
             "time": 300,
             "timeout": 1000,
             "target": true
         },
-        "timeout": 8000
+        "post_delay": 400,
+        "timeout": 8000,
+        "max_hit": 3,
+        "focus": {
+            "Node.Action.Succeeded": "[调教] 已点击左侧白色筛选按钮，等待筛选排序面板。"
+        }
     },
     "DailyTrainingFilterPanelTop": {
         "recognition": {
@@ -121,6 +618,9 @@
                     90
                 ]
             }
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 已打开筛选排序面板，开始检查调教进度。"
         },
         "action": {
             "type": "Swipe",
@@ -176,6 +676,7 @@
             }
         },
         "next": [
+            "DailyTrainingFinishEmptyFallback",
             "DailyTrainingEnterNextRoom",
             "DailyTrainingReturnMainFromRoomList"
         ],
@@ -203,17 +704,16 @@
     },
     "__DailyTrainingProgressCanTrain": {
         "recognition": {
-            "type": "OCR",
+            "type": "TemplateMatch",
             "param": {
-                "expected": [
-                    "可调教"
-                ],
+                "template": "DailyTraining/ProgressCanTrain720.png",
                 "roi": [
                     450,
                     720,
                     150,
                     250
-                ]
+                ],
+                "threshold": 0.88
             }
         }
     },
@@ -1080,7 +1580,8 @@
         "on_error": [
             "TkfmTaskFailure"
         ],
-        "post_delay": 100,
+        "pre_delay": 0,
+        "post_delay": 0,
         "max_hit": 5000
     },
     "DailyTrainingFinishedReturn": {
@@ -1114,6 +1615,7 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "DailyTrainingOpenGroupCleanup",
             "DailyTrainingReturnMainFromRoomList",
             "DailyTrainingGoalMetOnMain",
             "DailyTrainingStoppedOnMain"
@@ -1192,6 +1694,15 @@
                     "CommonMainReady"
                 ]
             }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingPriorityFallback",
+                "custom_action_param": {
+                    "kind": "report"
+                }
+            }
         }
     },
     "__DailyTrainingStoppedState": {
@@ -1219,5 +1730,555 @@
             "TkfmTaskFailure"
         ],
         "timeout": 1
+    },
+    "DailyTrainingConfigPriority": {
+        "attach": {
+            "group": 0
+        }
+    },
+    "DailyTrainingConfigPriorityFallback": {
+        "attach": {
+            "regular": true
+        }
+    },
+    "__DailyTrainingGroupLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/GroupLabel720.png",
+                "roi": [
+                    311,
+                    370,
+                    72,
+                    50
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingUnmarkedLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/UnmarkedLabel720.png",
+                "roi": [
+                    96,
+                    427,
+                    236,
+                    54
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyTrainingUnmarkedChecked": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/UnmarkedChecked720.png",
+                "roi": [
+                    538,
+                    423,
+                    60,
+                    62
+                ],
+                "threshold": 0.996,
+                "method": 10001
+            }
+        }
+    },
+    "__DailyTrainingRequestedGroupOff": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/Group1Off720.png",
+                "roi": [
+                    118,
+                    495,
+                    56,
+                    58
+                ],
+                "method": 10001,
+                "threshold": 0.996
+            }
+        }
+    },
+    "__DailyTrainingLowMaterialFallback": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "fallback"
+                }
+            }
+        }
+    },
+    "__DailyTrainingClearGroupState": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "clear_group"
+                }
+            }
+        }
+    },
+    "DailyTrainingOpenGroupFilter": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingResetBeforeGroup",
+            "DailyTrainingOpenGroupFilter"
+        ],
+        "max_hit": 3
+    },
+    "DailyTrainingResetBeforeGroup": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyCharacterUpgradeFilterReset"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingFindGroupControls"
+        ]
+    },
+    "DailyTrainingFindGroupControls": {
+        "next": [
+            "DailyTrainingHideUnmarked",
+            "[JumpBack]DailyTrainingScrollToProgressBottom"
+        ],
+        "timeout": 12000,
+        "on_error": [
+            "DailyTrainingCancelGroupFilter"
+        ]
+    },
+    "DailyTrainingHideUnmarked": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyTrainingGroupLabel",
+                    "__DailyTrainingUnmarkedLabel",
+                    "__DailyTrainingRequestedGroupOff",
+                    "__DailyTrainingUnmarkedChecked"
+                ],
+                "box_index": 4
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingSelectGroup"
+        ],
+        "on_error": [
+            "DailyTrainingCancelGroupFilter"
+        ]
+    },
+    "DailyTrainingSelectGroup": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingRequestedGroupOff",
+                        "__DailyCharacterUpgradeFilterTitle",
+                        "__DailyTrainingGroupLabel",
+                        "__DailyTrainingUnmarkedLabel"
+                    ],
+                    "absent": [
+                        "__DailyTrainingUnmarkedChecked"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingGroupSelected",
+            "DailyTrainingSelectGroup",
+            "DailyTrainingGroupStayedOff"
+        ],
+        "on_error": [
+            "DailyTrainingCancelGroupFilter"
+        ],
+        "max_hit": 2
+    },
+    "DailyTrainingGroupSelected": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingGroupLabel",
+                        "__DailyCharacterUpgradeFilterTitle",
+                        "__DailyTrainingUnmarkedLabel"
+                    ],
+                    "absent": [
+                        "__DailyTrainingRequestedGroupOff",
+                        "__DailyTrainingUnmarkedChecked"
+                    ]
+                }
+            }
+        },
+        "next": [
+            "DailyTrainingFindNotMax"
+        ],
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 已切换指定分组和未标记角色筛选，开始检查调教进度。"
+        }
+    },
+    "DailyTrainingReopenEmptyGroup": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyCharacterUpgradeEmptyFilter"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingResetEmptyGroup"
+        ],
+        "max_hit": 1
+    },
+    "DailyTrainingResetEmptyGroup": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyCharacterUpgradeFilterReset"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingConfirmGroupFilter",
+                "custom_action_param": {
+                    "empty": true
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingFilterPanelTop"
+        ],
+        "focus": {
+            "Node.Action.Succeeded": "[调教] 指定分组无可用角色，清除分组筛选，改用「可调教」。"
+        }
+    },
+    "DailyTrainingOpenGroupCleanup": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyTrainingClearGroupState"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingResetAfterGroup"
+        ],
+        "max_hit": 1,
+        "on_error": [
+            "DailyTrainingReturnMainFromRoomList"
+        ]
+    },
+    "DailyTrainingResetAfterGroup": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyCharacterUpgradeFilterReset"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingApplyGroupCleanup"
+        ],
+        "on_error": [
+            "DailyTrainingCloseFilterAfterFailure"
+        ]
+    },
+    "DailyTrainingApplyGroupCleanup": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyCharacterUpgradeFilterConfirm"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingConfirmGroupFilter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": true
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingReturnMainFromRoomList"
+        ],
+        "on_error": [
+            "DailyTrainingCloseFilterAfterFailure"
+        ]
+    },
+    "DailyTrainingFinishEmptyFallback": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyCharacterUpgradeEmptyFilter",
+                        "__DailyTrainingLowMaterialFallback"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingPriorityFallback",
+                "custom_action_param": {
+                    "kind": "empty_after_fallback"
+                }
+            }
+        },
+        "next": [
+            "DailyTrainingReturnFromEmptyFallback"
+        ]
+    },
+    "DailyTrainingReturnFromEmptyFallback": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingFilterButton",
+                        "__DailyCharacterUpgradeEmptyFilter"
+                    ],
+                    "absent": [
+                        "__DailyCharacterUpgradeFilterTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [
+                    40,
+                    75
+                ]
+            }
+        },
+        "next": [
+            "DailyTrainingDone"
+        ],
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 1000,
+            "target": [
+                15,
+                52,
+                85,
+                44
+            ]
+        },
+        "max_hit": 3,
+        "on_error": [
+            "DailyTrainingReturnFromEmptyFallback"
+        ],
+        "timeout": 2000
+    },
+    "DailyTrainingCancelGroupFilter": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyCharacterUpgradeFilterTitle",
+                    "__DailyCharacterUpgradeFilterClose"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter"
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1000
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyTrainingReturnMainFromRoomList"
+        ]
+    },
+    "DailyTrainingGroupStayedOff": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingRequestedGroupOff",
+                        "__DailyCharacterUpgradeFilterTitle",
+                        "__DailyTrainingGroupLabel",
+                        "__DailyTrainingUnmarkedLabel"
+                    ],
+                    "absent": [
+                        "__DailyTrainingUnmarkedChecked"
+                    ]
+                }
+            }
+        },
+        "next": [
+            "DailyTrainingResetEmptyGroup"
+        ],
+        "focus": {
+            "Node.Recognition.Succeeded": "[调教] 分组按钮两次点击后仍处于未选中状态，尝试普通筛选。"
+        }
     }
 }

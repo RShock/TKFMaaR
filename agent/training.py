@@ -24,9 +24,11 @@ PREFIX = "__DailyTraining"
 CENTERS = (188, 302, 417, 532)
 SCENE_POINT = (75, 450)  # Observed input outside the purchase/energy modal.
 MAX_BATCH = 10
-INPUT_INTERVAL = 0.12
+INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
-TIER_VALUES = {3: (500, 600), 2: (200, 240)}
+BONUS_FILTER_WAIT = 3.0
+FALLBACK_LIMIT = 5
+TIER_VALUES = {3: (500, 600), 2: (200, 240), 1: (100, 120)}
 NUMBER_TOKEN = re.compile(r"(?<![0-9])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9])")
 PERCENT_TOKEN = re.compile(r"(?<![0-9.])(\d+(?:\.\d{1,2})?)\s*%(?![0-9])")
 FRACTION_TOKEN = re.compile(r"(?<!\d)(\d+)\s*/\s*(\d+)(?!\d)")
@@ -37,6 +39,12 @@ class TrainingSession:
     mode: str
     limit: int | None
     tabs: tuple[str, str]
+    regular_fallback: bool = True
+    group: int = 0
+    group_filter_active: bool = False
+    settlement_abandoned: bool = False
+    bonus_filter_clicked_at: float | None = None
+    bonus_label_seen: bool = False
     confirmed: int = 0
     issued: int = 0
     pending: dict | None = None
@@ -72,6 +80,16 @@ def _log(session, message):
     if message != session.last_log:
         print(f"[调教] {message}", flush=True)
         session.last_log = message
+
+
+def _use_priority_fallback(session, reason):
+    if session.regular_fallback or session.mode == "fallback" or session.issued:
+        return
+    session.mode = "fallback"
+    session.limit = FALLBACK_LIMIT
+    session.tabs = ("common",)
+    session.item_tier = 1
+    _log(session, f"{reason}，改用通用栏最低级素材（100／120分）调教{FALLBACK_LIMIT}次，完成后继续下一项。")
 
 
 def _find(context, image, suffix, roi=None):
@@ -359,7 +377,10 @@ def _step(context, image, session):
         return
     preferred = next((name for name in session.tabs if name not in session.empty_tabs), None)
     if preferred is None:
-        if session.item_tier == 3 and not session.tier_has_stock_that_would_overflow:
+        if session.mode == "fallback":
+            session.stop = "通用栏没有库存足够且不会溢出的最低级素材"
+            _log(session, session.stop)
+        elif session.item_tier == 3 and not session.tier_has_stock_that_would_overflow:
             session.item_tier = 2
             session.empty_tabs.clear()
             _log(session, "两栏三级道具已用完，改用200／240分的二级道具。")
@@ -371,7 +392,10 @@ def _step(context, image, session):
             _log(session, session.stop)
         return
 
-    items = [item for item in snapshot["items"] if not item["forbidden"]]
+    items = [
+        item for item in snapshot["items"]
+        if not item["forbidden"] and (session.mode != "fallback" or (tab == "common" and item["index"] == 0))
+    ]
     tier_values = TIER_VALUES.get(session.item_tier)
     if tier_values is not None and tab == preferred:
         uncertain = [
@@ -419,7 +443,8 @@ def _step(context, image, session):
             session.tier_has_stock_that_would_overflow = True
         tab_label = "通用" if tab == "common" else "活动"
         tier_label = f"{session.item_tier}级" if session.item_tier is not None else ""
-        _log(session, f"{tab_label}栏无安全可用的{tier_label}道具，尝试备用栏。")
+        if session.mode != "fallback":
+            _log(session, f"{tab_label}栏无安全可用的{tier_label}道具，尝试备用栏。")
         return
     item = min(eligible, key=lambda data: (data["value"], data["index"]))
     selected = [data["index"] for data in snapshot["items"] if data["selected"]]
@@ -436,7 +461,10 @@ def _step(context, image, session):
         return
     session.selection_tries = 0
     count = min(MAX_BATCH, session.limit - session.confirmed, snapshot["energy"], item["count"], remaining // item["value"])
-    if count <= 0 or session.issued + count > 3 * session.limit + 30:
+    # A stable, reconciled partial batch can be retried for the remaining quota.
+    max_issued = 3 * session.limit if session.mode == "fallback" else 3 * session.limit + 30
+    count = min(count, max_issued - session.issued) if session.mode == "fallback" else count
+    if count <= 0 or session.issued + count > max_issued:
         session.stop = "达到安全点击边界，停止消耗"
         _log(session, session.stop)
         return
@@ -497,7 +525,14 @@ class DailyTrainingInitialize(CustomAction):
             common_first = bool(expected and expected[0] == "优先通用道具")
             preference = context.get_node_data("DailyTrainingConfigPreferTierThree") or {}
             prefer_tier_three = preference.get("attach", {}).get("prefer_tier_three") is True
+            priority = context.get_node_data("DailyTrainingConfigPriority") or {}
+            fallback = context.get_node_data("DailyTrainingConfigPriorityFallback") or {}
+            group = priority.get("attach", {}).get("group", 0)
+            if type(group) is not int or not 0 <= group <= 7:
+                raise ValueError("调教分组必须为1–7")
             session = TrainingSession(
+                group=group,
+                regular_fallback=fallback.get("attach", {}).get("regular") is not False,
                 mode="all" if all_points else "count", limit=limit,
                 tabs=("common", "event") if common_first else ("event", "common"),
                 item_tier=3 if prefer_tier_three else None,
@@ -522,17 +557,22 @@ class DailyTrainingState(CustomRecognition):
         try:
             session = _session(context)
             mode = _param(argv.custom_recognition_param).get("mode", "active")
-            stopped = bool(session.stop) and session.pending is None
+            stopped = bool(session.stop) and (session.pending is None or session.settlement_abandoned)
+            queue_can_continue = session.goal_met or session.mode == "fallback"
             if mode == "finished":
                 hit = stopped
             elif mode == "goal_met":
-                hit = stopped and session.goal_met
+                hit = stopped and queue_can_continue
             elif mode == "incomplete":
-                hit = stopped and not session.goal_met
+                hit = stopped and not queue_can_continue
+            elif mode == "fallback":
+                hit = session.mode == "fallback"
+            elif mode == "clear_group":
+                hit = stopped and session.group_filter_active
             elif mode == "uncertain":
                 hit = bool(session.stop) and session.pending is not None
             elif mode == "active":
-                hit = not session.stop or session.pending is not None
+                hit = not stopped
             else:
                 hit = False
             return CustomRecognition.AnalyzeResult(
@@ -559,6 +599,9 @@ class DailyTrainingStep(CustomAction):
         except Exception as error:
             session.stop = str(error)
             _log(session, f"停止调教：{error}；不再发出资源点击，保留已有消耗账目。")
+            if session.mode == "fallback":
+                session.settlement_abandoned = session.pending is not None
+                return True
             return False
 
 
@@ -581,6 +624,85 @@ class DailyTrainingEnterRoom(CustomAction):
         except Exception as error:
             print(f"[调教] 进入房间失败：{error}", flush=True)
             return False
+
+
+@AgentServer.custom_action("DailyTrainingClickBonusFilter")
+class DailyTrainingClickBonusFilter(CustomAction):
+    def run(self, context, argv):
+        try:
+            session = _session(context)
+            _click(context, _center(argv.box))
+            session.bonus_filter_clicked_at = time.monotonic()
+            session.bonus_label_seen = False
+            if _param(argv.custom_action_param).get("reason") == "empty":
+                _use_priority_fallback(session, "未找到可调教的加成角色")
+            return True
+        except Exception as error:
+            print(f"[调教] 点击筛选按钮失败：{error}", flush=True)
+            return False
+
+
+@AgentServer.custom_action("DailyTrainingPriorityFallback")
+class DailyTrainingPriorityFallback(CustomAction):
+    def run(self, context, argv):
+        session = _session(context)
+        kind = _param(argv.custom_action_param).get("kind")
+        if kind == "bonus_missing":
+            _use_priority_fallback(session, "3秒内未找到加成角色菜单")
+        elif kind == "empty_after_fallback":
+            session.stop = "放宽筛选后仍无可调教角色"
+        elif kind == "report":
+            if session.mode == "fallback":
+                uncertain = "，另有一批消耗待核对" if session.pending else ""
+                _log(
+                    session,
+                    f"最低级素材调教已确认{session.confirmed}/{FALLBACK_LIMIT}次{uncertain}。"
+                    f"{session.stop}，继续下一项。",
+                )
+        else:
+            return False
+        return True
+
+
+@AgentServer.custom_action("DailyTrainingConfirmGroupFilter")
+class DailyTrainingConfirmGroupFilter(CustomAction):
+    def run(self, context, argv):
+        try:
+            session = _session(context)
+            params = _param(argv.custom_action_param)
+            _click(context, _center(argv.box))
+            session.group_filter_active = params.get("active") is True
+            if params.get("empty") is True:
+                _use_priority_fallback(session, f"未找到第{session.group}组可调教角色")
+            return True
+        except Exception as error:
+            print(f"[调教] 分组筛选操作失败：{error}", flush=True)
+            return False
+
+
+@AgentServer.custom_recognition("DailyTrainingBonusMenuMissing")
+class DailyTrainingBonusMenuMissing(CustomRecognition):
+    def analyze(self, context, argv):
+        session = _session(context)
+        clicked_at = session.bonus_filter_clicked_at
+        if clicked_at is None or session.bonus_label_seen:
+            return None
+
+        title = context.run_recognition("__DailyCharacterUpgradeFilterTitle", argv.image)
+        if title is None or not title.hit or title.box is None:
+            return None
+
+        # The filter may reopen scrolled. Look throughout the visible pane
+        # before declaring the bonus row missing from the usual top position.
+        label = context.run_recognition("__DailyCharacterUpgradeBonusLabel", argv.image)
+        if label is None:
+            return None
+        if label.hit:
+            session.bonus_label_seen = True
+            return None
+        if time.monotonic() - clicked_at < BONUS_FILTER_WAIT:
+            return None
+        return CustomRecognition.AnalyzeResult(box=title.box, detail={"reason": "bonus_menu_missing"})
 
 
 @AgentServer.custom_action("DailyTrainingFilterArrow")

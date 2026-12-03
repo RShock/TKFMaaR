@@ -141,10 +141,11 @@
                 "调教目标",
                 "调教道具范围",
                 "优先使用三级道具",
-                "优先加成角色"
+                "优先加成角色",
+                "未找到优先角色时依然调教"
             ],
             "doc": [
-                "按设置的目标使用已有点数和道具。助手会先计算还能用几个道具，避免因进度溢出浪费材料。可优先筛选仅显示加成角色的未满Max目标；没有结果时保留未满Max并关闭加成筛选后重试。点数或安全可用的道具不足时会停止。桃子和高价值道具会保留。"
+                "按设置的目标使用已有点数和道具。助手会先计算还能用几个道具，避免因进度溢出浪费材料。可优先调教加成角色或指定的1–7组。没有优先目标时可沿用原调教目标，或改为以最低级素材调教5次。点数或安全可用的道具不足时会停止。桃子和高价值道具会保留。"
             ]
         },
         {
@@ -172,6 +173,207 @@
         }
     ],
     "option": {
+        "优先调教指定分组": {
+            "type": "select",
+            "default_case": "Group1",
+            "cases": [
+                {
+                    "name": "Group1",
+                    "label": "1",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 1
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group1Off720.png",
+                                    "roi": [
+                                        118,
+                                        495,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group2",
+                    "label": "2",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 2
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group2Off720.png",
+                                    "roi": [
+                                        252,
+                                        495,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group3",
+                    "label": "3",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 3
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group3Off720.png",
+                                    "roi": [
+                                        385,
+                                        495,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group4",
+                    "label": "4",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 4
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group4Off720.png",
+                                    "roi": [
+                                        519,
+                                        495,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group5",
+                    "label": "5",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 5
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group5Off720.png",
+                                    "roi": [
+                                        118,
+                                        576,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group6",
+                    "label": "6",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 6
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group6Off720.png",
+                                    "roi": [
+                                        252,
+                                        576,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Group7",
+                    "label": "7",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriority": {
+                            "attach": {
+                                "group": 7
+                            }
+                        },
+                        "__DailyTrainingRequestedGroupOff": {
+                            "recognition": {
+                                "param": {
+                                    "template": "DailyTraining/Group7Off720.png",
+                                    "roi": [
+                                        385,
+                                        576,
+                                        56,
+                                        58
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "未找到优先角色时依然调教": {
+            "type": "switch",
+            "default_case": "Yes",
+            "description": "开启时找不到优先角色仍按原目标和道具设置调教。关闭时改用通用栏最低级素材调教5次，覆盖全部点数等设置，记录实际次数后继续下一项。",
+            "cases": [
+                {
+                    "name": "Yes",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriorityFallback": {
+                            "attach": {
+                                "regular": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "No",
+                    "pipeline_override": {
+                        "DailyTrainingConfigPriorityFallback": {
+                            "attach": {
+                                "regular": false
+                            }
+                        }
+                    }
+                }
+            ]
+        },
         "防分数溢出": {
             "type": "switch",
             "default_case": "Yes",
@@ -210,31 +412,63 @@
             }
         },
         "优先加成角色": {
-            "type": "switch",
+            "type": "select",
             "default_case": "No",
-            "description": "开启后角色强化优先筛选“仅显示加成角色 + 未满 Max”；若找不到角色，则保留未满 Max 并关闭加成筛选后重试。",
+            "description": "可选择优先加成角色，或优先调教标记为1–7的指定分组。两者互斥。",
             "cases": [
                 {
                     "name": "Yes",
                     "pipeline_override": {
-                        "DailyCharacterUpgradeConfigPreferBonus": {
-                            "attach": {
-                                "prefer_bonus": true
-                            }
+                        "DailyTrainingOpenFromMain": {
+                            "next": [
+                                "DailyTrainingOpenBonusFilter"
+                            ]
                         }
-                    }
+                    },
+                    "label": "优先加成角色"
                 },
                 {
                     "name": "No",
                     "pipeline_override": {
-                        "DailyCharacterUpgradeConfigPreferBonus": {
-                            "attach": {
-                                "prefer_bonus": false
-                            }
+                        "DailyTrainingOpenFromMain": {
+                            "next": [
+                                "DailyTrainingOpenFilter"
+                            ]
+                        }
+                    },
+                    "label": "不指定"
+                },
+                {
+                    "name": "Group",
+                    "label": "指定分组",
+                    "option": [
+                        "优先调教指定分组"
+                    ],
+                    "pipeline_override": {
+                        "DailyTrainingOpenFromMain": {
+                            "next": [
+                                "DailyTrainingOpenGroupFilter"
+                            ]
+                        },
+                        "DailyTrainingApplyNotMax": {
+                            "action": {
+                                "type": "Custom",
+                                "param": {
+                                    "custom_action": "DailyTrainingConfirmGroupFilter",
+                                    "custom_action_param": {
+                                        "active": true
+                                    }
+                                }
+                            },
+                            "next": [
+                                "DailyTrainingReopenEmptyGroup",
+                                "DailyTrainingEnterNextRoom"
+                            ]
                         }
                     }
                 }
-            ]
+            ],
+            "label": "优先调教对象"
         },
         "仅在周六周日开启": {
             "type": "switch",
