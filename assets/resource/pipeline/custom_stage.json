@@ -926,7 +926,7 @@
             "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
-        "post_delay": 20000,
+        "post_delay": 500,
         "next": ["CustomStageLimitedListRouter"],
         "max_hit": 3
     },

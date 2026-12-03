@@ -899,7 +899,7 @@
                         },
                         "DailyStaminaRouteActivityListEnterSelected": {
                             "post_wait_freezes": 0,
-                            "post_delay": 20000
+                            "post_delay": 500
                         },
                         "DailyStaminaPresetStageListAnySelectable": {
                             "enabled": true,

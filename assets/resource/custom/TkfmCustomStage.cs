@@ -161,8 +161,6 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 overrides["CustomStageIntermediateImage"] = ImageRecognition(
                     TemplatePath(resource, intermediate), new JArray(0, 160, 720, 1000));
                 overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
-                foreach (string entryNode in new[] { "CustomStageAttackEntry", "CustomStageOpenEntry" })
-                    overrides[entryNode] = new JObject { ["post_delay"] = 20000 };
             }
             if (randomStage)
             {

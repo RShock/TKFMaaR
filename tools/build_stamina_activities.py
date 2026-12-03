@@ -441,7 +441,7 @@ def build_override(resolved):
         }
         override["DailyStaminaRouteActivityListEnterSelected"] = {
             "post_wait_freezes": 0,
-            "post_delay": 20000,
+            "post_delay": 500,
         }
 
     if route_type == "daily_affairs":
