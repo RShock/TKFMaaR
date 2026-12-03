@@ -1155,34 +1155,6 @@
             "DailyTrainingRouter"
         ]
     },
-    "DailyTrainingClickCommonItem": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "__DailyTrainingCommonSelected",
-                    "__DailyTrainingEventSelected"
-                ]
-            }
-        },
-        "next": [
-            "DailyTrainingRouter"
-        ]
-    },
-    "DailyTrainingClickEventItem": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "__DailyTrainingCommonSelected",
-                    "__DailyTrainingEventSelected"
-                ]
-            }
-        },
-        "next": [
-            "DailyTrainingRouter"
-        ]
-    },
     "DailyTrainingCloseFilterAfterFailure": {
         "recognition": {
             "type": "OCR",
