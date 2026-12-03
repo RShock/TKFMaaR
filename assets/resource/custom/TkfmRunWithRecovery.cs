@@ -26,6 +26,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     internal const string FailureBehaviorKey = "TkfmFailureBehavior";
     internal const string RestartBehavior = "restart";
     internal const string PauseBehavior = "pause";
+    private const string ContinueQueueFailureKey = "TKFMaa.ContinueQueueFailure";
     private const string MemberLoginObserved = "TkfmRecoveryMemberLoginObserved";
     private const string MemberLogin = "TkfmRecoveryMemberLogin";
     private const string MemberLoginSucceeded = "TkfmRecoveryMemberLoginSucceeded";
@@ -55,7 +56,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 throw new InvalidOperationException("无法定位所属实例，拒绝执行任务");
             var param = JObject.Parse(args.ActionParam);
             if ((string)param["mode"] == "launch_game")
-                return LaunchGame(context, processor);
+                return context.OverridePipeline(MemberLoginOverride(processor).ToString(Formatting.None))
+                    && EnsureGameRunning(context, processor);
             // A recognized login interruption runs a bounded child state machine.
             // It does not enter or initialize the business wrapper a second time.
             if ((string)param["mode"] == "resume_login") return ResumeLogin(context);
@@ -73,6 +75,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             string entry = (string)param["entry"];
             string label = (string)param["label"] ?? args.NodeName;
             string? homeRetryPrefix = (string?)param["home_retry_prefix"];
+            bool accountHomeRetry = (bool?)param["account_home_retry"] == true;
             string[] successAnyHit = (param["success_any_hit"] as JArray)?.Values<string>()
                 .Where(name => !string.IsNullOrWhiteSpace(name)).ToArray() ?? Array.Empty<string>();
             if (string.IsNullOrWhiteSpace(entry) || entry == args.NodeName
@@ -96,7 +99,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 "GameLoginExistingGiftFallback" })
                 if (context.GetHitCount(popup, out var popupCount) && popupCount > 0 && !context.ClearHitCount(popup))
                     throw new InvalidOperationException("无法初始化弹窗恢复额度：" + popup);
-            if (!context.OverridePipeline(PopupRecoveryOverride(context, processor, homeRetryPrefix).ToString(Formatting.None)))
+            string? continueQueueFailureHit = (string?)param["continue_queue_failure_hit"];
+            if (!context.OverridePipeline(PopupRecoveryOverride(context, processor, homeRetryPrefix,
+                continueQueueFailureHit).ToString(Formatting.None)))
                 throw new InvalidOperationException("无法安装通用弹窗恢复分支");
             // One-time module preparation is outside both recovery attempts.
             // In particular, daily ticket reservations survive a game restart.
@@ -108,21 +113,30 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             ulong previousNonRetryableHits = 0;
             if (!string.IsNullOrWhiteSpace(nonRetryableHit))
                 context.GetHitCount(nonRetryableHit, out previousNonRetryableHits);
+            ulong previousContinueQueueHits = 0;
+            if (!string.IsNullOrWhiteSpace(continueQueueFailureHit))
+                context.GetHitCount(continueQueueFailureHit, out previousContinueQueueHits);
             if (EnsureGameRunning(context, processor)
                 && RunAttempt(context, processor, entry, successAnyHit))
                 return !Cancelled(context, processor);
             if (Cancelled(context, processor)) return false;
+            if (FinishContinueQueueFailure(context, processor, continueQueueFailureHit, previousContinueQueueHits))
+                return false;
             RecordFailure(context, label + "首次执行失败");
-            if (accountQueue) return false; // The outer queue advances after in-place recovery has failed.
+            if (accountQueue && !accountHomeRetry) return false;
             if (IncompleteMemberLogin(context))
+            {
+                if (accountQueue) return false;
                 return failureBehavior == PauseBehavior
                     ? PauseForFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure)
                     : FinishFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure);
+            }
             if (!string.IsNullOrWhiteSpace(nonRetryableHit)
                 && context.GetHitCount(nonRetryableHit, out var nonRetryableHits)
                 && nonRetryableHits > previousNonRetryableHits)
             {
                 string reason = (string?)param["non_retryable_reason"] ?? label + "尚未满足游戏内的前置条件。";
+                if (accountQueue) return false;
                 return restartOnFailure
                     ? FinishFailure(processor, reason, continueAfterFailure)
                     : PauseForFailure(processor, reason, continueAfterFailure);
@@ -139,6 +153,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
 
             if (!returnedHome)
             {
+                if (accountQueue) return false;
                 bool webPageUnavailable = WebPageFaultCount(context) > 0;
                 if (!restartOnFailure && !webPageUnavailable)
                     return PauseForFailure(processor, label + "执行失败。", continueAfterFailure);
@@ -167,6 +182,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             ResetNavigationHits(context);
             string retryOverride = RetryOverride(entry).ToString(Formatting.None);
             processor.AddLog("[异常恢复] " + label + "：从任务入口重新执行（仅一次）。", changeColor: false);
+            // Navigation reset also resets the selected-tab failure marker.
+            previousContinueQueueHits = 0;
             if (RunAttempt(context, processor, entry, successAnyHit, retryOverride))
             {
                 if (Cancelled(context, processor)) return false;
@@ -174,7 +191,10 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 return true;
             }
             if (Cancelled(context, processor)) return false;
+            if (FinishContinueQueueFailure(context, processor, continueQueueFailureHit, previousContinueQueueHits))
+                return false;
             RecordFailure(context, label + "重试后仍异常");
+            if (accountQueue) return false;
             return FinishFailure(processor, label + "重试后仍异常，恢复重跑额度已用尽。", continueAfterFailure);
         }
         catch (Exception ex)
@@ -197,6 +217,24 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         {
             if (registered) Running.TryRemove(context.Tasker, out var unused);
         }
+    }
+
+    private static bool FinishContinueQueueFailure(IMaaContext context, MaaProcessor processor,
+        string? failureHit, ulong previousHits)
+    {
+        if (string.IsNullOrWhiteSpace(failureHit) || !context.GetHitCount(failureHit, out var hits)
+            || hits <= previousHits) return false;
+
+        const string reason = "消耗体力：已确认「限时活动」选中，未找到指定活动或关卡。";
+        RecordFailure(context, reason);
+        var continueQueue = AppDomain.CurrentDomain.GetData(ContinueQueueFailureKey) as Func<MaaProcessor, bool>;
+        if (continueQueue?.Invoke(processor) != true)
+        {
+            processor.AddLog("[异常恢复] " + reason + " 无法应用本次队列继续策略。", "OrangeRed");
+            return true;
+        }
+        processor.AddLog("[异常恢复] " + reason + " 当前步骤记为失败，继续下一步骤。", "OrangeRed");
+        return true;
     }
 
     private static void RecordFailure(IMaaContext context, string reason)
@@ -406,7 +444,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         }
     }
 
-    private static JObject PopupRecoveryOverride(IMaaContext context, MaaProcessor processor, string? homeRetryPrefix)
+    private static JObject PopupRecoveryOverride(IMaaContext context, MaaProcessor processor, string? homeRetryPrefix,
+        string? continueQueueFailureHit)
     {
         var overrides = MemberLoginOverride(processor);
         var observed = new[] {
@@ -449,11 +488,14 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 "[JumpBack]TkfmRecoveryEventSignIn", "[JumpBack]TkfmRecoverySignIn");
             bool retryFromHome = !string.IsNullOrWhiteSpace(homeRetryPrefix)
                 && name.StartsWith(homeRetryPrefix, StringComparison.Ordinal);
+            foreach (var route in original.Where(route => RouteName(route) == continueQueueFailureHit))
+                errors.Add(route.DeepClone());
             errors.Add("[JumpBack]TkfmRecoveryReturnMap");
             if (!retryFromHome) errors.Add("[JumpBack]TkfmRecoveryBackButton");
             errors.Add("[JumpBack]TkfmRecoveryAdvertisement");
             if (!retryFromHome) errors.Add("[JumpBack]TkfmRecoverySystemBack");
-            foreach (var route in original) errors.Add(route.DeepClone());
+            foreach (var route in original.Where(route => RouteName(route) != continueQueueFailureHit))
+                errors.Add(route.DeepClone());
             if (retryFromHome) errors.Add("TkfmRecoveryReturnHomeRequested");
             if (retryFromHome || original.Count == 0) errors.Add("TkfmRecoveryUnhandled");
             var patch = new JObject { ["on_error"] = errors };
@@ -480,10 +522,10 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                     next.Insert(insertion++, recovery == "TkfmRecoveryWebPageUnavailablePriority"
                         ? new JValue(recovery) : new JValue("[JumpBack]" + recovery));
                 patch["next"] = next;
-                // Twenty seconds of unmatched rounds precede navigation/system-back
-                // fallbacks. Preserve deliberate terminal failure nodes (timeout 0/1).
-                if ((long?)node["timeout"] != 0 && (long?)node["timeout"] != 1)
-                    patch["timeout"] = 20000;
+                // Keep shorter node-specific waits and the explicit terminal failure boundaries.
+                long timeout = (long?)node["timeout"] ?? 10000;
+                if (timeout < 0 || timeout > 10000 || node["timeout"] == null)
+                    patch["timeout"] = 10000;
             }
             overrides[name] = patch;
         }
@@ -619,162 +661,6 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // Finish only this login subtask after recognizing Expedition without a known obstruction.
             ["GameMainReady"] = new JObject { ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray() }
         };
-    }
-
-    private static bool LaunchGame(IMaaContext context, MaaProcessor processor)
-    {
-        try
-        {
-            if (!context.OverridePipeline(MemberLoginOverride(processor).ToString(Formatting.None))) return false;
-            bool alreadyForeground = OpenGame(processor, "[启动游戏]",
-                processor.CancellationTokenSource?.Token ?? CancellationToken.None);
-            if (alreadyForeground && !Cancelled(context, processor)) TryStartupRecovery(context);
-            return !Cancelled(context, processor);
-        }
-        catch (Exception ex)
-        {
-            if (!Cancelled(context, processor)) processor.AddLog("[启动游戏] 第2步失败：" + ex.Message, "OrangeRed");
-            return false;
-        }
-    }
-
-    private static void TryStartupRecovery(IMaaContext context)
-    {
-        // Reuse the positive recovery recognizers and actions in a child pipeline.
-        // A miss ends the probe quietly, leaving the caller to run normal login.
-        string[] steps = {
-            "TkfmRecoveryReturnTitle", "TkfmRecoveryAdvertisement", "TkfmRecoveryAnnouncement",
-            "TkfmRecoveryEventSignIn", "TkfmRecoverySignIn", "TkfmRecoveryReturnMap",
-            "TkfmRecoveryBackButton", "GameLoginCastleFallback"
-        };
-        var next = new JArray("TkfmRecoveryReturnHomeConfirmed");
-        var overrides = new JObject
-        {
-            ["TkfmRecoveryReturnHome"] = new JObject
-            {
-                ["next"] = next, ["on_error"] = new JArray(), ["timeout"] = 1500, ["rate_limit"] = 350
-            },
-            ["TkfmRecoveryReturnHomeConfirmed"] = new JObject
-            {
-                ["recognition"] = new JObject
-                {
-                    ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray("GameMainReady") }
-                }
-            }
-        };
-        foreach (var step in steps)
-        {
-            next.Add("[JumpBack]" + step);
-            overrides[step] = new JObject
-            {
-                ["next"] = new JArray(), ["on_error"] = new JArray(), ["focus"] = JValue.CreateNull(),
-                ["max_hit"] = step == "TkfmRecoveryBackButton" ? 3 : step == "TkfmRecoverySignIn" ? 1 : 2
-            };
-        }
-        // Each recognized return button can lead to another page with a return button.
-        // Scope its quota separately from transient popups in this startup probe.
-        overrides["TkfmRecoveryBackButton"]["recognition"] = new JObject
-        {
-            ["type"] = "Custom",
-            ["param"] = new JObject
-            {
-                ["custom_recognition"] = "TaskCompletionGuard",
-                ["custom_recognition_param"] = new JObject
-                {
-                    ["required"] = new JArray("TkfmRecoveryBackButtonTarget"),
-                    ["absent"] = new JArray("CommonWaitLoading", "TkfmRecoveryLoginTarget", "TkfmRecoveryReturnTitleTarget",
-                        "TkfmRecoveryExitGameTarget", "GameCloseGift", "GameCloseAnnouncement", "GameCloseEventSignIn",
-                        "TkfmRecoveryMonthlyCardTarget")
-                }
-            }
-        };
-        // Missing a candidate is expected. End normally so the timeout diagnostics
-        // cannot display a recognition-failure message for the optional probe.
-        next.Add("GameLoginStartupProbeDone");
-        try { context.RunTask("TkfmRecoveryReturnHome", overrides.ToString(Formatting.None)); }
-        catch (Exception) { /* The ordinary login dispatcher rechecks the current page. */ }
-    }
-
-    private static void RequireAdb(string adb, string serial)
-    {
-        if (string.IsNullOrWhiteSpace(serial) || !File.Exists(adb))
-            throw new InvalidOperationException("当前配置缺少有效的 ADB 程序或设备地址，请先选择对应设备");
-    }
-
-    private static bool OpenGame(MaaProcessor processor, string label, CancellationToken cancellation)
-    {
-        var device = processor.Config.AdbDevice;
-        string adb = device.AdbPath, serial = device.AdbSerial;
-        RequireAdb(adb, serial);
-        string package = GamePackage(processor);
-        string Shell(params string[] command) => RunCommand(adb, new[] { "-s", serial, "shell" }.Concat(command), cancellation);
-        bool InForeground() => Regex.IsMatch(Shell("dumpsys", "activity", "activities"),
-            @"(?m)^\s*(?:topResumedActivity|mResumedActivity)\b[^\r\n]*?\s" + Regex.Escape(package) + "/");
-
-        processor.AddLog(label + " 第2步：检查并打开游戏 " + package + "。", changeColor: false);
-        bool alreadyForeground = InForeground();
-        if (!alreadyForeground)
-        {
-            string resolved = Shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
-                "-c", "android.intent.category.LAUNCHER", package);
-            string activity = Regex.Match(resolved, @"(?m)^" + Regex.Escape(package) + @"/[\w.$]+\s*$").Value.Trim();
-            if (activity.Length == 0)
-                throw new InvalidOperationException("找不到游戏启动入口，请确认所选服务器的游戏已安装。ADB 返回：" + resolved.Trim());
-            string result = Shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", activity);
-            if (Regex.IsMatch(result, @"(?im)^(?:Error\b|Status:\s*(?!ok\b)\S)"))
-                throw new InvalidOperationException("Android 启动游戏失败：" + result.Trim());
-            var clock = Stopwatch.StartNew();
-            while (!InForeground())
-            {
-                if (clock.Elapsed >= TimeSpan.FromSeconds(20))
-                    throw new InvalidOperationException("已发出启动命令，20 秒内没有看到游戏进入前台。ADB 返回：" + result.Trim());
-                Task.Delay(500, cancellation).GetAwaiter().GetResult();
-            }
-        }
-        processor.AddLog(label + " 第2步完成：" + package + " 已在前台。", changeColor: false);
-        return alreadyForeground;
-    }
-
-    private static string GamePackage(MaaProcessor processor)
-    {
-        string resource = processor.ViewModel?.CurrentResource;
-        return resource == "官服" ? "com.pinkcore.tkfm"
-            : resource == "erolab服务器" ? "com.pinkcore.tkfm.erolabs"
-            : throw new InvalidOperationException("无法确定当前服务器对应的游戏包名：" + resource);
-    }
-
-    private static string RunCommand(string executable, IEnumerable<string> arguments,
-        CancellationToken cancellation)
-    {
-        cancellation.ThrowIfCancellationRequested();
-        var info = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-            RedirectStandardOutput = true, RedirectStandardError = true
-        };
-        foreach (string argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动进程：" + executable);
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        string output, error;
-        try
-        {
-            process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
-            output = outputTask.WaitAsync(timeout.Token).GetAwaiter().GetResult();
-            error = errorTask.WaitAsync(timeout.Token).GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
-        {
-            try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
-            cancellation.ThrowIfCancellationRequested();
-            throw new InvalidOperationException(Path.GetFileName(executable) + " 命令超过 30 秒未返回");
-        }
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(Path.GetFileName(executable) + " 执行失败（退出码 " + process.ExitCode
-                + "）：" + (string.IsNullOrWhiteSpace(error) ? output : error).Trim());
-        return output;
     }
 
     private static bool EnsureGameRunning(IMaaContext context, MaaProcessor processor)

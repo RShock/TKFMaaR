@@ -18,12 +18,7 @@
                     "mode": "launch_game"
                 }
             }
-        },
-        "next": ["GameMainReady", "GameLoginDispatch"]
-    },
-    "GameLoginStartupProbeDone": {
-        "recognition": {"type": "DirectHit"},
-        "action": {"type": "DoNothing"}
+        }
     },
     "GameLoginLaunch": {
         "recognition": {

@@ -680,7 +680,13 @@
                     "absent": [
                         "CommonMainReady",
                         "TkfmRecoveryLoginTarget",
-                        "TkfmRecoveryMemberLoginTarget"
+                        "TkfmRecoveryMemberLoginTarget",
+                        "CommonWaitLoading",
+                        "GameWaitResourceCheck",
+                        "GameSkipStartupAnimation",
+                        "GameLoginReconnect",
+                        "TkfmRecoveryReturnTitleTarget",
+                        "TkfmRecoveryWebPageUnavailableTarget"
                     ]
                 }
             }
