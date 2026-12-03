@@ -856,14 +856,6 @@
             "DailyStaminaStageDetailInitialDecision"
         ]
     },
-    "CustomStageEntryNotFound": {
-        "next": [
-            "TkfmTaskFailure"
-        ],
-        "focus": {
-            "Node.Recognition.Succeeded": "自定义关卡：未找到活动入口图片，请检查配置是否对应目前活动列表；不点击其他活动"
-        }
-    },
     "CustomStageStageNotFound": {
         "recognition": {
             "type": "And",
