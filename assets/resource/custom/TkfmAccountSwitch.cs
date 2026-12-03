@@ -870,22 +870,16 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static bool RunTo(IMaaContext context, MaaProcessor processor, string entry, string marker)
     {
         if (Cancelled(context, processor)) return false;
-        var overrides = new JObject
-        {
-            ["CommonWaitLoading"] = new JObject { ["max_hit"] = entry == "AccountSwitchNavigate" ? 10 : 40 }
-        };
-        if (entry == "AccountSwitchRestart")
-            overrides["AccountSwitchNavigate"] = new JObject { ["timeout"] = 65000 };
+        var overrides = new JObject();
         var reset = new[] { "AccountSwitchFormReady", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
             "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut", "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover",
             "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
-            "GameSkipStartupAnimation", "CommonWaitLoading", "GameWaitResourceCheck", "TkfmRecoveryAdvertisement",
+            "GameSkipStartupAnimation", "GameWaitResourceCheck", "TkfmRecoveryAdvertisement",
             "GameCloseAnnouncement", "GameCloseEventSignIn", "TkfmRecoverySignIn", "GameLoginReconnect", "GameCloseSignIn",
             "AccountSwitchAuthenticatedTitle", "GameMainReady" };
         // Keep ordinary recovery and login dispatch out of the account subflow.
         // A jump-back here must return to the account state machine after a single action.
-        foreach (string name in new[] { "GameLoginReconnect", "GameSkipStartupAnimation", "CommonWaitLoading",
-            "GameWaitResourceCheck", "GameCloseGift", "GameCloseAnnouncement", "GameCloseEventSignIn",
+        foreach (string name in new[] { "GameLoginReconnect", "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseGift", "GameCloseAnnouncement", "GameCloseEventSignIn",
             "GameCloseSignIn", "TkfmRecoveryAdvertisement", "TkfmRecoverySignIn" })
         {
             var patch = overrides[name] as JObject ?? new JObject();
