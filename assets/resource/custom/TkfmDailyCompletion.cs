@@ -89,6 +89,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<DragItemViewModel, long> guildRewardSkips = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
     private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "", IBrush? Color = null);
+    private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, string Value, bool Failed)> accountLabels = new();
     private bool reportedError;
 
     internal TkfmDailyCompletionService()
@@ -359,6 +360,11 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             if (TaskListBusy()) return;
 
             var shown = new HashSet<Grid>();
+            var shownAccountLabels = new HashSet<Grid>();
+            var accountProgress = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ProgressText")
+                as Func<MaaProcessor, string>;
+            var accountFailures = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.FailureCount")
+                as Func<MaaProcessor, int>;
             if (Instances.TopLevel is { } root)
             {
                 foreach (var view in root.GetVisualDescendants().OfType<TaskQueueView>().ToArray())
@@ -372,6 +378,14 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                     {
                         if (row.DataContext is not DragItemViewModel task) continue;
                         var title = row.Children.OfType<Grid>().FirstOrDefault(grid => Grid.GetColumn(grid) == 1);
+                        string accountText = title == null || task.InterfaceItem?.Entry != "AccountSwitchStart"
+                            ? null
+                            : accountProgress?.Invoke(vm.Processor);
+                        if (title != null && !string.IsNullOrWhiteSpace(accountText))
+                        {
+                            shownAccountLabels.Add(title);
+                            ShowAccountProgress(title, accountText, accountFailures?.Invoke(vm.Processor) > 0);
+                        }
                         var lastRun = HistoryKey(vm, task) is { } key ? record[key] as JObject : null;
                         bool taskFailurePaused = failurePaused && task.RunState == TaskRunState.Running;
                         bool guildWeekendSkip = TaskKey(task) == GuildRewardTask
@@ -397,6 +411,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                 }
             }
             foreach (var title in labels.Keys.Where(title => !shown.Contains(title)).ToArray()) Hide(title);
+            foreach (var title in accountLabels.Keys.Where(title => !shownAccountLabels.Contains(title)).ToArray())
+                HideAccountProgress(title);
         }
         catch (Exception ex) { Report(ex); }
     }
@@ -489,6 +505,41 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         labels.Remove(title);
     }
 
+    private void ShowAccountProgress(Grid title, string value, bool failed)
+    {
+        if (!accountLabels.TryGetValue(title, out var label))
+        {
+            var column = new ColumnDefinition { Width = GridLength.Auto };
+            var text = new TextBlock
+            {
+                FontSize = 11,
+                Margin = new Thickness(8, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+            Grid.SetColumn(text, title.ColumnDefinitions.Count);
+            title.ColumnDefinitions.Add(column);
+            title.Children.Add(text);
+            label = (column, text, "", false);
+        }
+        if (label.Value != value) label.Text.Text = value;
+        label.Text.Foreground = failed ? Brushes.Red : Brushes.Gray;
+        label.Text.IsVisible = true;
+        accountLabels[title] = (label.Column, label.Text, value, failed);
+    }
+
+    private void HideAccountProgress(Grid title)
+    {
+        if (!accountLabels.TryGetValue(title, out var label)) return;
+        label.Text.Text = "";
+        label.Text.IsVisible = false;
+        accountLabels[title] = (label.Column, label.Text, "", false);
+        if (title.GetVisualRoot() != null) return;
+        title.Children.Remove(label.Text);
+        title.ColumnDefinitions.Remove(label.Column);
+        accountLabels.Remove(title);
+    }
+
     private void Report(Exception ex)
     {
         if (reportedError) return;
@@ -508,6 +559,13 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         tasks.Clear();
         guildRewardSkips.Clear();
         foreach (var title in labels.Keys.ToArray()) Hide(title);
+        foreach (var title in accountLabels.Keys.ToArray())
+        {
+            var label = accountLabels[title];
+            title.Children.Remove(label.Text);
+            title.ColumnDefinitions.Remove(label.Column);
+        }
+        accountLabels.Clear();
         records.Clear();
     }
 }

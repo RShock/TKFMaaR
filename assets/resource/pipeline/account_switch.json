@@ -445,16 +445,42 @@
         },
         "next": ["AccountSwitchSliderSolved"]
     },
+    "AccountSwitchSlideCaptchaRetry": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "drag_slider_retry"
+                }
+            }
+        }
+    },
+    "AccountSwitchSliderRetryPrompt": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "AccountSwitch/SliderRetryPrompt720.png",
+                "roi": [320, 760, 120, 50],
+                "threshold": 0.9
+            }
+        },
+        "timeout": 1200,
+        "rate_limit": 50
+    },
     "AccountSwitchSliderSolved": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/SliderSuccess720.png",
-                "roi": [220, 735, 200, 80],
+                "template": "AccountSwitch/SliderSuccessRight720.png",
+                "roi": [360, 735, 120, 90],
                 "threshold": 0.95
             }
         },
-        "timeout": 300,
+        "timeout": 1200,
         "rate_limit": 50,
         "next": ["AccountSwitchSubmitLogin"]
     },
