@@ -676,17 +676,45 @@
         "timeout": 1,
         "max_hit": 1
     },
+    "TkfmRecoveryWaitLoading": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CommonWaitLoading"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "TkfmWaitForLoading"}
+        },
+        "on_error": ["TkfmTaskFailure"],
+        "focus": {
+            "Node.Action.Starting": "检测到游戏加载，暂停点击并等待画面恢复，最多 60 秒。"
+        }
+    },
+    "TkfmRecoveryLoginWaitLoading": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CommonWaitLoading"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmWaitForLoading",
+                "custom_action_param": {"mode": "login"}
+            }
+        },
+        "on_error": ["TkfmTaskFailure"]
+    },
     "TkfmRecoveryReturnHome": {
         "next": [
+            "[JumpBack]TkfmRecoveryWaitLoading",
             "TkfmRecoveryReturnHomeConfirmed",
             "TkfmRecoveryWebPageUnavailable",
             "[JumpBack]TkfmRecoveryReturnTitle",
             "[JumpBack]TkfmRecoveryReturnMap",
-            "[JumpBack]CommonWaitLoading",
             "[JumpBack]TkfmRecoverySystemBack"
         ],
         "rate_limit": 500,
-        "timeout": 5000
+        "timeout": 10000
     },
     "TkfmRecoveryReturnHomeConfirmed": {
         "recognition": {
@@ -897,6 +925,7 @@
         },
         "next": [
             "TkfmRecoveryLoginExpired",
+            "[JumpBack]TkfmRecoveryLoginWaitLoading",
             "TkfmRecoveryMemberLogin",
             "TkfmRecoveryMemberLoginTarget",
             "TkfmRecoveryWebPageUnavailablePriority",
@@ -904,7 +933,6 @@
             "TkfmRecoveryLoginNetworkConfirm",
             "GameLoginReconnect",
             "GameSkipStartupAnimation",
-            "CommonWaitLoading",
             "GameWaitResourceCheck",
             "TkfmRecoveryLoginAdvertisement",
             "TkfmRecoveryLoginAnnouncement",
@@ -916,7 +944,7 @@
             "TkfmRecoveryLoginSucceeded",
             "GameLoginWaitTapScreen"
         ],
-        "timeout": 20000,
+        "timeout": 10000,
         "max_hit": 200,
         "on_error": [
             "TkfmTaskFailure"

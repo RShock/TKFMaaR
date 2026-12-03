@@ -30,6 +30,97 @@ _LOGIN_DEADLINES: dict[str, float] = {}
 _RESTORED_RECRUITMENT_PENDING: dict[str, dict] = {}
 LOGIN_RECOVERY_LIMIT = 2
 LOGIN_RECOVERY_SECONDS = 90
+LOADING_WAIT_SECONDS = 60
+LOADING_CLEAR_SECONDS = 0.5
+LOADING_POLL_SECONDS = 0.25
+LOADING_STRIP = (200, 1212, 320, 28)
+LOADING_GLYPHS = (
+    ("__CommonLoadingGlyphs", "loading"),
+    ("__CommonConnectingGlyphs", "connecting"),
+)
+
+
+def loading_state(context, image):
+    if image is None or image.ndim != 3 or image.shape[2] < 3 or not image.size:
+        return None
+
+    # Sample across the whole frame. A bright or dark panel on its own is insufficient.
+    pixels = image[::16, ::16, :3]
+    if np.mean(pixels.max(axis=2) <= 28) >= 0.94:
+        return "black", (0, 0, image.shape[1], image.shape[0])
+    if np.mean(pixels.min(axis=2) >= 240) >= 0.94:
+        return "white", (0, 0, image.shape[1], image.shape[0])
+
+    x, y, width, height = LOADING_STRIP
+    if image.shape[0] < y + height or image.shape[1] < x + width:
+        return None
+    strip = image[y:y + height, x:x + width, :3]
+    darkest = strip.min(axis=2)
+    lightest = strip.max(axis=2)
+    bright = (darkest >= 185) & (lightest - darkest <= 50)
+    # Select light, near-neutral strokes before matching. The templates mask out
+    # the space between glyphs and weight only the outline next to each stroke.
+    mask = np.repeat((bright.astype(np.uint8) * 255)[..., None], 3, axis=2)
+    for node, state in LOADING_GLYPHS:
+        result = context.run_recognition(node, mask)
+        if result is not None and result.hit:
+            left, top, w, h = result.box
+            return state, (x + left, y + top, w, h)
+    return None
+
+
+@AgentServer.custom_recognition("TkfmLoadingState")
+class TkfmLoadingState(CustomRecognition):
+    def analyze(self, context, argv):
+        try:
+            state = loading_state(context, argv.image)
+            if state is not None:
+                return CustomRecognition.AnalyzeResult(box=state[1], detail={"state": state[0]})
+            return CustomRecognition.AnalyzeResult(box=None, detail={"state": "not_loading"})
+        except Exception as error:
+            return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "loading_recognition_error", "error": str(error)})
+
+
+@AgentServer.custom_action("TkfmWaitForLoading")
+class TkfmWaitForLoading(CustomAction):
+    def run(self, context, argv):
+        try:
+            deadline = time.monotonic() + LOADING_WAIT_SECONDS
+            mode = param_mode(argv.custom_action_param)
+            if mode in ("login", "login_resource_check"):
+                login_deadline = _LOGIN_DEADLINES.get(context.tasker.controller.uuid)
+                if login_deadline is None:
+                    return False
+                deadline = min(deadline, login_deadline)
+
+            clear_since = None
+            while not context.tasker.stopping and time.monotonic() < deadline:
+                job = context.tasker.controller.post_screencap().wait()
+                image = job.get() if job.succeeded else None
+                now = time.monotonic()
+                if now >= deadline:
+                    break
+                valid_capture = image is not None and image.size > 0
+                is_loading = valid_capture and loading_state(context, image) is not None
+                if valid_capture and not is_loading and mode in ("resource_check", "login_resource_check"):
+                    resource_check = context.run_recognition("GameWaitResourceCheck", image)
+                    is_loading = resource_check is not None and resource_check.hit
+                if not valid_capture or is_loading:
+                    clear_since = None
+                elif clear_since is None:
+                    clear_since = now
+                elif now - clear_since >= LOADING_CLEAR_SECONDS:
+                    return True
+                delay = min(LOADING_POLL_SECONDS, deadline - time.monotonic())
+                if delay > 0:
+                    time.sleep(delay)
+
+            if not context.tasker.stopping:
+                print("[异常恢复] 加载等待已达上限，进入故障处理。", flush=True)
+            return False
+        except Exception as error:
+            print(f"[异常恢复] 加载等待失败：{error}", flush=True)
+            return False
 
 
 def recovered_recruitment_pending(context, pending):

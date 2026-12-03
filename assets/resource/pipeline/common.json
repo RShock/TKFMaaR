@@ -143,21 +143,34 @@
     },
     "CommonWaitLoading": {
         "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "[Ll]\\s*[Oo0]\\s*[Aa]\\s*[Dd]",
-                    "[Cc]?\\s*[Oo0]\\s*[Nn]\\s*[Nn]?\\s*[Ee]\\s*[CcGg]"
-                ],
-                "roi": [
-                    180,
-                    1158,
-                    360,
-                    92
-                ]
-            }
+            "type": "Custom",
+            "param": {"custom_recognition": "TkfmLoadingState"}
         },
         "post_delay": 500
+    },
+    "__CommonLoadingGlyphs": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "Common/LoadingGlyphs720.png",
+                "roi": [54, 2, 211, 23],
+                "green_mask": true,
+                "method": 10001,
+                "threshold": 0.55
+            }
+        }
+    },
+    "__CommonConnectingGlyphs": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "Common/ConnectingGlyphs720.png",
+                "roi": [8, 2, 304, 23],
+                "green_mask": true,
+                "method": 10001,
+                "threshold": 0.55
+            }
+        }
     },
     "CommonCloseReward": {
         "recognition": {

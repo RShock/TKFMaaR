@@ -497,12 +497,17 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             var patch = new JObject { ["on_error"] = errors };
             if (next.Count > 0)
             {
+                // The loading gate blocks even recognizable business controls under an overlay.
+                // JumpBack resumes this wait without replaying its preceding action.
+                next = new JArray(next.Where(route => RouteName(route) != "CommonWaitLoading"
+                    && RouteName(route) != "TkfmRecoveryWaitLoading").Select(route => route.DeepClone()));
                 // Each native recognition round tries business targets, then known
                 // interruptions on the same frame. No hit means another round, not a click.
                 // Remove the old leading priority routes before placing them after business.
                 next = new JArray(next.Where(route => RouteName(route) != MemberLoginObserved
                     && !observed.Contains(RouteName(route))).Select(route => route.DeepClone()));
                 next.Insert(0, new JValue("[JumpBack]" + MemberLoginObserved));
+                next.Insert(0, new JValue("[JumpBack]TkfmRecoveryWaitLoading"));
                 int insertion = next.Count;
                 for (int i = 0; i < next.Count; i++)
                 {
