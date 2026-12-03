@@ -1135,10 +1135,11 @@
                     740
                 ],
                 "template": [
-                    "DailyShop/MaterialPrice240720.png",
                     "DailyShop/MoonlightWaterIcon720.png",
                     "DailyShop/AdvancedMixtureIcon720.png",
-                    "DailyShop/GiantBeastClawIcon720.png"
+                    "DailyShop/GiantBeastClawIcon720.png",
+                    "DailyShop/StarPowderIcon720.png",
+                    "DailyShop/ForgedIronIngotIcon720.png"
                 ],
                 "threshold": 0.96
             }
