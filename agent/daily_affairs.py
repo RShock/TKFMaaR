@@ -21,9 +21,10 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick, JClickKey, JOCR, JSwipe
+from maa.pipeline import JActionType, JOCR, JSwipe
 
 from common import param_mode, safe_json_loads
+from maa_ops import android_back, box_center, click_point, find_match
 
 
 KINDS = ("War", "Intel", "Commerce")
@@ -116,10 +117,7 @@ def _read_sweep_history(path: Path, logs_dir: Path, instance_id: str, today: dat
 
 
 def _find(context, image, name, roi=None):
-    node = PREFIX + name
-    override = {node: {"recognition": {"param": {"roi": list(roi)}}}} if roi else None
-    result = context.run_recognition(node, image, override)
-    return result if result is not None and result.hit and result.box is not None else None
+    return find_match(context, image, PREFIX + name, roi)
 
 
 def _integer(context, image, roi):
@@ -521,14 +519,13 @@ class DailyAffairsAction(CustomAction):
                 result = context.run_action_direct(
                     JActionType.Swipe, JSwipe(begin=(360, 1080), end=[(360, 420)], duration=[450])
                 )
+                sent = result is not None and result.success
             elif mode == "system_back":
-                result = context.run_action_direct(JActionType.ClickKey, JClickKey(key=[4]))
+                sent = android_back(context)
             else:
-                x, y, width, height = box
-                result = context.run_action_direct(
-                    JActionType.Click, JClick(target=(x + width // 2, y + height // 2))
-                )
-            if result is None or not result.success:
+                point = box_center(box)
+                sent = point is not None and click_point(context, point)
+            if not sent:
                 return False
             if mode == "stage":
                 print(f"[每日政务] {LABELS[kind]}：同一行的等级和名称相符，匹配分{detail['score']}，进入详情核对。", flush=True)

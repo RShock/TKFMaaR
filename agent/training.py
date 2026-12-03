@@ -15,9 +15,10 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick, JClickKey, JOCR
+from maa.pipeline import JOCR
 
 from common import safe_json_loads
+from maa_ops import android_back, box_center, click_point, find_match
 
 
 PREFIX = "__DailyTraining"
@@ -93,25 +94,19 @@ def _use_priority_fallback(session, reason):
 
 
 def _find(context, image, suffix, roi=None):
-    name = PREFIX + suffix
-    override = {name: {"recognition": {"param": {"roi": list(roi)}}}} if roi else None
-    detail = context.run_recognition(name, image, override)
-    if detail is None:
-        raise RuntimeError(f"识别未能启动：{name}")
-    return detail if detail.hit and detail.box is not None else None
+    return find_match(context, image, PREFIX + suffix, roi, strict=True)
 
 
 def _click(context, point):
-    result = context.run_action_direct(JActionType.Click, JClick(target=tuple(point)))
-    if result is None or not result.success:
+    if not click_point(context, point):
         raise RuntimeError(f"输入未确认：{point}")
 
 
 def _center(box):
-    x, y, width, height = map(int, box)
-    if width <= 0 or height <= 0:
+    point = box_center(box)
+    if point is None:
         raise ValueError("识别框为空")
-    return x + width // 2, y + height // 2
+    return point
 
 
 def _ocr(context, image, roi):
@@ -732,8 +727,7 @@ class DailyTrainingClosePrompt(CustomAction):
                 if close:
                     _click(context, _center(close.box))
                 else:
-                    result = context.run_action_direct(JActionType.ClickKey, JClickKey(key=[4]))
-                    if result is None or not result.success:
+                    if not android_back(context):
                         return False
                 _log(session, f"检测到{session.stop}，仅关闭弹窗；不购买、不补充能量。")
             elif kind in {"story", "limit"}:

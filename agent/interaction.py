@@ -6,9 +6,9 @@ configure_runtime()
 
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
-from maa.pipeline import JActionType, JClick, JLongPress
 
 from common import safe_json_loads
+from maa_ops import box_center, click_point
 
 
 @AgentServer.custom_action("DailyShopClickCenter")
@@ -16,8 +16,8 @@ from common import safe_json_loads
 class ClickRecognitionCenter(CustomAction):
     def run(self, context, argv):
         try:
-            x, y, width, height = (int(value) for value in argv.box)
-            if width <= 0 or height <= 0:
+            point = box_center(argv.box)
+            if point is None:
                 return False
             param = argv.custom_action_param
             if isinstance(param, str):
@@ -29,13 +29,7 @@ class ClickRecognitionCenter(CustomAction):
             hold_ms = param.get("hold_ms", 0)
             if type(hold_ms) is not int or not 0 <= hold_ms <= 300:
                 return False
-            # A two-coordinate target is an exact point, not a random rectangle.
-            point = (x + width // 2, y + height // 2)
-            result = context.run_action_direct(
-                JActionType.LongPress if hold_ms else JActionType.Click,
-                JLongPress(target=point, duration=hold_ms) if hold_ms else JClick(target=point),
-            )
-            return result is not None and result.success
+            return click_point(context, point, hold_ms=hold_ms)
         except Exception as error:
             print(f"[ClickRecognitionCenter] {argv.node_name}: {error}", flush=True)
             return False

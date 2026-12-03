@@ -12,9 +12,9 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick, JLongPress
 
 from common import param_mode, safe_json_loads
+from maa_ops import box_center, click_point, find_match
 
 
 DAILY_PAGE_CHECK = "__DailyTaskRewardsDailyPageReady"
@@ -78,11 +78,6 @@ def _miss(reason, **detail):
     return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, **detail})
 
 
-def _find(context, image, name):
-    result = context.run_recognition(name, image)
-    return result if result is not None and result.hit and result.box is not None else None
-
-
 def _claim_limit(context, tab):
     node = context.get_node_data(f"DailyTaskRewardsClaim{tab}Available") or {}
     limit = node.get("max_hit", 3)
@@ -108,7 +103,7 @@ def _claimed_count(context, image):
 def _response_evidence(context, image, session):
     """A returned page permits reconciliation, never completion by itself."""
     pending = session.pending
-    if pending is None or not _find(context, image, f"__DailyTaskRewards{pending.tab}PageReady"):
+    if pending is None or not find_match(context, image, f"__DailyTaskRewards{pending.tab}PageReady"):
         return None
     if pending.response in {"reward", "inventory_full"}:
         return pending.response, None
@@ -118,7 +113,7 @@ def _response_evidence(context, image, session):
     claimable = context.run_recognition("__DailyTaskRewardsClaimable", image)
     if (
         claimable is not None and not claimable.hit
-        and _find(context, image, "__DailyTaskRewardsClaimDisabled")
+        and find_match(context, image, "__DailyTaskRewardsClaimDisabled")
     ):
         return "page_complete", claimed
     # Claims are idempotent. Only a fully recognized, unobscured same page may
@@ -206,8 +201,8 @@ class DailyTaskRewardsClaim(CustomAction):
                 return False
             limit = _claim_limit(context, tab)
             used = session.attempts.get(tab, 0)
-            x, y, width, height = (int(value) for value in argv.box)
-            if width <= 0 or height <= 0:
+            point = box_center(argv.box)
+            if point is None:
                 return False
             # Reserve before input. An uncertain response cannot issue a new request.
             if tab in REPEAT_CLAIM_TABS and (last_claim_at := session.last_claim_at.get(tab)) is not None:
@@ -225,14 +220,12 @@ class DailyTaskRewardsClaim(CustomAction):
             session.pending = ClaimRequest(tab, issued_at, claimed_before)
             if tab == "Daily":
                 session.last_daily_response_confirmed = False
-            point = (x + width // 2, y + height // 2)
             print(
                 f"[奖励领取] {TAB_LABELS[tab]}页：检测到可领取及一键领取，点击按钮中心{point}，"
                 f"第{used + 1}/{limit}次；等待奖励或仓库上限弹窗，不重复提交。",
                 flush=True,
             )
-            result = context.run_action_direct(JActionType.Click, JClick(target=point))
-            return result is not None and result.success
+            return click_point(context, point)
         except Exception as error:
             print(f"[奖励领取] 领取输入失败，保留本次额度：{error}", flush=True)
             return False
@@ -257,16 +250,14 @@ class DailyTaskRewardsCloseResponse(CustomAction):
             if used >= 6:
                 print(f"[奖励领取] {TAB_LABELS.get(tab, "当前")}页同类弹窗关闭已达6次，不再重复点击。", flush=True)
                 return False
-            x, y, width, height = (int(value) for value in argv.box)
-            if width <= 0 or height <= 0:
+            target = box_center(argv.box)
+            if target is None:
                 return False
-            target = (x + width // 2, y + height // 2)
             session.popup_closes[key] = used + 1
-            result = context.run_action_direct(JActionType.Click, JClick(target=tuple(target)))
-            if result is None or not result.success:
+            if not click_point(context, target):
                 return False
             label = "奖励弹窗" if kind == "reward" else "仓库堆叠上限提示"
-            print(f"[奖励领取] 检测到{label}，已点击确定按钮中点{tuple(target)}；返回当前页后核对领取结果。", flush=True)
+            print(f"[奖励领取] 检测到{label}，已点击确定按钮中点{target}；返回当前页后核对领取结果。", flush=True)
             pending = session.pending
             if pending is not None:
                 pending.response = kind
@@ -285,7 +276,7 @@ def _home_entry(context, image, session):
         or time.monotonic() - session.last_home_open_at < HOME_ENTRY_RETRY_DELAY
     ):
         return None
-    return _find(context, image, HOME_ENTRY_CHECK)
+    return find_match(context, image, HOME_ENTRY_CHECK)
 
 
 @AgentServer.custom_action("DailyTaskRewardsOpenPage")
@@ -302,20 +293,17 @@ class DailyTaskRewardsOpenPage(CustomAction):
             if icon is None:
                 # The page may have opened during the native stability wait.
                 return True
-            x, y, width, height = map(int, icon.box)
-            point = (x + width // 2, y + height // 2)
+            point = box_center(icon.box)
+            if point is None:
+                return False
             session.home_open_attempts += 1
             attempt = session.home_open_attempts
             session.last_home_open_at = time.monotonic()
             if session.pending:
                 session.pending.observation = None
-            if attempt == 1:
-                result = context.run_action_direct(JActionType.Click, JClick(target=point))
-                gesture = "点击"
-            else:
-                result = context.run_action_direct(JActionType.LongPress, JLongPress(target=point, duration=120))
-                gesture = "按住120毫秒"
-            sent = bool(result and result.success)
+            hold_ms = 0 if attempt == 1 else 120
+            sent = click_point(context, point, hold_ms=hold_ms)
+            gesture = f"按住{hold_ms}毫秒" if hold_ms else "点击"
             print(
                 f"[奖励领取] 第{attempt}/{HOME_ENTRY_LIMIT}次打开任务页。"
                 f"识别到主页任务图标，{gesture}中心{point}，输入{'已发送' if sent else '失败'}。"
@@ -340,7 +328,7 @@ class DailyTaskRewardsResponseState(CustomRecognition):
             if mode in TABS:
                 if session.current_tab != mode:
                     return _miss("different_planned_tab", current_tab=session.current_tab)
-                page = _find(context, argv.image, "__DailyTaskRewardsVisiblePage")
+                page = find_match(context, argv.image, "__DailyTaskRewardsVisiblePage")
                 return CustomRecognition.AnalyzeResult(box=page.box if page else None, detail={"current_tab": mode})
             if mode == "finished":
                 return CustomRecognition.AnalyzeResult(

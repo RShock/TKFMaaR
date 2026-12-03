@@ -11,9 +11,10 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick, JOCR
+from maa.pipeline import JOCR
 
 from common import param_mode
+from maa_ops import box_center, click_point, find_match
 
 
 PREFIX = "__DailyCharacterUpgrade"
@@ -50,10 +51,7 @@ def _session(context):
 
 
 def _find(context, image, name, roi=None):
-    node = PREFIX + name
-    override = {node: {"recognition": {"param": {"roi": list(roi)}}}} if roi else None
-    result = context.run_recognition(node, image, override)
-    return result if result is not None and result.hit and result.box is not None else None
+    return find_match(context, image, PREFIX + name, roi)
 
 
 def _ocr(context, image, roi, only_rec=True):
@@ -408,13 +406,8 @@ class DailyCharacterUpgradeAction(CustomAction):
             # A nested Custom action created by run_action has no recognition ID.
             # Send the recognized center to native Click instead of invoking a
             # second Python callback that the SDK rejects with reco_id=0.
-            x, y, width, height = (int(value) for value in box)
-            if width <= 0 or height <= 0:
-                return False
-            click = context.run_action_direct(
-                JActionType.Click, JClick(target=(x + width // 2, y + height // 2))
-            )
-            if click is None or not click.success:
+            point = box_center(box)
+            if point is None or not click_point(context, point):
                 return False
             if mode == "reset_filter":
                 session.filter_reset = True

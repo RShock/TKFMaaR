@@ -11,9 +11,9 @@ configure_runtime()
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.pipeline import JActionType, JClick
 
 from common import safe_json_loads
+from maa_ops import box_center, click_point
 
 
 @dataclass
@@ -127,8 +127,8 @@ class DailyAlchemyClickCurrent(CustomAction):
             if box is None:
                 print(f"[炼金] 点击前复核未通过，目标={target}，原因={detail.get('reason')}，等待重新识别。", flush=True)
                 return True
-            x, y, width, height = map(int, box)
-            if width <= 0 or height <= 0:
+            point = box_center(box)
+            if point is None:
                 return False
             if target == "delivery":
                 session = _session(context)
@@ -160,9 +160,8 @@ class DailyAlchemyClickCurrent(CustomAction):
                         flush=True,
                     )
                 else:
-                    print(f"[炼金] 已复核展开的抽屉，点击炼金图标中心({x + width // 2}, {y + height // 2})。", flush=True)
-            result = context.run_action_direct(JActionType.Click, JClick(target=(x + width // 2, y + height // 2)))
-            return result is not None and result.success
+                    print(f"[炼金] 已复核展开的抽屉，点击炼金图标中心{point}。", flush=True)
+            return click_point(context, point)
         except Exception as error:
             print(f"[炼金] 点击前复核失败：{error}", flush=True)
             return False
