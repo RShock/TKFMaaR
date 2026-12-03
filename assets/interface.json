@@ -6,7 +6,7 @@
     "contact": "https://github.com/RShock/TKFMaaR/issues",
     "license": "MIT",
     "github": "https://github.com/RShock/TKFMaaR",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "controller": [
         {
             "name": "安卓端",
