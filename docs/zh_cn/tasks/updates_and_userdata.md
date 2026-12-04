@@ -12,3 +12,8 @@
 - 自定义活动入口图、关卡图和附属页面标记保存在安装目录 `userdata/resource/image/UserStages/`。
 - `assets/interface.json` 将 `./userdata/resource` 作为官服和 erolab 的第二资源包，现有 `UserStages/...` 相对引用保持不变。
 - 图片编辑、预览和运行都读写该持久目录；启动组件不再从旧 `resource/image/UserStages/` 自动复制图片。
+- 发布包通过 `userdata/resource/image/README.txt` 保留用户截图资源包的目录结构。
+
+## v2.4.0 资源加载失败
+
+已下载 Windows x64 正式包的用户如果遇到「资源加载失败」，退出助手，在 `MFAAvalonia.exe` 同级目录新建 `userdata/resource/image/`，然后重新打开助手。`image` 可以留空，已有配置和截图可保留。

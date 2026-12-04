@@ -356,7 +356,9 @@ jobs:
       - run: |
           cd assets
           for f in *; do
-            (cd $f && zip -r ../$f-${{ needs.meta.outputs.tag }}.zip .)
+            # The artifact must retain the image directory for the second Maa resource bundle.
+            test -f "$f/userdata/resource/image/README.txt"
+            (cd "$f" && zip -r "../$f-${{ needs.meta.outputs.tag }}.zip" .)
           done
 
       - uses: softprops/action-gh-release@v2

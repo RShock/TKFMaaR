@@ -142,7 +142,9 @@ def install_chores():
     # missing defaults on disk before MFA reads settings, preserving false/empty.
     if (install_path / "appsettings.json").exists() or any((install_path / "config").rglob("*")):
         raise RuntimeError("构建目录含用户配置；请使用干净的发布暂存目录，不得将配置打入更新包")
-    if any(path.is_file() and path.name != ".gitkeep" for path in (install_path / "userdata").rglob("*")) or any(
+    userdata = install_path / "userdata"
+    allowed_placeholders = {userdata / "resource/image/README.txt", userdata / "resource/image/.gitkeep"}
+    if any(path.is_file() and path not in allowed_placeholders for path in userdata.rglob("*")) or any(
         path.is_file() for path in (install_path / "resource/image/UserStages").rglob("*")
     ):
         raise RuntimeError("构建目录含用户截图；请使用干净的发布暂存目录")
