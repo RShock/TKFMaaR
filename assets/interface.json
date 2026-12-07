@@ -1,12 +1,13 @@
 {
     "interface_version": 2,
     "name": "TKFMaaR",
+    "title": "TKFMaaR v2.5",
     "icon": "./logo.png",
     "description": "天下布魔小助手~",
     "contact": "https://github.com/RShock/TKFMaaR/issues",
     "license": "MIT",
     "github": "https://github.com/RShock/TKFMaaR",
-    "version": "2.4.1",
+    "version": "2.5",
     "controller": [
         {
             "name": "安卓端",
@@ -177,7 +178,6 @@
         }
     ],
     "option": {
-        "优先调教指定分组": {
         "角色卡池扫描方式": {
             "type": "select",
             "default_case": "必杀技Lv与导入码",
@@ -250,6 +250,7 @@
                 }
             ]
         },
+        "优先调教指定分组": {
             "type": "select",
             "default_case": "Group1",
             "cases": [
