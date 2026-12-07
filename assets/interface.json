@@ -178,6 +178,78 @@
     ],
     "option": {
         "优先调教指定分组": {
+        "角色卡池扫描方式": {
+            "type": "select",
+            "default_case": "必杀技Lv与导入码",
+            "cases": [
+                {
+                    "name": "必杀技Lv与导入码"
+                },
+                {
+                    "name": "图鉴正序校准",
+                    "pipeline_override": {
+                        "__CharacterRosterAdjust": {
+                            "recognition": {
+                                "param": {
+                                    "custom_recognition_param": {
+                                        "mode": "catalog"
+                                    }
+                                }
+                            }
+                        },
+                        "__CharacterRosterConfirm": {
+                            "recognition": {
+                                "param": {
+                                    "custom_recognition_param": {
+                                        "mode": "catalog_confirm"
+                                    }
+                                }
+                            }
+                        },
+                        "__CharacterRosterSortLabel": {
+                            "recognition": {
+                                "param": {
+                                    "template": "CharacterRoster/CatalogLabel720.png"
+                                }
+                            }
+                        },
+                        "__CharacterRosterSortDirection": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "__CharacterRosterPage",
+                                        "__CharacterRosterCatalogAscending"
+                                    ],
+                                    "box_index": 1
+                                }
+                            }
+                        },
+                        "__CharacterRosterSetDirection": {
+                            "recognition": {
+                                "param": {
+                                    "all_of": [
+                                        "__CharacterRosterPage",
+                                        "__CharacterRosterSortLabel",
+                                        "__CharacterRosterCatalogDescending"
+                                    ],
+                                    "box_index": 2
+                                }
+                            }
+                        },
+                        "__CharacterRosterScan": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "mode": "catalog"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
             "type": "select",
             "default_case": "Group1",
             "cases": [

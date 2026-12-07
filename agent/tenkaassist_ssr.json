@@ -1,0 +1,1378 @@
+{
+    "tenkaassist_revision": "8b57317d839bb653403ac177d3afa886caf4ef1f",
+    "data_room_bundle": "7618281.js",
+    "characters": [
+        {
+            "id": 10001,
+            "sc": "魔王 巴尔",
+            "tc": "魔王 巴爾",
+            "position": 1,
+            "site_position": 1
+        },
+        {
+            "id": 10002,
+            "sc": "魔王 撒旦",
+            "tc": "魔王 撒旦",
+            "position": 2,
+            "site_position": 2
+        },
+        {
+            "id": 10003,
+            "sc": "魔王 伊布力斯",
+            "tc": "魔王 伊布力斯",
+            "position": 3,
+            "site_position": 3
+        },
+        {
+            "id": 10004,
+            "sc": "精灵王 赛露西亚",
+            "tc": "精靈王 賽露西亞",
+            "position": 4,
+            "site_position": 4
+        },
+        {
+            "id": 10005,
+            "sc": "矮人王 兰儿",
+            "tc": "矮人王 蘭兒",
+            "position": 5,
+            "site_position": 5
+        },
+        {
+            "id": 10006,
+            "sc": "法斯公主 露露",
+            "tc": "法斯公主 露露",
+            "position": 6,
+            "site_position": 6
+        },
+        {
+            "id": 10017,
+            "sc": "祭典狂欢 巴尔",
+            "tc": "祭典狂歡 巴爾",
+            "position": 7,
+            "site_position": 7
+        },
+        {
+            "id": 10025,
+            "sc": "偶像 伊布力斯",
+            "tc": "偶像 伊布力斯",
+            "position": 8,
+            "site_position": 8
+        },
+        {
+            "id": 10026,
+            "sc": "偶像 黑白诺艾莉",
+            "tc": "偶像 黑白諾艾莉",
+            "position": 9,
+            "site_position": 9
+        },
+        {
+            "id": 10008,
+            "sc": "魔人偶 KS-Ⅷ",
+            "tc": "魔人偶 KS-Ⅷ",
+            "position": 10,
+            "observed_ocr_aliases": [
+                "魔人偶 KS-VII"
+            ],
+            "site_position": 10
+        },
+        {
+            "id": 10037,
+            "sc": "蛇女之后 梅丝米奈雅",
+            "tc": "蛇女之后 梅絲米奈雅",
+            "position": 11,
+            "site_position": 11
+        },
+        {
+            "id": 10027,
+            "sc": "复活兔 撒旦",
+            "tc": "復活兔 撒旦",
+            "position": 12,
+            "site_position": 12
+        },
+        {
+            "id": 10028,
+            "sc": "复生公主 千鹤",
+            "tc": "復生公主 千鶴",
+            "position": 13,
+            "site_position": 13
+        },
+        {
+            "id": 10057,
+            "sc": "煌星 妲丝艾菲娜",
+            "tc": "煌星 妲絲艾菲娜",
+            "position": 14,
+            "site_position": 14
+        },
+        {
+            "id": 10029,
+            "sc": "夏日 静",
+            "tc": "夏日 靜",
+            "position": 15,
+            "site_position": 15
+        },
+        {
+            "id": 10030,
+            "sc": "夏日 露露",
+            "tc": "夏日 露露",
+            "position": 16,
+            "site_position": 16
+        },
+        {
+            "id": 10031,
+            "sc": "夏日 KS-Ⅷ",
+            "tc": "夏日 KS-Ⅷ",
+            "position": 17,
+            "site_position": 17
+        },
+        {
+            "id": 10032,
+            "sc": "夏日 娜娜",
+            "tc": "夏日 娜娜",
+            "position": 18,
+            "site_position": 18
+        },
+        {
+            "id": 10007,
+            "sc": "天使长 圣米勒",
+            "tc": "天使長 聖米勒",
+            "position": 19,
+            "site_position": 19
+        },
+        {
+            "id": 10034,
+            "sc": "剪裁之红 安丝蒂",
+            "tc": "剪裁之紅 安絲蒂",
+            "position": 20,
+            "site_position": 20
+        },
+        {
+            "id": 10035,
+            "sc": "缝纫之蓝 安丝娜",
+            "tc": "縫紉之藍 安絲娜",
+            "position": 21,
+            "site_position": 21
+        },
+        {
+            "id": 10033,
+            "sc": "食梦 阿尔蒂雅",
+            "tc": "食夢 阿爾蒂雅",
+            "position": 22,
+            "site_position": 22
+        },
+        {
+            "id": 10039,
+            "sc": "千年血族 洛缇亚",
+            "tc": "千年血族 洛緹亞",
+            "position": 23,
+            "site_position": 23
+        },
+        {
+            "id": 10058,
+            "sc": "胆小纸袋狼 沃沃",
+            "tc": "膽小紙袋狼 沃沃",
+            "position": 24,
+            "site_position": 24
+        },
+        {
+            "id": 10060,
+            "sc": "丰收圣女 菲欧菈",
+            "tc": "豐收聖女 菲歐菈",
+            "position": 25,
+            "site_position": 25
+        },
+        {
+            "id": 10056,
+            "sc": "堕龙 凯茜菲娜",
+            "tc": "墮龍 凱茜菲娜",
+            "position": 26,
+            "site_position": 26
+        },
+        {
+            "id": 10045,
+            "sc": "极乐之鬼 伊吹朱点",
+            "tc": "極樂之鬼 伊吹朱點",
+            "position": 27,
+            "site_position": 27
+        },
+        {
+            "id": 10040,
+            "sc": "小恶魔 布兰妮",
+            "tc": "小惡魔 布蘭妮",
+            "position": 28,
+            "site_position": 28
+        },
+        {
+            "id": 10059,
+            "sc": "音速魅影 祈",
+            "tc": "音速魅影 祈",
+            "position": 29,
+            "site_position": 30
+        },
+        {
+            "id": 10083,
+            "sc": "梦天堂店长 咲野梦",
+            "tc": "夢天堂店長 咲野夢",
+            "position": 30,
+            "site_position": 31
+        },
+        {
+            "id": 10052,
+            "sc": "暗黑圣诞 艾可",
+            "tc": "暗黑聖誕 艾可",
+            "position": 31,
+            "site_position": 32
+        },
+        {
+            "id": 10053,
+            "sc": "圣诞矮人王 兰儿",
+            "tc": "聖誕矮人王 蘭兒",
+            "position": 32,
+            "site_position": 33
+        },
+        {
+            "id": 10054,
+            "sc": "圣诞驯鹿 希伊",
+            "tc": "聖誕馴鹿 希伊",
+            "position": 33,
+            "observed_ocr_aliases": [
+                "圣诞驯鹿 希依"
+            ],
+            "site_position": 34
+        },
+        {
+            "id": 10067,
+            "sc": "新春 神无雪",
+            "tc": "新春 神無雪",
+            "position": 34,
+            "site_position": 35
+        },
+        {
+            "id": 10079,
+            "sc": "新春 凛月",
+            "tc": "新春 凜月",
+            "position": 35,
+            "site_position": 36
+        },
+        {
+            "id": 10072,
+            "sc": "花嫁 巴尔",
+            "tc": "花嫁 巴爾",
+            "position": 36,
+            "site_position": 37
+        },
+        {
+            "id": 10082,
+            "sc": "花嫁 撒旦",
+            "tc": "花嫁 撒旦",
+            "position": 37,
+            "site_position": 39
+        },
+        {
+            "id": 10018,
+            "sc": "古代勇者 乌鲁塔",
+            "tc": "古代勇者 烏魯塔",
+            "position": 38,
+            "site_position": 41
+        },
+        {
+            "id": 10084,
+            "sc": "猫娘Vtuber 杏仁咪噜",
+            "tc": "貓娘Vtuber 杏仁咪嚕",
+            "position": 39,
+            "site_position": 40
+        },
+        {
+            "id": 10019,
+            "sc": "现代勇者 神田绫音",
+            "tc": "現代勇者 神田綾音",
+            "position": 40,
+            "site_position": 42
+        },
+        {
+            "id": 10020,
+            "sc": "未来勇者 牧爱菈",
+            "tc": "未來勇者 牧愛菈",
+            "position": 41,
+            "site_position": 43
+        },
+        {
+            "id": 10050,
+            "sc": "异界 凯萨",
+            "tc": "異界 凱薩",
+            "position": 42,
+            "site_position": 44
+        },
+        {
+            "id": 10075,
+            "sc": "梦游魔境 千鹤",
+            "tc": "夢遊魔境 千鶴",
+            "position": 43,
+            "site_position": 45
+        },
+        {
+            "id": 10076,
+            "sc": "梦游魔境 露露",
+            "tc": "夢遊魔境 露露",
+            "position": 44,
+            "site_position": 46
+        },
+        {
+            "id": 10049,
+            "sc": "高等魔族 法雅",
+            "tc": "高等魔族 法雅",
+            "position": 45,
+            "site_position": 47
+        },
+        {
+            "id": 10100,
+            "sc": "恶兔魔王 兔姬",
+            "tc": "惡兔魔王 兔姬",
+            "position": 46,
+            "site_position": 48
+        },
+        {
+            "id": 10042,
+            "sc": "夏日 伊布力斯",
+            "tc": "夏日 伊布力斯",
+            "position": 47,
+            "site_position": 49
+        },
+        {
+            "id": 10090,
+            "sc": "夏日 圣米勒",
+            "tc": "夏日 聖米勒",
+            "position": 48,
+            "site_position": 50
+        },
+        {
+            "id": 10091,
+            "sc": "夏日 黑白诺艾莉",
+            "tc": "夏日 黑白諾艾莉",
+            "position": 49,
+            "site_position": 51
+        },
+        {
+            "id": 10092,
+            "sc": "夏日 阿尔蒂雅",
+            "tc": "夏日 阿爾蒂雅",
+            "position": 50,
+            "site_position": 52
+        },
+        {
+            "id": 10085,
+            "sc": "花魁 香奈",
+            "tc": "花魁 香奈",
+            "position": 51,
+            "site_position": 54
+        },
+        {
+            "id": 10088,
+            "sc": "双星之红 安丝蒂",
+            "tc": "雙星之紅 安絲蒂",
+            "position": 52,
+            "site_position": 55
+        },
+        {
+            "id": 10089,
+            "sc": "银河之蓝 安丝娜",
+            "tc": "銀河之藍 安絲娜",
+            "position": 53,
+            "site_position": 56
+        },
+        {
+            "id": 10063,
+            "sc": "传说女僕 艾蜜莉",
+            "tc": "傳說女僕 艾蜜莉",
+            "position": 54,
+            "site_position": 57
+        },
+        {
+            "id": 10066,
+            "sc": "千咒魔女 安西莉卡",
+            "tc": "千咒魔女 安西莉卡",
+            "position": 55,
+            "site_position": 58
+        },
+        {
+            "id": 10094,
+            "sc": "未知生命体 基贝鲁",
+            "tc": "未知生命體 基貝魯",
+            "position": 56,
+            "site_position": 60
+        },
+        {
+            "id": 10068,
+            "sc": "元气补给 莲",
+            "tc": "元氣補給 蓮",
+            "position": 57,
+            "site_position": 61
+        },
+        {
+            "id": 10047,
+            "sc": "夜星 狄",
+            "tc": "夜星 狄",
+            "position": 58,
+            "site_position": 62
+        },
+        {
+            "id": 10095,
+            "sc": "见习圣骑士 雷欧娜",
+            "tc": "見習聖騎士 雷歐娜",
+            "position": 59,
+            "site_position": 63
+        },
+        {
+            "id": 10096,
+            "sc": "鲜血魔王 洛缇亚",
+            "tc": "鮮血魔王 洛緹亞",
+            "position": 60,
+            "site_position": 64
+        },
+        {
+            "id": 10062,
+            "sc": "异国商人 雪兰瑚",
+            "tc": "異國商人 雪蘭瑚",
+            "position": 61,
+            "site_position": 65
+        },
+        {
+            "id": 10024,
+            "sc": "死灵女王 艾莉莎白",
+            "tc": "死靈女王 艾莉莎白",
+            "position": 62,
+            "site_position": 66
+        },
+        {
+            "id": 10097,
+            "sc": "性诞兔女郎 艾可",
+            "tc": "性誕兔女郎 艾可",
+            "position": 63,
+            "site_position": 67
+        },
+        {
+            "id": 10098,
+            "sc": "圣诞雪狐 静",
+            "tc": "聖誕雪狐 靜",
+            "position": 64,
+            "site_position": 68
+        },
+        {
+            "id": 10021,
+            "sc": "贤者 白",
+            "tc": "賢者 白",
+            "position": 65,
+            "site_position": 69
+        },
+        {
+            "id": 10106,
+            "sc": "绝代佳人 赛露西亚",
+            "tc": "絕代佳人 賽露西亞",
+            "position": 66,
+            "site_position": 70
+        },
+        {
+            "id": 10107,
+            "sc": "龙飞凤舞 兰儿",
+            "tc": "龍飛鳳舞 蘭兒",
+            "position": 67,
+            "site_position": 71
+        },
+        {
+            "id": 10108,
+            "sc": "甜心可可 巴尔",
+            "tc": "甜心可可 巴爾",
+            "position": 68,
+            "site_position": 72
+        },
+        {
+            "id": 10109,
+            "sc": "纯情可可 伊布力斯",
+            "tc": "純情可可 伊布力斯",
+            "position": 69,
+            "site_position": 73
+        },
+        {
+            "id": 10110,
+            "sc": "致命可可 撒旦",
+            "tc": "致命可可 撒旦",
+            "position": 70,
+            "site_position": 74
+        },
+        {
+            "id": 10069,
+            "sc": "寻情慾兔 铃兰",
+            "tc": "尋情慾兔 鈴蘭",
+            "position": 71,
+            "site_position": 75
+        },
+        {
+            "id": 10078,
+            "sc": "慵懒猫猫 露露",
+            "tc": "慵懶貓貓 露露",
+            "position": 72,
+            "site_position": 76
+        },
+        {
+            "id": 10114,
+            "sc": "魔法少女 朱诺安",
+            "tc": "魔法少女 朱諾安",
+            "position": 73,
+            "site_position": 77
+        },
+        {
+            "id": 10115,
+            "sc": "魔法少女 布兰妮",
+            "tc": "魔法少女 布蘭妮",
+            "position": 74,
+            "site_position": 78
+        },
+        {
+            "id": 10048,
+            "sc": "毒蝎 莫默",
+            "tc": "毒蠍 莫默",
+            "position": 75,
+            "site_position": 79
+        },
+        {
+            "id": 10113,
+            "sc": "娇蛮凶护 凯萨",
+            "tc": "嬌蠻兇護 凱薩",
+            "position": 76,
+            "site_position": 81
+        },
+        {
+            "id": 10111,
+            "sc": "背德密医 艾琳",
+            "tc": "背德密醫 艾琳",
+            "position": 77,
+            "site_position": 80
+        },
+        {
+            "id": 10116,
+            "sc": "夏日 神田绫音",
+            "tc": "夏日 神田綾音",
+            "position": 78,
+            "site_position": 82
+        },
+        {
+            "id": 10117,
+            "sc": "夏日 巴尔",
+            "tc": "夏日 巴爾",
+            "position": 79,
+            "site_position": 83
+        },
+        {
+            "id": 10118,
+            "sc": "夏日 菲欧菈",
+            "tc": "夏日 菲歐菈",
+            "position": 80,
+            "site_position": 84
+        },
+        {
+            "id": 10119,
+            "sc": "夏日 艾可",
+            "tc": "夏日 艾可",
+            "position": 81,
+            "site_position": 85
+        },
+        {
+            "id": 10120,
+            "sc": "乘风破浪 兰儿",
+            "tc": "乘風破浪 蘭兒",
+            "position": 82,
+            "site_position": 86
+        },
+        {
+            "id": 10071,
+            "sc": "诅咒凝视 丝塔夏",
+            "tc": "詛咒凝視 絲塔夏",
+            "position": 83,
+            "site_position": 88
+        },
+        {
+            "id": 10077,
+            "sc": "黑鹰 贝里丝",
+            "tc": "黑鷹 貝里絲",
+            "position": 84,
+            "site_position": 89
+        },
+        {
+            "id": 10122,
+            "sc": "性感天使 兔姬",
+            "tc": "性感天使 兔姬",
+            "position": 85,
+            "site_position": 90
+        },
+        {
+            "id": 10123,
+            "sc": "恶魔猫娘 杏仁咪噜",
+            "tc": "惡魔貓娘 杏仁咪嚕",
+            "position": 86,
+            "site_position": 91
+        },
+        {
+            "id": 10124,
+            "sc": "沁夏淡粉 香草奈若",
+            "tc": "沁夏淡粉 香草奈若",
+            "position": 87,
+            "site_position": 92
+        },
+        {
+            "id": 10125,
+            "sc": "南瓜魔女 神田绫音",
+            "tc": "南瓜魔女 神田綾音",
+            "position": 88,
+            "site_position": 93
+        },
+        {
+            "id": 10126,
+            "sc": "调皮捣蛋 白",
+            "tc": "調皮搗蛋 白",
+            "position": 89,
+            "site_position": 94
+        },
+        {
+            "id": 10131,
+            "sc": "时御者 伊娜丝",
+            "tc": "時御者 伊娜絲",
+            "position": 90,
+            "site_position": 95
+        },
+        {
+            "id": 10132,
+            "sc": "幽夜女爵 卡蒂雅",
+            "tc": "幽夜女爵 卡蒂雅",
+            "position": 91,
+            "site_position": 96
+        },
+        {
+            "id": 10127,
+            "sc": "雪夜幻梦 阿尔蒂雅",
+            "tc": "雪夜幻夢 阿爾蒂雅",
+            "position": 92,
+            "site_position": 97
+        },
+        {
+            "id": 10128,
+            "sc": "性诞恋歌 伊布力斯",
+            "tc": "性誕戀歌 伊布力斯",
+            "position": 93,
+            "site_position": 98
+        },
+        {
+            "id": 10129,
+            "sc": "性诞驯鹿 希依",
+            "tc": "性誕馴鹿 希依",
+            "position": 94,
+            "site_position": 99
+        },
+        {
+            "id": 10130,
+            "sc": "圣夜喧哗 莎琳娜",
+            "tc": "聖夜喧嘩 莎琳娜",
+            "position": 95,
+            "site_position": 100
+        },
+        {
+            "id": 10022,
+            "sc": "狂犬 诺蕾蒂",
+            "tc": "狂犬 諾蕾蒂",
+            "position": 96,
+            "site_position": 101
+        },
+        {
+            "id": 10023,
+            "sc": "副手 贝蕾朵",
+            "tc": "副手 貝蕾朵",
+            "position": 97,
+            "site_position": 102
+        },
+        {
+            "id": 10133,
+            "sc": "甜心偶像 星空奈奈美",
+            "tc": "甜心偶像 星空奈奈美",
+            "position": 98,
+            "site_position": 103
+        },
+        {
+            "id": 10134,
+            "sc": "闪耀歌姬 黑白诺艾莉",
+            "tc": "閃耀歌姬 黑白諾艾莉",
+            "position": 99,
+            "site_position": 104
+        },
+        {
+            "id": 10135,
+            "sc": "偶像经纪人 梅丝米奈雅",
+            "tc": "偶像經紀人 梅絲米奈雅",
+            "position": 100,
+            "site_position": 105
+        },
+        {
+            "id": 10136,
+            "sc": "赏金猎人 安洁娜尔",
+            "tc": "賞金獵人 安潔娜爾",
+            "position": 101,
+            "site_position": 106
+        },
+        {
+            "id": 10137,
+            "sc": "春情白兔 铃兰",
+            "tc": "春情白兔 鈴蘭",
+            "position": 102,
+            "site_position": 107
+        },
+        {
+            "id": 10138,
+            "sc": "迷情薄纱 露露",
+            "tc": "迷情薄紗 露露",
+            "position": 103,
+            "site_position": 108
+        },
+        {
+            "id": 10139,
+            "sc": "不健全遐想 托特拉",
+            "tc": "不健全遐想 托特拉",
+            "position": 104,
+            "site_position": 109
+        },
+        {
+            "id": 10140,
+            "sc": "真神化身 菈莱亚",
+            "tc": "真神化身 菈萊亞",
+            "position": 105,
+            "site_position": 110
+        },
+        {
+            "id": 10141,
+            "sc": "调查员 娜娜",
+            "tc": "調查員 娜娜",
+            "position": 106,
+            "site_position": 111
+        },
+        {
+            "id": 10142,
+            "sc": "夏日 千鹤",
+            "tc": "夏日 千鶴",
+            "position": 107,
+            "site_position": 112
+        },
+        {
+            "id": 10143,
+            "sc": "夏日 赛露西亚",
+            "tc": "夏日 賽露西亞",
+            "position": 108,
+            "site_position": 113
+        },
+        {
+            "id": 10144,
+            "sc": "夏日 凯萨",
+            "tc": "夏日 凱薩",
+            "position": 109,
+            "site_position": 114
+        },
+        {
+            "id": 10145,
+            "sc": "夏日 撒旦",
+            "tc": "夏日 撒旦",
+            "position": 110,
+            "site_position": 115
+        },
+        {
+            "id": 10146,
+            "sc": "魔兽猎手 神无雪",
+            "tc": "魔獸獵手 神無雪",
+            "position": 111,
+            "site_position": 116
+        },
+        {
+            "id": 10147,
+            "sc": "魔物终结 鬼醉木",
+            "tc": "魔物終結 鬼醉木",
+            "position": 112,
+            "site_position": 117
+        },
+        {
+            "id": 10148,
+            "sc": "酩酊狂欢 静",
+            "tc": "酩酊狂歡 靜",
+            "position": 113,
+            "site_position": 118
+        },
+        {
+            "id": 10149,
+            "sc": "千年灵狐 椿",
+            "tc": "千年靈狐 椿",
+            "position": 114,
+            "site_position": 119
+        },
+        {
+            "id": 10044,
+            "sc": "占星师 亚美西思特",
+            "tc": "占星師 亞美西思特",
+            "position": 115,
+            "site_position": 120
+        },
+        {
+            "id": 10150,
+            "sc": "勇者兔女郎 神田绫音",
+            "tc": "勇者兔女郎 神田綾音",
+            "position": 116,
+            "site_position": 121
+        },
+        {
+            "id": 10151,
+            "sc": "性感兔女郎 伊布力斯",
+            "tc": "性感兔女郎 伊布力斯",
+            "position": 117,
+            "site_position": 122
+        },
+        {
+            "id": 10152,
+            "sc": "治愈之星 苏珊",
+            "tc": "治癒之星 蘇珊",
+            "position": 118,
+            "observed_ocr_aliases": [
+                "治癒之星苏珊"
+            ],
+            "site_position": 123
+        },
+        {
+            "id": 10153,
+            "sc": "纯真杀意 撒旦",
+            "tc": "純真殺意 撒旦",
+            "position": 119,
+            "site_position": 124
+        },
+        {
+            "id": 10154,
+            "sc": "甜蜜女仆 星空奈奈美",
+            "tc": "甜蜜女僕 星空奈奈美",
+            "position": 120,
+            "site_position": 125
+        },
+        {
+            "id": 10155,
+            "sc": "冷淡女仆 KS-Ⅷ",
+            "tc": "冷淡女僕 KS-Ⅷ",
+            "position": 121,
+            "observed_ocr_aliases": [
+                "冷淡女僕 KS-VII"
+            ],
+            "site_position": 126
+        },
+        {
+            "id": 10156,
+            "sc": "性诞魔王 巴尔",
+            "tc": "性誕魔王 巴爾",
+            "position": 122,
+            "site_position": 127
+        },
+        {
+            "id": 10157,
+            "sc": "纯真祈愿 牧爱菈",
+            "tc": "純真祈願 牧愛菈",
+            "position": 123,
+            "site_position": 128
+        },
+        {
+            "id": 10158,
+            "sc": "圣夜奇谋 布兰妮",
+            "tc": "聖夜奇謀 布蘭妮",
+            "position": 124,
+            "site_position": 129
+        },
+        {
+            "id": 10175,
+            "sc": "翩舞雪花 初华",
+            "tc": "翩舞雪花 初華",
+            "position": 125,
+            "site_position": 130
+        },
+        {
+            "id": 10074,
+            "sc": "雪姬 初华",
+            "tc": "雪姬 初華",
+            "position": 126,
+            "site_position": 53
+        },
+        {
+            "id": 10081,
+            "sc": "花嫁 伊布力斯",
+            "tc": "花嫁 伊布力斯",
+            "position": 127,
+            "site_position": 38
+        },
+        {
+            "id": 10159,
+            "sc": "喜迎性春 菲欧菈",
+            "tc": "喜迎性春 菲歐菈",
+            "position": 128,
+            "site_position": 131
+        },
+        {
+            "id": 10161,
+            "sc": "舞焰赤龙 萨夏",
+            "tc": "舞焰赤龍 薩夏",
+            "position": 129,
+            "site_position": 132
+        },
+        {
+            "id": 10162,
+            "sc": "虔信神祀 艾可",
+            "tc": "虔信神祀 艾可",
+            "position": 130,
+            "site_position": 133
+        },
+        {
+            "id": 10163,
+            "sc": "夜之影 凯萨",
+            "tc": "夜之影 凱薩",
+            "position": 131,
+            "site_position": 134
+        },
+        {
+            "id": 10164,
+            "sc": "祭典花韵 香奈",
+            "tc": "祭典花韻 香奈",
+            "position": 132,
+            "site_position": 135
+        },
+        {
+            "id": 10165,
+            "sc": "银鸮武装 米娅",
+            "tc": "銀鴞武裝 米婭",
+            "position": 133,
+            "observed_ocr_aliases": [
+                "银鴞武装 米娅"
+            ],
+            "site_position": 136
+        },
+        {
+            "id": 10166,
+            "sc": "白熊武装 冬。艾妮",
+            "tc": "白熊武裝 冬。艾妮",
+            "position": 134,
+            "site_position": 137
+        },
+        {
+            "id": 10176,
+            "sc": "甜蜜宝贝 莱尔贝妲",
+            "tc": "甜蜜寶貝 萊爾貝妲",
+            "position": 135,
+            "site_position": 138
+        },
+        {
+            "id": 10167,
+            "sc": "跃动之星 黑白诺艾莉",
+            "tc": "躍動之星 黑白諾艾莉",
+            "position": 136,
+            "site_position": 139
+        },
+        {
+            "id": 10168,
+            "sc": "啦啦队长 尤妮思",
+            "tc": "啦啦隊長 尤妮思",
+            "position": 137,
+            "site_position": 140
+        },
+        {
+            "id": 10169,
+            "sc": "盛欲娇妻 达芙妮",
+            "tc": "盛慾嬌妻 達芙妮",
+            "position": 138,
+            "observed_ocr_aliases": [
+                "盛慾娇妻 达芙妮"
+            ],
+            "site_position": 141
+        },
+        {
+            "id": 10170,
+            "sc": "美艳少妇 椿",
+            "tc": "美艷少婦 椿",
+            "position": 139,
+            "site_position": 142
+        },
+        {
+            "id": 10171,
+            "sc": "盛暑沁夏 伊布力斯",
+            "tc": "盛暑沁夏 伊布力斯",
+            "position": 140,
+            "site_position": 143
+        },
+        {
+            "id": 10172,
+            "sc": "夏日 希依",
+            "tc": "夏日 希依",
+            "position": 141,
+            "site_position": 144
+        },
+        {
+            "id": 10173,
+            "sc": "夏日 诺蕾蒂",
+            "tc": "夏日 諾蕾蒂",
+            "position": 142,
+            "site_position": 145
+        },
+        {
+            "id": 10174,
+            "sc": "怒涛魔鲨 芙纽丝",
+            "tc": "怒濤魔鯊 芙紐絲",
+            "position": 143,
+            "site_position": 146
+        },
+        {
+            "id": 10160,
+            "sc": "圣剑觉醒 神田绫音",
+            "tc": "聖劍覺醒 神田綾音",
+            "position": 144,
+            "site_position": 147
+        },
+        {
+            "id": 10177,
+            "sc": "天际领航员 星空奈奈美",
+            "tc": "天際領航員 星空奈奈美",
+            "position": 145,
+            "site_position": 148
+        },
+        {
+            "id": 10178,
+            "sc": "机长 巴尔",
+            "tc": "機長 巴爾",
+            "position": 146,
+            "site_position": 149
+        },
+        {
+            "id": 10093,
+            "sc": "适格者 娜娜",
+            "tc": "適格者 娜娜",
+            "position": 147,
+            "site_position": 59
+        },
+        {
+            "id": 10121,
+            "sc": "碧波白喵 娜娜",
+            "tc": "碧波白喵 娜娜",
+            "position": 148,
+            "site_position": 87
+        },
+        {
+            "id": 10179,
+            "sc": "白衣天使 露露",
+            "tc": "白衣天使 露露",
+            "position": 149,
+            "site_position": 150
+        },
+        {
+            "id": 10180,
+            "sc": "护士 优璃",
+            "tc": "護士 優璃",
+            "position": 150,
+            "site_position": 151
+        },
+        {
+            "id": 10181,
+            "sc": "悠闲生活 神田绫音",
+            "tc": "悠閒生活 神田綾音",
+            "position": 151,
+            "site_position": 152
+        },
+        {
+            "id": 10182,
+            "sc": "精英白领 神田莉央",
+            "tc": "精英白領 神田莉央",
+            "position": 152,
+            "site_position": 153
+        },
+        {
+            "id": 10183,
+            "sc": "俏皮辣妹 布兰妮",
+            "tc": "俏皮辣妹 布蘭妮",
+            "position": 153,
+            "site_position": 154
+        },
+        {
+            "id": 10184,
+            "sc": "好色兔兔 达芙妮",
+            "tc": "好色兔兔 達芙妮",
+            "position": 154,
+            "site_position": 155
+        },
+        {
+            "id": 10185,
+            "sc": "狂妄雌仙 莉莉诺",
+            "tc": "狂妄雌仙 莉莉諾",
+            "position": 155,
+            "site_position": 156
+        },
+        {
+            "id": 10186,
+            "sc": "优雅女仆 赛露西亚",
+            "tc": "優雅女僕 賽露西亞",
+            "position": 156,
+            "observed_ocr_aliases": [
+                "优雅女僕 赛露西亚"
+            ],
+            "site_position": 157
+        },
+        {
+            "id": 10187,
+            "sc": "精灵女仆 露媞",
+            "tc": "精靈女僕 露媞",
+            "position": 157,
+            "observed_ocr_aliases": [
+                "精灵女僕 露媞"
+            ],
+            "site_position": 158
+        },
+        {
+            "id": 10188,
+            "sc": "凋零蔷薇 伊布力斯",
+            "tc": "凋零薔薇 伊布力斯",
+            "position": 158,
+            "site_position": 159
+        },
+        {
+            "id": 10189,
+            "sc": "死寂葬华 撒旦",
+            "tc": "死寂葬華 撒旦",
+            "position": 159,
+            "site_position": 160
+        },
+        {
+            "id": 10190,
+            "sc": "破败玫瑰 巴尔",
+            "tc": "破敗玫瑰 巴爾",
+            "position": 160,
+            "site_position": 161
+        },
+        {
+            "id": 10191,
+            "sc": "魔王 娜娜",
+            "tc": "魔王 娜娜",
+            "position": 161,
+            "site_position": 162
+        },
+        {
+            "id": 10192,
+            "sc": "花嫁 静",
+            "tc": "花嫁 靜",
+            "position": 162,
+            "site_position": 163
+        },
+        {
+            "id": 10193,
+            "sc": "御前神使 兔姬",
+            "tc": "御前神使 兔姬",
+            "position": 163,
+            "site_position": 164
+        },
+        {
+            "id": 10194,
+            "sc": "花嫁 艾可",
+            "tc": "花嫁 艾可",
+            "position": 164,
+            "site_position": 165
+        },
+        {
+            "id": 10195,
+            "sc": "花嫁 神田绫音",
+            "tc": "花嫁 神田綾音",
+            "position": 165,
+            "site_position": 166
+        },
+        {
+            "id": 10196,
+            "sc": "花嫁 兰儿",
+            "tc": "花嫁 蘭兒",
+            "position": 166,
+            "site_position": 167
+        },
+        {
+            "id": 10197,
+            "sc": "浪行魅狐 小泱",
+            "tc": "浪行魅狐 小泱",
+            "position": 167,
+            "site_position": 168
+        },
+        {
+            "id": 10198,
+            "sc": "冷艳锋刃 毛毛",
+            "tc": "冷豔鋒刃 毛毛",
+            "position": 168,
+            "observed_ocr_aliases": [
+                "冷豔锋刃 毛毛"
+            ],
+            "site_position": 169
+        },
+        {
+            "id": 10199,
+            "sc": "神谕宣告 菲欧菈",
+            "tc": "神諭宣告 菲歐菈",
+            "position": 169,
+            "site_position": 170
+        },
+        {
+            "id": 10200,
+            "sc": "强欲天使 圣米勒",
+            "tc": "強欲天使 聖米勒",
+            "position": 170,
+            "site_position": 171
+        },
+        {
+            "id": 10201,
+            "sc": "魔法少女 达芙妮",
+            "tc": "魔法少女 達芙妮",
+            "position": 171,
+            "site_position": 172
+        },
+        {
+            "id": 10202,
+            "sc": "邪恶之星 娜莉",
+            "tc": "邪惡之星 娜莉",
+            "position": 172,
+            "site_position": 173
+        },
+        {
+            "id": 10203,
+            "sc": "龙宫之主 乙姬",
+            "tc": "龍宮之主 乙姬",
+            "position": 173,
+            "site_position": 174
+        },
+        {
+            "id": 10204,
+            "sc": "夏日 布兰妮",
+            "tc": "夏日 布蘭妮",
+            "position": 174,
+            "site_position": 175
+        },
+        {
+            "id": 10205,
+            "sc": "夏日 星空奈奈美",
+            "tc": "夏日 星空奈奈美",
+            "position": 175,
+            "site_position": 176
+        },
+        {
+            "id": 10206,
+            "sc": "魔导巨兽 莉可菈",
+            "tc": "魔導巨獸 莉可菈",
+            "position": 176,
+            "site_position": 177
+        },
+        {
+            "id": 10043,
+            "sc": "机灵古怪 赛露西亚",
+            "tc": "機靈古怪 賽露西亞",
+            "position": 177,
+            "site_position": 29
+        },
+        {
+            "id": 10207,
+            "sc": "直播限定 黑白诺艾莉",
+            "tc": "直播限定 黑白諾艾莉",
+            "position": 178,
+            "site_position": 178
+        },
+        {
+            "id": 10208,
+            "sc": "精灵偶像 莉莉艾尔莎",
+            "tc": "精靈偶像 莉莉艾爾莎",
+            "position": 179,
+            "site_position": 179
+        },
+        {
+            "id": 10209,
+            "sc": "月下狂狼 诺蕾蒂",
+            "tc": "月下狂狼 諾蕾蒂",
+            "position": 180,
+            "site_position": 180
+        },
+        {
+            "id": 10210,
+            "sc": "犬犬冒险者 希耶儿",
+            "tc": "犬犬冒險者 希耶兒",
+            "position": 181,
+            "site_position": 181
+        },
+        {
+            "id": 10211,
+            "sc": "传说圣剑 卡利伯",
+            "tc": "傳說聖劍 卡利伯",
+            "position": 182,
+            "site_position": 182
+        },
+        {
+            "id": 10212,
+            "sc": "终焉魔剑 薇塔",
+            "tc": "終焉魔劍 薇塔",
+            "position": 183,
+            "site_position": 183
+        },
+        {
+            "id": 10213,
+            "sc": "浮世妖刀 藤花",
+            "tc": "浮世妖刀 藤花",
+            "position": 184,
+            "site_position": 184
+        },
+        {
+            "id": 10214,
+            "sc": "无邪小恶魔 巴尔",
+            "tc": "無邪小惡魔 巴爾",
+            "position": 185,
+            "site_position": 185
+        },
+        {
+            "id": 10215,
+            "sc": "不政确狼女 莱尔贝妲",
+            "tc": "不政確狼女 萊爾貝妲",
+            "position": 186,
+            "site_position": 186
+        },
+        {
+            "id": 10216,
+            "sc": "枪匠 阿拉米丝",
+            "tc": "槍匠 阿拉米絲",
+            "position": 187,
+            "site_position": 187
+        },
+        {
+            "id": 10217,
+            "sc": "科技委员 赫谢尔",
+            "tc": "科技委員 赫謝爾",
+            "position": 188,
+            "site_position": 188
+        },
+        {
+            "id": 10218,
+            "sc": "圣诞俏魔王 凯萨",
+            "tc": "聖誕俏魔王 凱薩",
+            "position": 189,
+            "site_position": 189
+        },
+        {
+            "id": 10219,
+            "sc": "雪咏冬华 赛露西亚",
+            "tc": "雪詠冬華 賽露西亞",
+            "position": 190,
+            "site_position": 190
+        },
+        {
+            "id": 10220,
+            "sc": "圣夜绮想 莎琳娜",
+            "tc": "聖夜綺想 莎琳娜",
+            "position": 191,
+            "site_position": 191
+        },
+        {
+            "id": 10221,
+            "sc": "性夜银辉 白",
+            "tc": "性夜銀輝 白",
+            "position": 192,
+            "site_position": 192
+        }
+    ],
+    "device_catalog_observed_on": "2026-12-05"
+}

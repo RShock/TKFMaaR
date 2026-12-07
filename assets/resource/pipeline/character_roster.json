@@ -1,0 +1,419 @@
+{
+    "CharacterRosterStart": {
+        "next": [
+            "__CharacterRosterFilterReset",
+            "__CharacterRosterFilterOpen",
+            "__CharacterRosterOpen"
+        ],
+        "timeout": 8000
+    },
+    "__CharacterRosterOpen": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "GameMainReady",
+                    "__DailyCharacterUpgradeCharacterTab"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterFilterReset",
+            "__CharacterRosterFilterOpen",
+            "__CharacterRosterOpen"
+        ],
+        "timeout": 8000,
+        "max_hit": 2,
+        "post_delay": 280
+    },
+    "__CharacterRosterScan": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterPage",
+                    "__CharacterRosterSortLabel",
+                    "__CharacterRosterSortDirection"
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ScanCharacterRoster",
+                "custom_action_param": {
+                    "mode": "ultimate"
+                }
+            }
+        },
+        "next": [
+            "__CharacterRosterReturnHome"
+        ],
+        "timeout": 6000
+    },
+    "__CharacterRosterReturnHome": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterPage",
+                    "__CharacterRosterCastle"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterDone",
+            "__CharacterRosterReturnHome"
+        ],
+        "timeout": 6000,
+        "max_hit": 2
+    },
+    "__CharacterRosterDone": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "GameMainReady"
+                ]
+            }
+        }
+    },
+    "__CharacterRosterInfo": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Info720.png",
+                "roi": [
+                    582,
+                    928,
+                    138,
+                    46
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterCastle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Castle720.png",
+                "roi": [
+                    65,
+                    1168,
+                    120,
+                    75
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterPage": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CharacterRosterPage"
+            }
+        }
+    },
+    "__CharacterRosterFilterTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/FilterTitle720.png",
+                "roi": [
+                    292,
+                    67,
+                    136,
+                    48
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterFilterConfirmButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/FilterConfirm720.png",
+                "roi": [
+                    389,
+                    1060,
+                    203,
+                    61
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterFilterEntry": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/FilterEntry720.png",
+                "roi": [
+                    545,
+                    536,
+                    16,
+                    52
+                ],
+                "threshold": 0.92
+            }
+        }
+    },
+    "__CharacterRosterFilterOpen": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterPage",
+                    "__CharacterRosterFilterEntry"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterFilterReset",
+            "__CharacterRosterFilterOpen"
+        ],
+        "timeout": 8000,
+        "max_hit": 2
+    },
+    "__CharacterRosterFilterReset": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterFilterTitle",
+                    "__CharacterRosterFilterResetButton"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterConfirm",
+            "__CharacterRosterAdjust"
+        ],
+        "timeout": 8000,
+        "max_hit": 1,
+        "post_delay": 300
+    },
+    "__CharacterRosterAdjust": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CharacterRosterFilter",
+                "custom_recognition_param": {
+                    "mode": "ultimate"
+                }
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterConfirm",
+            "__CharacterRosterAdjust"
+        ],
+        "timeout": 8000,
+        "max_hit": 12,
+        "post_delay": 160
+    },
+    "__CharacterRosterConfirm": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CharacterRosterFilter",
+                "custom_recognition_param": {
+                    "mode": "confirm"
+                }
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterScan",
+            "__CharacterRosterSetDirection"
+        ],
+        "timeout": 8000,
+        "max_hit": 1,
+        "post_delay": 300
+    },
+    "__CharacterRosterSortLabel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/UltimateLabel720.png",
+                "roi": [
+                    548,
+                    545,
+                    110,
+                    35
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterCatalogAscending": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Ascending720.png",
+                "roi": [
+                    667,
+                    541,
+                    49,
+                    46
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterCatalogDescending": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Descending720.png",
+                "roi": [
+                    667,
+                    541,
+                    49,
+                    46
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterSortDirection": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterPage",
+                    "__CharacterRosterUltimateDescending"
+                ],
+                "box_index": 1
+            }
+        }
+    },
+    "__CharacterRosterFilterResetButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/FilterReset720.png",
+                "roi": [
+                    125,
+                    1058,
+                    211,
+                    63
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterUltimateAscending": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Ascending720.png",
+                "roi": [
+                    667,
+                    541,
+                    49,
+                    46
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterUltimateDescending": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "CharacterRoster/Descending720.png",
+                "roi": [
+                    667,
+                    541,
+                    49,
+                    46
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__CharacterRosterSetDirection": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__CharacterRosterPage",
+                    "__CharacterRosterSortLabel",
+                    "__CharacterRosterUltimateAscending"
+                ],
+                "box_index": 2
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "next": [
+            "__CharacterRosterScan",
+            "__CharacterRosterSetDirection"
+        ],
+        "timeout": 8000,
+        "max_hit": 2,
+        "enabled": true,
+        "post_delay": 280
+    }
+}

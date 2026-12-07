@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 
 // MFA normally loads resource extensions only after the controller connects.
-// The scheduler must already be available when the saved emulator is off.
+// The scheduler and standalone pages must be available when the saved emulator is off.
 internal static class ScheduleBootstrap
 {
     internal static void Start(string root) => _ = Task.Run(async () =>
