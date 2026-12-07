@@ -10,7 +10,7 @@
             }
         },
         "next": [
-            "DailyTaskRewardsInitialize"
+            "DailyTaskRewardsRun"
         ]
     },
     "DailyTaskRewardsRun": {
@@ -32,22 +32,30 @@
         }
     },
     "DailyTaskRewardsStartAttempt": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsInitialize",
+                "custom_action_param": {}
+            }
+        },
         "next": [
             "DailyCharacterUpgradeRequired",
             "[JumpBack]CommonWaitLoading",
-            "[JumpBack]CommonCloseMainGift",
-            "DailyTaskRewardsResumeSelectedTab",
             "DailyTaskRewardsFinishOnMain",
+            "DailyTaskRewardsRouteVisit",
+            "[JumpBack]CommonCloseMainGift",
             "DailyTaskRewardsOpenFromMain",
             "[JumpBack]CommonEnsureMain"
         ],
-        "timeout": 10000
+        "timeout": 10000,
+        "rate_limit": 180
     },
     "DailyTaskRewardsOpenFromMain": {
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
+                "custom_recognition": "DailyTaskRewardsState",
                 "custom_recognition_param": {
                     "mode": "open"
                 }
@@ -56,21 +64,21 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "DailyTaskRewardsOpenPage"
+                "custom_action": "DailyTaskRewardsInteract",
+                "custom_action_param": {}
             }
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsResumeSelectedTab",
+            "DailyTaskRewardsFinishOnMain",
+            "DailyTaskRewardsRouteVisit",
+            "[JumpBack]CommonCloseMainGift",
             "DailyTaskRewardsOpenFromMain"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "timeout": 20000
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 20000,
+        "rate_limit": 180
     },
     "__DailyTaskRewardsHomeEntry": {
         "recognition": {
@@ -99,25 +107,42 @@
             }
         }
     },
-    "__DailyTaskRewardsVisiblePage": {
+    "DailyTaskRewardsRouteVisit": {
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition": "DailyTaskRewardsState",
                 "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsPageTitle",
-                        "__DailyTaskRewardsOneClickClaimButton"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsRewardPopup",
-                        "__DailyTaskRewardsInventoryFullTarget",
-                        "TkfmRecoverySessionExpiredTarget",
-                        "__DailyTaskRewardsRewardConfirmButton",
-                        "CommonWaitLoading",
-                        "TkfmRecoveryExitGameTarget",
-                        "TkfmRecoveryReturnTitleTarget"
-                    ]
+                    "mode": "route"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTaskRewardsInteract",
+                "custom_action_param": {}
+            }
+        },
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyTaskRewardsFinishOnMain",
+            "DailyTaskRewardsRouteVisit",
+            "[JumpBack]CommonCloseMainGift",
+            "DailyTaskRewardsOpenFromMain"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 20000,
+        "rate_limit": 180
+    },
+    "DailyTaskRewardsFinishOnMain": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTaskRewardsState",
+                "custom_recognition_param": {
+                    "mode": "finished"
                 }
             }
         }
@@ -139,22 +164,6 @@
             }
         }
     },
-    "__DailyTaskRewardsClaimable": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    90,
-                    350,
-                    540,
-                    670
-                ],
-                "expected": [
-                    "可领取"
-                ]
-            }
-        }
-    },
     "__DailyTaskRewardsOneClickClaimButton": {
         "recognition": {
             "type": "TemplateMatch",
@@ -173,614 +182,18 @@
             }
         }
     },
-    "__DailyTaskRewardsUnknownConfirmTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        }
-    },
-    "DailyTaskRewardsCloseClaimPopup": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "reward"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsCloseInventoryFullPopup": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": ["__DailyTaskRewardsInventoryFullTarget"]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "inventory_full"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsCloseExpandedRewardPopup": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "reward"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsCloseCompactRewardPopup": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "reward"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsSelectDaily": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsDailyTabButton",
-                        "__DailyTaskRewardsVisiblePage"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsDailySelected"
-                    ]
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimDaily"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsDailyTabButton": {
+    "__DailyTaskRewardsCloseButton": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": [
-                    "Common/TaskDailySelected720.png",
-                    "Common/TaskDailyUnselected720.png"
-                ],
+                "template": "Common/TaskPageClose720.png",
                 "roi": [
-                    91,
-                    224,
-                    174,
-                    42
+                    328,
+                    1150,
+                    64,
+                    76
                 ],
                 "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimDaily": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimDailyAvailable",
-            "DailyTaskRewardsVerifyDailyComplete",
-            "DailyTaskRewardsVerifyDailyInventorySkip",
-            "DailyTaskRewardsSelectDaily"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimDailyAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimDaily"
-        ],
-        "max_hit": 2,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsSelectWeekly": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsWeeklyTabButton",
-                        "__DailyTaskRewardsVisiblePage"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsWeeklySelected"
-                    ]
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimWeekly"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsWeeklyTabButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TaskWeeklySelected720.png",
-                    "Common/TaskWeeklyUnselected720.png"
-                ],
-                "roi": [
-                    274,
-                    219,
-                    175,
-                    54
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimWeekly": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimWeeklyAvailable",
-            "DailyTaskRewardsVerifyWeeklyComplete",
-            "DailyTaskRewardsSelectWeekly"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimWeeklyAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimWeekly"
-        ],
-        "max_hit": 2,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsSelectMonthly": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsMonthlyTabButton",
-                        "__DailyTaskRewardsVisiblePage"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsMonthlySelected"
-                    ]
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimMonthly"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsMonthlyTabButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TaskMonthlySelected720.png",
-                    "Common/TaskMonthlyUnselected720.png"
-                ],
-                "roi": [
-                    458,
-                    224,
-                    172,
-                    49
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimMonthly": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimMonthlyAvailable",
-            "DailyTaskRewardsVerifyMonthlyComplete",
-            "DailyTaskRewardsSelectMonthly"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimMonthlyAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimMonthly"
-        ],
-        "max_hit": 3,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsSelectActivity": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsActivityTabButton",
-                        "__DailyTaskRewardsVisiblePage"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsActivitySelected"
-                    ]
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimActivity"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsActivityTabButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TaskActivitySelected720.png",
-                    "Common/TaskActivityUnselected720.png"
-                ],
-                "roi": [
-                    274,
-                    281,
-                    166,
-                    51
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimActivity": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimActivityAvailable",
-            "DailyTaskRewardsVerifyActivityComplete",
-            "DailyTaskRewardsSelectActivity"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimActivityAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimActivity"
-        ],
-        "max_hit": 3,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsSelectGuild": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsGuildTabButton",
-                        "__DailyTaskRewardsVisiblePage"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsGuildSelected"
-                    ]
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimGuild"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "max_hit": 4,
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsGuildTabButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Common/TaskGuildSelected720.png",
-                    "Common/TaskGuildUnselected720.png"
-                ],
-                "roi": [
-                    458,
-                    285,
-                    171,
-                    49
-                ],
-                "threshold": 0.85
-            }
-        }
-    },
-    "DailyTaskRewardsClaimGuild": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimGuildAvailable",
-            "DailyTaskRewardsVerifyGuildComplete",
-            "DailyTaskRewardsSelectGuild"
-        ],
-        "timeout": 10000
-    },
-    "DailyTaskRewardsClaimGuildAvailable": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsClaimReady"
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsClaim"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimGuild"
-        ],
-        "max_hit": 2,
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "DailyTaskRewardsReturnMainFromTaskPage": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsVisiblePage",
-                        "__DailyTaskRewardsPlanFinished"
-                    ],
-                    "absent": []
-                }
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": [
-                    360,
-                    1187
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsDone"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": [
-                335,
-                1162,
-                50,
-                50
-            ],
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "max_hit": 3
-    },
-    "DailyTaskRewardsDone": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "[JumpBack]CommonCloseMainGift",
-            "DailyTaskRewardsFinishOnMain",
-            "DailyTaskRewardsReturnMainFromTaskPage"
-        ]
-    },
-    "__DailyTaskRewardsClaimDisabled": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    280,
-                    1050,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    90,
-                    30,
-                    70
-                ],
-                "upper": [
-                    120,
-                    170,
-                    190
-                ],
-                "count": 350
             }
         }
     },
@@ -791,774 +204,6 @@
                 "any_of": [
                     "__DailyTaskRewardsRewardTitle",
                     "__DailyTaskRewardsRewardReceipt"
-                ]
-            }
-        }
-    },
-    "__DailyTaskRewardsDailySelected": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    100,
-                    235,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyDailyComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsDailyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimDailyAvailable",
-            "DailyTaskRewardsDailyCompleteConfirmed",
-            "DailyTaskRewardsVerifyDailyInventorySkip",
-            "DailyTaskRewardsSelectDaily"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsDailyCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsDailyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Daily"
-                }
-            }
-        }
-    },
-    "__DailyTaskRewardsWeeklySelected": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    285,
-                    235,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyWeeklyComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsWeeklyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimWeeklyAvailable",
-            "DailyTaskRewardsWeeklyCompleteConfirmed",
-            "DailyTaskRewardsSelectWeekly"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsWeeklyCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsWeeklyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Weekly"
-                }
-            }
-        }
-    },
-    "__DailyTaskRewardsMonthlySelected": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    470,
-                    235,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyMonthlyComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsMonthlyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimMonthlyAvailable",
-            "DailyTaskRewardsMonthlyCompleteConfirmed",
-            "DailyTaskRewardsSelectMonthly"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsMonthlyCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsMonthlyPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Monthly"
-                }
-            }
-        }
-    },
-    "__DailyTaskRewardsActivitySelected": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    285,
-                    295,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyActivityComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsActivityPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimActivityAvailable",
-            "DailyTaskRewardsActivityCompleteConfirmed",
-            "DailyTaskRewardsSelectActivity"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsActivityCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsActivityPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Activity"
-                }
-            }
-        }
-    },
-    "__DailyTaskRewardsGuildSelected": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    470,
-                    295,
-                    30,
-                    25
-                ],
-                "method": 40,
-                "lower": [
-                    105,
-                    45,
-                    80
-                ],
-                "upper": [
-                    145,
-                    220,
-                    230
-                ],
-                "count": 180
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyGuildComplete": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsGuildPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimGuildAvailable",
-            "DailyTaskRewardsGuildCompleteConfirmed",
-            "DailyTaskRewardsSelectGuild"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsGuildCompleteConfirmed": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTaskRewardsGuildPageReady",
-                        "__DailyTaskRewardsClaimDisabled"
-                    ],
-                    "absent": [
-                        "__DailyTaskRewardsClaimable",
-                        "DailyTaskRewardsPendingClaim"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Guild"
-                }
-            }
-        }
-    },
-    "DailyTaskRewardsCloseDailyInventoryFullPopup": {
-        "max_hit": 6,
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": ["__DailyTaskRewardsInventoryFullTarget"]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "inventory_full"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsDailyPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsDailySelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "DailyTaskRewardsVerifyDailyInventorySkip": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsInventorySkip"
-            }
-        },
-        "post_delay": 500,
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsOpenFromMain",
-            "[JumpBack]DailyTaskRewardsHandleResponse",
-            "DailyTaskRewardsClaimDailyAvailable",
-            "DailyTaskRewardsDailyCompleteConfirmed",
-            "DailyTaskRewardsSkipDailyInventoryFull",
-            "DailyTaskRewardsSelectDaily"
-        ],
-        "timeout": 5000,
-        "max_hit": 4
-    },
-    "DailyTaskRewardsSkipDailyInventoryFull": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsInventorySkip"
-            }
-        },
-        "focus": {
-            "Node.PipelineNode.Succeeded": "每日部分奖励因堆叠上限未领取，继续检查其他页签"
-        },
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "max_hit": 2,
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsAdvance",
-                "custom_action_param": {
-                    "mode": "Daily"
-                }
-            }
-        }
-    },
-    "DailyTaskRewardsInitialize": {
-        "recognition": {
-            "type": "DirectHit"
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsInitialize"
-            }
-        },
-        "next": [
-            "DailyTaskRewardsRun"
-        ]
-    },
-    "__DailyTaskRewardsClaimDailyAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsDailySelected",
-                    "__DailyTaskRewardsDailyPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsWeeklyPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsWeeklySelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "__DailyTaskRewardsClaimWeeklyAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsWeeklySelected",
-                    "__DailyTaskRewardsWeeklyPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsMonthlyPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsMonthlySelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "__DailyTaskRewardsClaimMonthlyAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsMonthlySelected",
-                    "__DailyTaskRewardsMonthlyPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsActivityPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsActivitySelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "__DailyTaskRewardsClaimActivityAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsActivitySelected",
-                    "__DailyTaskRewardsActivityPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsGuildPageReady": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsGuildSelected",
-                    "__DailyTaskRewardsVisiblePage"
-                ],
-                "box_index": 1
-            }
-        }
-    },
-    "__DailyTaskRewardsClaimGuildAvailableTarget": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPageTitle",
-                    "__DailyTaskRewardsClaimable",
-                    "__DailyTaskRewardsOneClickClaimButton",
-                    "__DailyTaskRewardsGuildSelected",
-                    "__DailyTaskRewardsGuildPageReady"
-                ],
-                "box_index": 2
-            }
-        }
-    },
-    "__DailyTaskRewardsInventoryFullText": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    85,
-                    550,
-                    550,
-                    140
-                ],
-                "expected": [],
-                "threshold": 0.3
-            }
-        }
-    },
-    "__DailyTaskRewardsPopupConfirmButton": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": "GameLogin/SessionExpiredConfirm720.png",
-                "roi": [
-                    235,
-                    655,
-                    250,
-                    150
-                ],
-                "threshold": 0.94
-            }
-        }
-    },
-    "__DailyTaskRewardsInventoryFullTarget": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsInventoryFull",
-                "custom_recognition_param": {}
-            }
-        }
-    },
-    "DailyTaskRewardsPendingClaim": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "pending"
-                }
-            }
-        }
-    },
-    "DailyTaskRewardsWaitClaimResponse": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "wait"
-                }
-            }
-        },
-        "post_delay": 500,
-        "max_hit": 800,
-        "attach": {
-            "recovery_response_wait": true
-        }
-    },
-    "DailyTaskRewardsClaimResponseTimeout": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "timeout"
-                }
-            }
-        },
-        "next": [
-            "DailyTaskRewardsObserveClaimPage",
-            "TkfmTaskFailure"
-        ],
-        "timeout": 1,
-        "focus": {
-            "Node.Action.Starting": "奖励领取：20秒后仍无法确认领取结果。再核对当前页，无法结清时交给恢复流程，保留已用次数。"
-        },
-        "attach": {
-            "recovery_response_wait": true
-        }
-    },
-    "DailyTaskRewardsCloseRewardPopup": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsCloseResponse",
-                "custom_action_param": {
-                    "kind": "reward"
-                }
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300
-    },
-    "__DailyTaskRewardsRewardReceipt": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "奖励已增加至仓库",
-                    "獎勵已增加至倉庫"
-                ],
-                "roi": [
-                    210,
-                    600,
-                    300,
-                    270
                 ]
             }
         }
@@ -1575,6 +220,23 @@
                     300
                 ],
                 "threshold": 0.85
+            }
+        }
+    },
+    "__DailyTaskRewardsRewardReceipt": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": [
+                    "奖励已增加至仓库",
+                    "獎勵已增加至倉庫"
+                ],
+                "roi": [
+                    210,
+                    600,
+                    300,
+                    270
+                ]
             }
         }
     },
@@ -1614,258 +276,42 @@
             }
         }
     },
-    "__DailyTaskRewardsClaimedText": {
+    "__DailyTaskRewardsPopupConfirmButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "GameLogin/SessionExpiredConfirm720.png",
+                "roi": [
+                    235,
+                    655,
+                    250,
+                    150
+                ],
+                "threshold": 0.94
+            }
+        }
+    },
+    "__DailyTaskRewardsInventoryFullText": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "roi": [
-                    90,
-                    350,
-                    540,
-                    670
+                    85,
+                    550,
+                    550,
+                    140
                 ],
-                "expected": [
-                    "已领取",
-                    "已領取"
-                ]
+                "expected": [],
+                "threshold": 0.3
             }
         }
     },
-    "DailyTaskRewardsResumeDaily": {
+    "__DailyTaskRewardsInventoryFullTarget": {
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Daily"
-                }
-            }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsDailyAlreadySelected",
-            "DailyTaskRewardsSelectDaily"
-        ]
-    },
-    "DailyTaskRewardsResumeWeekly": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Weekly"
-                }
-            }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsWeeklyAlreadySelected",
-            "DailyTaskRewardsSelectWeekly"
-        ]
-    },
-    "DailyTaskRewardsResumeMonthly": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Monthly"
-                }
-            }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsMonthlyAlreadySelected",
-            "DailyTaskRewardsSelectMonthly"
-        ]
-    },
-    "DailyTaskRewardsResumeActivity": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Activity"
-                }
-            }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsActivityAlreadySelected",
-            "DailyTaskRewardsSelectActivity"
-        ]
-    },
-    "DailyTaskRewardsResumeGuild": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "Guild"
-                }
-            }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "DailyTaskRewardsGuildAlreadySelected",
-            "DailyTaskRewardsSelectGuild"
-        ]
-    },
-    "DailyTaskRewardsHandleResponse": {
-        "recognition": {
-            "type": "Or",
-            "param": {
-                "any_of": [
-                    "DailyTaskRewardsPendingClaim",
-                    "__DailyTaskRewardsInventoryFullTarget",
-                    "__DailyTaskRewardsRewardResponseTarget"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsCloseInventoryFullPopup",
-            "DailyTaskRewardsCloseRewardPopup",
-            "DailyTaskRewardsObserveClaimPage",
-            "DailyTaskRewardsWaitClaimResponse",
-            "DailyTaskRewardsClaimResponseTimeout"
-        ],
-        "timeout": 20000
-    },
-    "DailyTaskRewardsObserveClaimPage": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "observe"
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTaskRewardsReconcile"
-            }
-        },
-        "post_delay": 500
-    },
-    "DailyTaskRewardsResumeSelectedTab": {
-        "next": [
-            "DailyTaskRewardsRouteVisit"
-        ],
-        "timeout": 4000,
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsVisiblePage"
-                ]
-            }
-        },
-        "focus": {
-            "Node.Action.Starting": "奖励领取：已确认任务标题和一键领取按钮，开始核对目标页签。"
-        }
-    },
-    "DailyTaskRewardsDailyAlreadySelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsDailyPageReady"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimDaily"
-        ]
-    },
-    "DailyTaskRewardsWeeklyAlreadySelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsWeeklyPageReady"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimWeekly"
-        ]
-    },
-    "DailyTaskRewardsMonthlyAlreadySelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsMonthlyPageReady"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimMonthly"
-        ]
-    },
-    "DailyTaskRewardsActivityAlreadySelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsActivityPageReady"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimActivity"
-        ]
-    },
-    "DailyTaskRewardsGuildAlreadySelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsGuildPageReady"
-                ]
-            }
-        },
-        "next": [
-            "DailyTaskRewardsClaimGuild"
-        ]
-    },
-    "DailyTaskRewardsRouteVisit": {
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "[JumpBack]CommonCloseMainGift",
-            "DailyTaskRewardsFinishOnMain",
-            "DailyTaskRewardsReturnMainFromTaskPage",
-            "DailyTaskRewardsOpenFromMain",
-            "DailyTaskRewardsResumeDaily",
-            "DailyTaskRewardsResumeWeekly",
-            "DailyTaskRewardsResumeMonthly",
-            "DailyTaskRewardsResumeActivity",
-            "DailyTaskRewardsResumeGuild",
-            "[JumpBack]DailyTaskRewardsHandleResponse"
-        ],
-        "timeout": 10000
-    },
-    "__DailyTaskRewardsPlanFinished": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "DailyTaskRewardsResponseState",
-                "custom_recognition_param": {
-                    "mode": "finished"
-                }
-            }
-        }
-    },
-    "DailyTaskRewardsFinishOnMain": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__DailyTaskRewardsPlanFinished",
-                    "CommonMainReady"
-                ]
+                "custom_recognition": "DailyTaskRewardsInventoryFull",
+                "custom_recognition_param": {}
             }
         }
     }

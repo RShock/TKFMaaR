@@ -1,9 +1,10 @@
-"""Reconcile bounded reward requests with the current page, independently of navigation."""
+"""Choose one reward interaction from each fresh Pipeline frame."""
 
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+
+import numpy as np
 
 from bootstrap import configure_runtime
 
@@ -17,60 +18,56 @@ from common import param_mode, safe_json_loads
 from maa_ops import box_center, click_point, find_match
 
 
-DAILY_PAGE_CHECK = "__DailyTaskRewardsDailyPageReady"
-TABS = ("Daily", "Weekly", "Monthly", "Activity", "Guild")
-REPEAT_CLAIM_TABS = frozenset({"Daily", "Guild", "Weekly"})
-CLAIM_INTERVAL_SECONDS = 3.0
-GAME_TIMEZONE = timezone(timedelta(hours=8))
-CLAIM_TABS = {f"DailyTaskRewardsClaim{tab}Available": tab for tab in TABS}
-RESPONSE_TIMEOUT = 20
-HOME_ENTRY_CHECK = "__DailyTaskRewardsHomeEntry"
+# (Label, tab left edge, tab top edge, red-dot center X) at 720 × 1280.
+TABS = (
+    ("每日", 92, 225, 248),
+    ("每周", 275, 225, 432),
+    ("每月", 458, 225, 615),
+    ("个人", 92, 284, 248),
+    ("活动", 275, 284, 432),
+    ("协会", 458, 284, 615),
+)
+RED_CLEAR_SECONDS = 2.0
+RED_CLEAR_FRAMES = 3
+COLLECTION_TIMEOUT_SECONDS = 90
+INPUT_INTERVAL_SECONDS = 0.22
 HOME_ENTRY_LIMIT = 3
 HOME_ENTRY_RETRY_DELAY = 2.5
-TAB_LABELS = dict(zip(TABS, ("每日", "每周", "每月", "活动", "协会")))
 PAGE_BOX = (0, 0, 720, 1280)
-
-
-
-def _visit_plan() -> tuple[str, ...]:
-    return ("Daily", "Guild", "Weekly", "Monthly", "Activity")
-
-
-@dataclass
-class ClaimRequest:
-    tab: str
-    issued_at: float
-    claimed_before: int | None
-    response: str | None = None
-    inventory_seen: bool = False
-    observation: tuple | None = None
-    observed_at: float = 0
 
 
 @dataclass
 class RewardSession:
-    visits: tuple[str, ...]
-    visit_index: int = 0
-    attempts: dict[str, int] = field(default_factory=dict)
-    last_claim_at: dict[str, float] = field(default_factory=dict)
+    started_at: float | None = None
+    confirmation: tuple[str, ...] | None = None
+    confirmation_since: float = 0
+    last_confirmation_at: float = 0
+    confirmation_frames: int = 0
+    last_input_at: float = float("-inf")
+    last_claim_tab: str | None = None
+    inventory_tabs: set[str] = field(default_factory=set)
     popup_closes: dict[tuple[str | None, str], int] = field(default_factory=dict)
-    inventory_popups: int = 0
-    last_daily_response_confirmed: bool = False
-    pending: ClaimRequest | None = None
     home_open_attempts: int = 0
     last_home_open_at: float = float("-inf")
+    closing: bool = False
 
+    def reset_confirmation(self):
+        self.confirmation = None
 
-    @property
-    def current_tab(self) -> str | None:
-        return self.visits[self.visit_index] if self.visit_index < len(self.visits) else None
+    def observe_confirmation(self, now, remaining_tabs):
+        if self.confirmation != remaining_tabs or now - self.last_confirmation_at > RED_CLEAR_SECONDS:
+            self.confirmation = remaining_tabs
+            self.confirmation_since = now
+            self.confirmation_frames = 0
+        self.last_confirmation_at = now
+        self.confirmation_frames += 1
+        return self.confirmation_frames >= RED_CLEAR_FRAMES and now - self.confirmation_since >= RED_CLEAR_SECONDS
 
 
 _SESSIONS: dict[str, RewardSession] = {}
 
 
 def _session(context):
-    # Initialized only at the outer entry, never by a recovery or verification round.
     return _SESSIONS[context.tasker.controller.uuid]
 
 
@@ -78,94 +75,192 @@ def _miss(reason, **detail):
     return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, **detail})
 
 
-def _claim_limit(context, tab):
-    node = context.get_node_data(f"DailyTaskRewardsClaim{tab}Available") or {}
-    limit = node.get("max_hit", 3)
-    if type(limit) is not int or not 0 < limit <= 3 or node.get("enabled") is False:
-        return 0
-    return limit
+def _decision(mode, box, **detail):
+    return CustomRecognition.AnalyzeResult(box=box, detail={"mode": mode, **detail})
 
 
-def _can_claim(context, session, tab):
-    return tab == session.current_tab and session.attempts.get(tab, 0) < _claim_limit(context, tab)
-
-
-def _claimed_count(context, image):
-    result = context.run_recognition("__DailyTaskRewardsClaimedText", image)
-    if result is None:
+def _read_tabs(image):
+    if image.shape != (1280, 720, 3):
         return None
-    return sum(
-        re.sub(r"\s+", "", getattr(item, "text", "")) in {"已领取", "已領取"}
-        for item in (result.all_results or [])
-    )
+    selected = []
+    red_tabs = []
+    for label, left, top, dot_x in TABS:
+        # Sample the plain left background, away from both the text and the animated dot.
+        blue, green, red = image[top + 12:top + 25, left + 19:left + 33].mean(axis=(0, 1))
+        if red <= 175 and blue - red >= 20:
+            selected.append(label)
+        elif min(blue, green, red) < 190:
+            return None
+
+        dot_y = top + 12
+        dot = image[dot_y - 7:dot_y + 8, dot_x - 7:dot_x + 8].astype(np.int16)
+        blue, green, red = np.moveaxis(dot, -1, 0)
+        # A dim dot on a blue tab may still have slightly more blue than red.
+        red_pixels = ((red - green >= 8) & (red - blue >= 6)) | (
+            (red - green >= 23) & (red - blue >= -12)
+        )
+        if np.count_nonzero(red_pixels) >= 8:
+            red_tabs.append((label, (left + 80, top + 21, 9, 5)))
+
+    return (selected[0], red_tabs) if len(selected) == 1 else None
 
 
-def _response_evidence(context, image, session):
-    """A returned page permits reconciliation, never completion by itself."""
-    pending = session.pending
-    if pending is None or not find_match(context, image, f"__DailyTaskRewards{pending.tab}PageReady"):
+def _read_claim_button(context, image):
+    button = find_match(context, image, "__DailyTaskRewardsOneClickClaimButton", strict=True)
+    if button is None:
         return None
-    if pending.response in {"reward", "inventory_full"}:
-        return pending.response, None
-    claimed = _claimed_count(context, image)
-    if pending.claimed_before is not None and claimed is not None and claimed > pending.claimed_before:
-        return "visible_progress", claimed
-    claimable = context.run_recognition("__DailyTaskRewardsClaimable", image)
-    if (
-        claimable is not None and not claimable.hit
-        and find_match(context, image, "__DailyTaskRewardsClaimDisabled")
-    ):
-        return "page_complete", claimed
-    # Claims are idempotent. Only a fully recognized, unobscured same page may
-    # release an unacknowledged request after its original deadline. Its attempt
-    # stays spent and provides no inventory-limit or completion evidence.
-    if (
-        time.monotonic() - pending.issued_at >= RESPONSE_TIMEOUT
-        and _can_claim(context, session, pending.tab)
-    ):
-        return "unconfirmed_retry", claimed
+    blue = image[1050:1075, 280:310, 0].mean()
+    if blue >= 200:
+        return button.box, True
+    if blue <= 175:
+        return button.box, False
     return None
+
+
+def _popup_decision(context, image, session):
+    if session.started_at is None or not find_match(context, image, "__DailyTaskRewardsRewardConfirmButton"):
+        return None
+    for mode, node in (
+        ("inventory_full", "__DailyTaskRewardsInventoryFullTarget"),
+        ("reward", "__DailyTaskRewardsRewardResponseTarget"),
+    ):
+        match = find_match(context, image, node)
+        if match:
+            return _decision(mode, match.box, tab=session.last_claim_tab)
+    return None
+
+
+def _route(context, image, session, now):
+    if session.started_at is not None and now - session.started_at >= COLLECTION_TIMEOUT_SECONDS:
+        return _decision("fail", PAGE_BOX, reason="领奖超时，未确认六个页签的红点全部消失")
+
+    tabs = _read_tabs(image)
+    page = tabs and find_match(context, image, "__DailyTaskRewardsPageTitle", strict=True)
+    claim = _read_claim_button(context, image) if page else None
+    confirm = page and find_match(context, image, "__DailyTaskRewardsRewardConfirmButton", strict=True)
+    if claim is None or confirm:
+        session.reset_confirmation()
+        popup = _popup_decision(context, image, session)
+        return popup if popup is not None else _miss("waiting_for_unobstructed_task_page")
+
+    if session.started_at is None:
+        session.started_at = now
+    selected, red_tabs = tabs
+    claim_box, claim_enabled = claim
+    if red_tabs or claim_enabled:
+        session.closing = False
+
+    if not red_tabs:
+        if claim_enabled:
+            session.reset_confirmation()
+            return _miss("claim_button_still_enabled", selected=selected)
+        if not session.observe_confirmation(now, ()):
+            return _miss("checking_red_dot_fade", selected=selected)
+        close = find_match(context, image, "__DailyTaskRewardsCloseButton", strict=True)
+        return _decision("close", close.box) if close else _miss("task_close_button_missing")
+
+    targets = dict(red_tabs)
+    if selected in targets and selected not in session.inventory_tabs:
+        session.reset_confirmation()
+        if claim_enabled:
+            return _decision("claim", claim_box, tab=selected)
+        return _miss("waiting_for_claim_button", selected=selected)
+    for label, box in targets.items():
+        if label not in session.inventory_tabs:
+            session.reset_confirmation()
+            return _decision("select", box, tab=label)
+    if not session.observe_confirmation(now, tuple(targets)):
+        return _miss("checking_for_other_red_dots", remaining=list(targets))
+    return _decision("fail", PAGE_BOX, reason=f"仓库堆叠上限，仍有红点的页签：{'、'.join(targets)}")
 
 
 @AgentServer.custom_action("DailyTaskRewardsInitialize")
 class DailyTaskRewardsInitialize(CustomAction):
     def run(self, context, argv):
-        today = datetime.now(GAME_TIMEZONE).date()
-        visits = _visit_plan()
-        _SESSIONS[context.tasker.controller.uuid] = RewardSession(visits)
-        print(f"[奖励领取] {today}（UTC+8）页签顺序：" + " → ".join(TAB_LABELS[tab] for tab in visits), flush=True)
-        return True
-
-
-@AgentServer.custom_action("DailyTaskRewardsAdvance")
-class DailyTaskRewardsAdvance(CustomAction):
-    def run(self, context, argv):
-        session = _session(context)
-        tab = param_mode(argv.custom_action_param)
-        if tab is None or tab != session.current_tab or session.pending is not None:
+        try:
+            _SESSIONS[context.tasker.controller.uuid] = RewardSession()
+            return True
+        except Exception as error:
+            print(f"[奖励领取] 初始化失败：{error}", flush=True)
             return False
-        session.visit_index += 1
-        return True
 
 
-@AgentServer.custom_recognition("DailyTaskRewardsClaimReady")
-class DailyTaskRewardsClaimReady(CustomRecognition):
+@AgentServer.custom_recognition("DailyTaskRewardsState")
+class DailyTaskRewardsState(CustomRecognition):
     def analyze(self, context, argv):
         try:
             session = _session(context)
-            if session.pending:
-                return _miss("waiting_for_claim_response")
-            if argv.node_name not in CLAIM_TABS:
-                return _miss("unknown_claim_node")
-            tab = CLAIM_TABS[argv.node_name]
-            if not _can_claim(context, session, tab):
-                return _miss("claim_limit_reached", tab=tab)
-            result = context.run_recognition("__" + argv.node_name + "Target", argv.image)
-            if result is None or not result.hit:
-                return _miss("claim_not_available")
-            return CustomRecognition.AnalyzeResult(box=result.box, detail={"tab": CLAIM_TABS[argv.node_name]})
+            mode = param_mode(argv.custom_recognition_param)
+            image = argv.image
+            now = time.monotonic()
+            if mode == "route":
+                if now - session.last_input_at < INPUT_INTERVAL_SECONDS:
+                    return _miss("input_rate_limit")
+                return _route(context, image, session, now)
+            if mode == "finished" and session.closing:
+                home = find_match(context, image, "CommonMainReady", strict=True)
+                if home:
+                    return _decision("finished", home.box)
+            if mode == "open" and not session.closing and session.home_open_attempts < HOME_ENTRY_LIMIT:
+                if now - session.last_home_open_at >= HOME_ENTRY_RETRY_DELAY:
+                    home = find_match(context, image, "__DailyTaskRewardsHomeEntry", strict=True)
+                    if home:
+                        return _decision("open", home.box)
+            return _miss("state_not_matched", mode=mode)
         except Exception as error:
-            return _miss("claim_recognition_failed", error=str(error))
+            return _miss("reward_recognition_failed", error=str(error))
+
+
+@AgentServer.custom_action("DailyTaskRewardsInteract")
+class DailyTaskRewardsInteract(CustomAction):
+    def run(self, context, argv):
+        try:
+            session = _session(context)
+            best = argv.reco_detail.best_result
+            detail = getattr(best, "detail", None)
+            if isinstance(detail, str):
+                detail = safe_json_loads(detail, {})
+            if not isinstance(detail, dict):
+                return False
+            mode, tab = detail.get("mode"), detail.get("tab")
+            if mode == "fail":
+                print(f"[奖励领取] {detail.get('reason')}", flush=True)
+                return False
+            point = box_center(argv.box)
+            if point is None or mode not in {"open", "select", "claim", "close", "reward", "inventory_full"}:
+                return False
+            now = time.monotonic()
+            hold_ms = 0
+            if mode == "open":
+                session.reset_confirmation()
+                session.home_open_attempts += 1
+                session.last_home_open_at = now
+                hold_ms = 120 if session.home_open_attempts > 1 else 0
+            elif mode in {"reward", "inventory_full"}:
+                key = (tab, mode)
+                used = session.popup_closes.get(key, 0)
+                if used >= 6:
+                    print(f"[奖励领取] {tab or '当前'}页的同类弹窗连续关闭失败。", flush=True)
+                    return False
+                session.popup_closes[key] = used + 1
+                session.closing = False
+            session.last_input_at = now
+            if not click_point(context, point, hold_ms=hold_ms):
+                return False
+            if mode == "claim":
+                session.last_claim_tab = tab
+            elif mode == "inventory_full" and tab:
+                if tab not in session.inventory_tabs:
+                    print(f"[奖励领取] {tab}页出现仓库堆叠上限，继续处理其他亮红点的页签。", flush=True)
+                session.inventory_tabs.add(tab)
+            elif mode == "close":
+                if not session.closing:
+                    print("[奖励领取] 六处持续无红点，关闭任务页并确认主页。", flush=True)
+                session.closing = True
+            return True
+        except Exception as error:
+            print(f"[奖励领取] 操作失败：{error}", flush=True)
+            return False
 
 
 @AgentServer.custom_recognition("DailyTaskRewardsInventoryFull")
@@ -189,257 +284,3 @@ class DailyTaskRewardsInventoryFull(CustomRecognition):
             )
         except Exception as error:
             return _miss("inventory_popup_recognition_failed", error=str(error))
-
-
-@AgentServer.custom_action("DailyTaskRewardsClaim")
-class DailyTaskRewardsClaim(CustomAction):
-    def run(self, context, argv):
-        try:
-            session = _session(context)
-            tab = CLAIM_TABS.get(argv.node_name)
-            if tab is None or session.pending or not _can_claim(context, session, tab):
-                return False
-            limit = _claim_limit(context, tab)
-            used = session.attempts.get(tab, 0)
-            point = box_center(argv.box)
-            if point is None:
-                return False
-            # Reserve before input. An uncertain response cannot issue a new request.
-            if tab in REPEAT_CLAIM_TABS and (last_claim_at := session.last_claim_at.get(tab)) is not None:
-                remaining = CLAIM_INTERVAL_SECONDS - (time.monotonic() - last_claim_at)
-                if remaining > 0:
-                    print(f"[奖励领取] {TAB_LABELS[tab]}页等待 {remaining:.1f} 秒后再领取。", flush=True)
-                    time.sleep(remaining)
-            image = context.tasker.controller.cached_image
-            if image is None:
-                return False
-            claimed_before = _claimed_count(context, image)
-            issued_at = time.monotonic()
-            session.attempts[tab] = used + 1
-            session.last_claim_at[tab] = issued_at
-            session.pending = ClaimRequest(tab, issued_at, claimed_before)
-            if tab == "Daily":
-                session.last_daily_response_confirmed = False
-            print(
-                f"[奖励领取] {TAB_LABELS[tab]}页：检测到可领取及一键领取，点击按钮中心{point}，"
-                f"第{used + 1}/{limit}次；等待奖励或仓库上限弹窗，不重复提交。",
-                flush=True,
-            )
-            return click_point(context, point)
-        except Exception as error:
-            print(f"[奖励领取] 领取输入失败，保留本次额度：{error}", flush=True)
-            return False
-
-
-@AgentServer.custom_action("DailyTaskRewardsCloseResponse")
-class DailyTaskRewardsCloseResponse(CustomAction):
-    def run(self, context, argv):
-        try:
-            param = argv.custom_action_param
-            if isinstance(param, str):
-                param = safe_json_loads(param, {})
-            if not isinstance(param, dict):
-                return False
-            kind = param.get("kind")
-            if kind not in {"reward", "inventory_full"}:
-                return False
-            session = _session(context)
-            tab = session.pending.tab if session.pending else session.current_tab
-            key = (tab, kind)
-            used = session.popup_closes.get(key, 0)
-            if used >= 6:
-                print(f"[奖励领取] {TAB_LABELS.get(tab, "当前")}页同类弹窗关闭已达6次，不再重复点击。", flush=True)
-                return False
-            target = box_center(argv.box)
-            if target is None:
-                return False
-            session.popup_closes[key] = used + 1
-            if not click_point(context, target):
-                return False
-            label = "奖励弹窗" if kind == "reward" else "仓库堆叠上限提示"
-            print(f"[奖励领取] 检测到{label}，已点击确定按钮中点{target}；返回当前页后核对领取结果。", flush=True)
-            pending = session.pending
-            if pending is not None:
-                pending.response = kind
-                pending.inventory_seen |= kind == "inventory_full"
-                pending.observation = None
-            return True
-        except Exception as error:
-            print(f"[奖励领取] 弹窗处理失败：{error}", flush=True)
-            return False
-
-
-def _home_entry(context, image, session):
-    if (
-        session.current_tab is None
-        or session.home_open_attempts >= HOME_ENTRY_LIMIT
-        or time.monotonic() - session.last_home_open_at < HOME_ENTRY_RETRY_DELAY
-    ):
-        return None
-    return find_match(context, image, HOME_ENTRY_CHECK)
-
-
-@AgentServer.custom_action("DailyTaskRewardsOpenPage")
-class DailyTaskRewardsOpenPage(CustomAction):
-    def run(self, context, argv):
-        try:
-            session = _session(context)
-            controller = context.tasker.controller
-            if not controller.post_screencap().wait().succeeded:
-                print("[奖励领取] 打开任务页前取图失败。", flush=True)
-                return False
-            image = controller.cached_image
-            icon = _home_entry(context, image, session) if image is not None else None
-            if icon is None:
-                # The page may have opened during the native stability wait.
-                return True
-            point = box_center(icon.box)
-            if point is None:
-                return False
-            session.home_open_attempts += 1
-            attempt = session.home_open_attempts
-            session.last_home_open_at = time.monotonic()
-            if session.pending:
-                session.pending.observation = None
-            hold_ms = 0 if attempt == 1 else 120
-            sent = click_point(context, point, hold_ms=hold_ms)
-            gesture = f"按住{hold_ms}毫秒" if hold_ms else "点击"
-            print(
-                f"[奖励领取] 第{attempt}/{HOME_ENTRY_LIMIT}次打开任务页。"
-                f"识别到主页任务图标，{gesture}中心{point}，输入{'已发送' if sent else '失败'}。"
-                f"等待确认任务页，再核对{TAB_LABELS[session.current_tab]}页。",
-                flush=True,
-            )
-            return True
-        except Exception as error:
-            print(f"[奖励领取] 打开任务页失败：{error}", flush=True)
-            return False
-
-
-@AgentServer.custom_recognition("DailyTaskRewardsResponseState")
-class DailyTaskRewardsResponseState(CustomRecognition):
-    def analyze(self, context, argv):
-        mode = None
-        try:
-            mode = param_mode(argv.custom_recognition_param)
-            if mode not in {"pending", "wait", "timeout", "observe", "open", "finished", *TABS}:
-                return _miss("unknown_response_mode")
-            session = _session(context)
-            if mode in TABS:
-                if session.current_tab != mode:
-                    return _miss("different_planned_tab", current_tab=session.current_tab)
-                page = find_match(context, argv.image, "__DailyTaskRewardsVisiblePage")
-                return CustomRecognition.AnalyzeResult(box=page.box if page else None, detail={"current_tab": mode})
-            if mode == "finished":
-                return CustomRecognition.AnalyzeResult(
-                    box=PAGE_BOX if session.current_tab is None and session.pending is None else None,
-                    detail={"visits_completed": session.visit_index},
-                )
-            if mode == "open":
-                icon = _home_entry(context, argv.image, session)
-                return CustomRecognition.AnalyzeResult(
-                    box=icon.box if icon else None, detail={"home_open_attempts": session.home_open_attempts}
-                )
-            pending = session.pending
-            if pending is None:
-                return _miss("no_pending_claim")
-            elapsed = time.monotonic() - pending.issued_at
-            if mode == "observe":
-                evidence = _response_evidence(context, argv.image, session)
-                return CustomRecognition.AnalyzeResult(
-                    box=PAGE_BOX if evidence else None,
-                    detail={"tab": pending.tab, "evidence": evidence, "elapsed": round(elapsed, 1)},
-                )
-            hit = mode == "pending" or (elapsed < RESPONSE_TIMEOUT if mode == "wait" else elapsed >= RESPONSE_TIMEOUT)
-            detail = {"tab": pending.tab, "response": pending.response, "elapsed": round(elapsed, 1)}
-            return CustomRecognition.AnalyzeResult(box=PAGE_BOX if hit else None, detail=detail)
-        except Exception as error:
-            # Missing bookkeeping is not permission to claim again or finish a page.
-            return CustomRecognition.AnalyzeResult(
-                box=(0, 0, 720, 1280) if mode in {"pending", "timeout"} else None,
-                detail={"reason": "claim_response_state_failed", "error": str(error)},
-            )
-
-
-@AgentServer.custom_action("DailyTaskRewardsReconcile")
-class DailyTaskRewardsReconcile(CustomAction):
-    def run(self, context, argv):
-        try:
-            session = _session(context)
-            image = context.tasker.controller.cached_image
-            if image is None:
-                return False
-            evidence = _response_evidence(context, image, session)
-            pending = session.pending
-            if evidence is None or pending is None:
-                return False
-            now = time.monotonic()
-            # Recognition is read-only. Only this explicit action can settle a
-            # request, after two page observations at least 500ms apart.
-            if pending.observation != evidence:
-                pending.observation, pending.observed_at = evidence, now
-                return True
-            if now - pending.observed_at < 0.5:
-                return True
-            kind = evidence[0]
-            if pending.tab == "Daily":
-                session.last_daily_response_confirmed = kind != "unconfirmed_retry"
-                if pending.inventory_seen:
-                    session.inventory_popups += 1
-            labels = {
-                "reward": "奖励弹窗已关闭，并两次确认回到当前页",
-                "inventory_full": "仓库上限提示已关闭，并两次确认回到当前页",
-                "visible_progress": "两次确认列表中已领取条目增加，领取已有实际进展",
-                "page_complete": "两次确认领取按钮不可用且无可领取条目",
-                "unconfirmed_retry": "20秒未确认响应，但两次确认当前页无遮挡；保留已用次数，重新识别剩余奖励，不记为领取成功",
-            }
-            print(f"[奖励领取] {TAB_LABELS[pending.tab]}页：{labels[kind]}。", flush=True)
-            session.pending = None
-            return True
-        except Exception as error:
-            print(f"[奖励领取] 响应核对失败，保留请求账目：{error}", flush=True)
-            return False
-
-
-@AgentServer.custom_recognition("DailyTaskRewardsInventorySkip")
-class DailyTaskRewardsInventorySkip(CustomRecognition):
-    def analyze(self, context, argv):
-        limit = _claim_limit(context, "Daily")
-        if not limit:
-            return self._miss("invalid_claim_limit")
-
-        try:
-            session = _session(context)
-        except KeyError:
-            return self._miss("unavailable_reward_session")
-        evidence = {
-            "attempts": session.attempts.get("Daily", 0),
-            "inventory_popups": session.inventory_popups,
-            "last_response_confirmed": session.last_daily_response_confirmed,
-        }
-        if session.pending:
-            return self._miss("pending_claim_response", evidence)
-        if evidence["attempts"] < limit:
-            return self._miss("remaining_attempts", evidence)
-        if not evidence["inventory_popups"]:
-            return self._miss("no_daily_inventory_limit", evidence)
-        if not evidence["last_response_confirmed"]:
-            return self._miss("unconfirmed_last_response", evidence)
-
-        page = context.get_node_data(DAILY_PAGE_CHECK)
-        if not isinstance(page, dict) or not page or page.get("enabled") is False:
-            return self._miss("unavailable_page_check", evidence)
-        result = context.run_recognition(DAILY_PAGE_CHECK, argv.image)
-        if result is None or not result.hit or result.box is None:
-            return self._miss("daily_page_not_ready", evidence)
-        return CustomRecognition.AnalyzeResult(
-            box=result.box,
-            detail={"status": "partial", "reason": "daily_inventory_limit", "limit": limit, **evidence},
-        )
-
-    @staticmethod
-    def _miss(reason, evidence=None):
-        return CustomRecognition.AnalyzeResult(
-            box=None,
-            detail={"skip": False, "reason": reason, **(evidence or {})},
-        )
