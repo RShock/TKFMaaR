@@ -25,6 +25,7 @@
             "[JumpBack]CommonCloseMainGift",
             "DailyTrainingGoalMetOnMain",
             "DailyTrainingStoppedOnMain",
+            "DailyTrainingReenterOnMain",
             "DailyTrainingOpenFromMain",
             "[JumpBack]CommonEnsureMain"
         ],
@@ -925,6 +926,7 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyTrainingReturnMainFromRoomList",
+            "DailyTrainingReenterOnMain",
             "CommonStopOnMainObserve"
         ],
         "pre_wait_freezes": {
@@ -965,6 +967,7 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyTrainingReturnMainFromRoomList",
+            "DailyTrainingReenterOnMain",
             "CommonStopOnMainObserve"
         ],
         "pre_wait_freezes": {
@@ -1057,7 +1060,8 @@
             "DailyTrainingCloseLimitPrompt",
             "[JumpBack]CommonCloseMainGift",
             "DailyTrainingGoalMetOnMain",
-            "DailyTrainingStoppedOnMain"
+            "DailyTrainingStoppedOnMain",
+            "DailyTrainingReenterOnMain"
         ],
         "timeout": 1500,
         "on_error": [
@@ -1212,47 +1216,94 @@
         "pre_wait_freezes": {
             "time": 300,
             "timeout": 1000,
-            "target": [
-                110,
-                575,
-                500,
-                80
-            ]
+            "target": true
         },
         "next": [
             "DailyTrainingRouter"
         ],
-        "timeout": 5000,
+        "timeout": 6000,
         "max_hit": 3
     },
     "__DailyTrainingStoryPromptText": {
         "recognition": {
-            "type": "OCR",
+            "type": "Or",
             "param": {
-                "roi": [
-                    110,
-                    555,
-                    500,
-                    145
-                ],
-                "expected": [
-                    "随时观看剧情"
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "DailyTraining/StoryPrompt720.png"
+                                ],
+                                "roi": [
+                                    113,
+                                    622,
+                                    260,
+                                    67
+                                ],
+                                "threshold": 0.88
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    110,
+                                    555,
+                                    500,
+                                    145
+                                ],
+                                "expected": [
+                                    "随时观看剧情"
+                                ]
+                            }
+                        }
+                    }
                 ]
             }
         }
     },
     "__DailyTrainingStoryCancel": {
         "recognition": {
-            "type": "OCR",
+            "type": "Or",
             "param": {
-                "roi": [
-                    175,
-                    695,
-                    110,
-                    85
-                ],
-                "expected": [
-                    "取消"
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "DailyTraining/StoryCancel720.png"
+                                ],
+                                "roi": [
+                                    117,
+                                    692,
+                                    226,
+                                    93
+                                ],
+                                "threshold": 0.88
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    175,
+                                    695,
+                                    110,
+                                    85
+                                ],
+                                "expected": [
+                                    "取消"
+                                ]
+                            }
+                        }
+                    }
                 ]
             }
         }
@@ -1280,47 +1331,94 @@
         "pre_wait_freezes": {
             "time": 300,
             "timeout": 1000,
-            "target": [
-                110,
-                575,
-                500,
-                80
-            ]
+            "target": true
         },
         "next": [
             "DailyTrainingRouter"
         ],
-        "timeout": 5000,
+        "timeout": 6000,
         "max_hit": 3
     },
     "__DailyTrainingLimitPromptText": {
         "recognition": {
-            "type": "OCR",
+            "type": "Or",
             "param": {
-                "roi": [
-                    110,
-                    575,
-                    500,
-                    100
-                ],
-                "expected": [
-                    "已达到调教上限"
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "DailyTraining/LimitPrompt720.png"
+                                ],
+                                "roi": [
+                                    110,
+                                    576,
+                                    500,
+                                    73
+                                ],
+                                "threshold": 0.88
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    110,
+                                    575,
+                                    500,
+                                    100
+                                ],
+                                "expected": [
+                                    "已达到调教上限"
+                                ]
+                            }
+                        }
+                    }
                 ]
             }
         }
     },
     "__DailyTrainingLimitConfirm": {
         "recognition": {
-            "type": "OCR",
+            "type": "Or",
             "param": {
-                "roi": [
-                    305,
-                    680,
-                    110,
-                    85
-                ],
-                "expected": [
-                    "确定"
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "DailyTraining/LimitConfirm720.png"
+                                ],
+                                "roi": [
+                                    246,
+                                    680,
+                                    228,
+                                    88
+                                ],
+                                "threshold": 0.88
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    305,
+                                    680,
+                                    110,
+                                    85
+                                ],
+                                "expected": [
+                                    "确定"
+                                ]
+                            }
+                        }
+                    }
                 ]
             }
         }
@@ -1524,9 +1622,10 @@
             "DailyTrainingCloseStoryPrompt",
             "DailyTrainingCloseLimitPrompt",
             "DailyTrainingFinishedReturn",
+            "DailyTrainingFreeModeReached",
             "DailyTrainingStep"
         ],
-        "timeout": 5000,
+        "timeout": 6500,
         "rate_limit": 150
     },
     "DailyTrainingStep": {
@@ -1590,7 +1689,8 @@
             "DailyTrainingOpenGroupCleanup",
             "DailyTrainingReturnMainFromRoomList",
             "DailyTrainingGoalMetOnMain",
-            "DailyTrainingStoppedOnMain"
+            "DailyTrainingStoppedOnMain",
+            "DailyTrainingReenterOnMain"
         ],
         "timeout": 1500,
         "max_hit": 3,
@@ -2252,5 +2352,112 @@
         "focus": {
             "Node.Recognition.Succeeded": "[调教] 分组按钮两次点击后仍处于未选中状态，尝试普通筛选。"
         }
+    },
+    "__DailyTrainingFreeMode": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "DailyTraining/FreeMode720.png"
+                                ],
+                                "roi": [
+                                    261,
+                                    57,
+                                    200,
+                                    63
+                                ],
+                                "threshold": 0.85
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    242,
+                                    63,
+                                    236,
+                                    56
+                                ],
+                                "expected": [
+                                    "自由调教模式"
+                                ]
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "DailyTrainingFreeModeReached": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": [
+                        "__DailyTrainingActive",
+                        "__DailyTrainingDetailTitle",
+                        "__DailyTrainingFreeMode"
+                    ],
+                    "absent": [
+                        "__DailyTrainingPromptTitle"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingFinishRoom",
+                "custom_action_param": {}
+            }
+        },
+        "next": [
+            "DailyTrainingRouter"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0
+    },
+    "__DailyTrainingReenterState": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "reenter"
+                }
+            }
+        }
+    },
+    "DailyTrainingReenterOnMain": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyTrainingReenterState",
+                    "CommonMainReady"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingPrepareNextVisit",
+                "custom_action_param": {}
+            }
+        },
+        "next": [
+            "DailyTrainingOpenFromMain"
+        ],
+        "on_error": [
+            "TkfmTaskFailure"
+        ]
     }
 }

@@ -23,12 +23,25 @@ from maa_ops import android_back, box_center, click_point, find_match
 
 PREFIX = "__DailyTraining"
 CENTERS = (188, 302, 417, 532)
+ENERGY_ROI = (550, 60, 128, 46)
+PROGRESS_ROI = (600, 372, 95, 32)  # White progress line below the gold bonus.
 SCENE_POINT = (75, 450)  # Observed input outside the purchase/energy modal.
 MAX_BATCH = 10
+FINISH_OVERFLOW_LIMIT = 3
 INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
+ROOM_FINISH_WAIT = 4.5
+STORY_FOLLOWUP_WAIT = 2.0
 BONUS_FILTER_WAIT = 3.0
 FALLBACK_LIMIT = 5
+VISIT_HIT_LIMITS = (
+    "OpenFromMain", "OpenBonusFilter", "SetBonusOn", "SetBonusOff", "ScrollToBonus",
+    "ScrollToProgressBottom", "AdvanceProgress", "ApplyNotMax", "ReopenEmptyBonus", "OpenFilter",
+    "CycleProgressFilter", "SwipeFilterToProgress", "EnterNextRoom", "CloseEnergyPrompt", "CloseShortagePopup",
+    "ReturnRoomListFromDetailFallback", "ReturnRoomListFromDetail", "ReturnMainFromRoomList", "SelectCommonTab",
+    "SelectEventTab", "CloseFilterAfterFailure", "CloseStoryPrompt", "CloseLimitPrompt", "FinishedReturn",
+    "OpenGroupFilter", "SelectGroup", "ReopenEmptyGroup", "OpenGroupCleanup", "ReturnFromEmptyFallback",
+)
 TIER_VALUES = {3: (500, 600), 2: (200, 240), 1: (100, 120)}
 NUMBER_TOKEN = re.compile(r"(?<![0-9])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9])")
 PERCENT_TOKEN = re.compile(r"(?<![0-9.])(\d+(?:\.\d{1,2})?)\s*%(?![0-9])")
@@ -41,6 +54,7 @@ class TrainingSession:
     limit: int | None
     tabs: tuple[str, str]
     regular_fallback: bool = True
+    prefer_tier_three: bool = False
     group: int = 0
     group_filter_active: bool = False
     settlement_abandoned: bool = False
@@ -60,7 +74,13 @@ class TrainingSession:
     selection: tuple | None = None
     selection_tries: int = 0
     zero_batches: int = 0
-    room_complete: bool = False
+    finish_probe_until: float = 0.0
+    finish_deadline: float | None = None
+    story_declined: bool = False
+    limit_seen: bool = False
+    reenter: bool = False
+    last_completed_at_confirmed: int | None = None
+    finishing_item_used: bool = False
     read_failures: int = 0
     last_log: str = ""
 
@@ -156,11 +176,12 @@ def _page(context, image):
     return ("common" if common else "event"), int(selected.box[1]) - 950
 
 
-def _read_stock_fallback(context, image, x, shift):
+def _read_stock_fallback(context, image, x, shift, diagnostics):
     # Stock digits are near-white. Bright colored highlights in the same row
     # can look like punctuation, so keep only pixels with a small RGB spread.
     top = 1138 + shift
     if top < 0 or top + 22 > image.shape[0]:
+        diagnostics["crop"] = "超出截图"
         return None
     row = image[top:top + 22, x - 42:x + 46]
     lightness = row.min(axis=2)
@@ -169,11 +190,16 @@ def _read_stock_fallback(context, image, x, shift):
     for cutoff in (175, 195):
         glyphs = ((lightness >= cutoff) & near_white).astype(np.uint8) * 255
         if not glyphs.any() or glyphs[:, 0].any() or glyphs[:, -1].any():
+            diagnostics[cutoff] = "白字为空或触边"
             return None
         padded = np.pad(glyphs, 5)
         view = np.repeat(padded[:, :, None], 3, axis=2)
         result = context.run_recognition_direct("OCR", JOCR(only_rec=True, threshold=0.9), view)
-        if result is None or not result.hit or len(result.filtered_results) != 1:
+        if result is None:
+            diagnostics[cutoff] = "OCR 无结果"
+            return None
+        diagnostics[cutoff] = [(row.text, row.score) for row in result.all_results]
+        if not result.hit or len(result.filtered_results) != 1:
             return None
         text = result.filtered_results[0].text.strip()
         value = _integer(text)
@@ -183,21 +209,31 @@ def _read_stock_fallback(context, image, x, shift):
     return readings[0] if readings[0] == readings[1] else None
 
 
-def _snapshot(context, image, tab, shift):
+def _snapshot(context, image, tab, shift, session: TrainingSession):
+    energy_texts = [text for text, _ in _ocr(context, image, ENERGY_ROI)]
+    progress_texts = [text for text, _ in _ocr(context, image, PROGRESS_ROI)]
     energy_matches = []
-    for text, _ in _ocr(context, image, (555, 60, 140, 46)):
+    for text in energy_texts:
         match = _fraction(text)
-        if match:
+        if match is not None:
             energy_matches.append(match[0])
-    percentages = [_percent(text) for text, _ in _ocr(context, image, (580, 355, 120, 60))]
-    percentages = [value for value in percentages if value is not None]
+    percentages = []
+    for text in progress_texts:
+        if "+" in text or "＋" in text:
+            continue
+        value = _percent(text)
+        if value is not None:
+            percentages.append(value)
     if len(energy_matches) != 1 or len(percentages) != 1:
+        _log(session, f"无法唯一确认点数或进度，点数 OCR {energy_texts!r}，进度 OCR {progress_texts!r}。")
         return None
     rows = _ocr(context, image, (130, 1008 + shift, 450, 162))
     items = []
     for index, x in enumerate(CENTERS):
         data = {"index": index, "value": None, "percent": None, "count": None, "selected": False}
         values, percents, counts = [], [], []
+        stock_ocr = {"整栏文字与位置": [], "解析候选": counts, "两档补读": {}}
+        data["stock_ocr"] = stock_ocr
         for text, box in rows:
             cx, cy = _center(box)
             if abs(cx - x) > 54:
@@ -212,6 +248,7 @@ def _snapshot(context, image, tab, shift):
                 if value is not None and 0 < value <= 100000:
                     values.append(value)
             elif 1122 + shift <= cy <= 1165 + shift and cx >= x + 8:
+                stock_ocr["整栏文字与位置"].append((text, box))
                 value = _integer(normalized)
                 if value is not None:
                     counts.append(value)
@@ -226,11 +263,14 @@ def _snapshot(context, image, tab, shift):
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
         if not data["forbidden"] and data["count"] is None and data["value"] is not None:
-            stock = _read_stock_fallback(context, image, x, shift)
+            stock = _read_stock_fallback(context, image, x, shift, stock_ocr["两档补读"])
             if not counts or stock in counts:
                 data["count"] = stock
         items.append(data)
-    return {"tab": tab, "energy": energy_matches[0], "progress": percentages[0], "items": items, "rows": rows}
+    return {
+        "tab": tab, "energy": energy_matches[0], "progress": percentages[0], "items": items, "rows": rows,
+        "energy_ocr": energy_texts, "progress_ocr": progress_texts,
+    }
 
 
 def _capacity(snapshot, previous=None):
@@ -267,16 +307,44 @@ def _safe_remaining(progress, bounds):
     return max(0, (19999 - 2 * progress) * bounds[0] // 20000 + 1)
 
 
-def _remaining_text(progress, bounds, planned=0):
+def _remaining_range(progress, bounds):
     if progress >= 10000:
-        return "调教完成"
-    low = _safe_remaining(progress, bounds) - planned
+        return 0, 0
     # The lower edge of the displayed percentage gives the largest possible gap.
-    high = min(bounds[1], (20001 - 2 * progress) * bounds[1] // 20000) - planned
-    if high == 0:
+    high = min(bounds[1], (20001 - 2 * progress) * bounds[1] // 20000)
+    return _safe_remaining(progress, bounds), high
+
+
+def _remaining_text(progress, bounds, planned=0):
+    low, high = _remaining_range(progress, bounds)
+    if high <= planned:
         return "调教完成"
+    low, high = max(0, low - planned), high - planned
     points = str(low) if low == high else f"{low}–{high}"
     return f"离调教完成还差{points}点"
+
+
+def _settlement_error(session, snapshot, reason):
+    pending = session.pending
+    tab = "通用" if pending["tab"] == "common" else "活动"
+    message = (
+        f"批次核对失败（{reason}）。第{session.room}房{tab}第{pending['index'] + 1}格，"
+        f"计划{pending['planned']}次，已发送{pending['sent']}次，已等待{time.monotonic() - pending['time']:.2f}秒。"
+        f"批前库存{pending['stock']}、点数{pending['energy']}、进度{pending['progress'] / 100:.2f}%，"
+        f"库存 OCR {pending['stock_ocr']!r}，点数 OCR {pending['energy_ocr']!r}，进度 OCR {pending['progress_ocr']!r}。"
+    )
+    if snapshot is not None:
+        item = snapshot["items"][pending["index"]]
+        after_tab = "通用" if snapshot["tab"] == "common" else "活动"
+        observed = pending["stock"] - item["count"] if item["count"] is not None else "未知"
+        message += (
+            f"批后{after_tab}栏同格加成{item['value']}、库存{item['count']}（差值{observed}）、"
+            f"点数{snapshot['energy']}、进度{snapshot['progress'] / 100:.2f}%，"
+            f"库存 OCR {item['stock_ocr']!r}，点数 OCR {snapshot['energy_ocr']!r}，"
+            f"进度 OCR {snapshot['progress_ocr']!r}。"
+        )
+    _log(session, message)
+    return RuntimeError(reason)
 
 
 def _settle(session, snapshot):
@@ -285,21 +353,25 @@ def _settle(session, snapshot):
     elapsed = time.monotonic() - pending["time"]
     if snapshot["tab"] != pending["tab"] or item["value"] != pending["value"] or item["count"] is None:
         if elapsed >= RESPONSE_TIMEOUT:
-            raise RuntimeError("连点后道具或库存无法确认，保留未结清账目，停止消耗")
+            raise _settlement_error(session, snapshot, "连点后道具或库存无法确认，保留未结清账目，停止消耗")
         return
     consumed = pending["stock"] - item["count"]
     if not 0 <= consumed <= pending["sent"]:
-        raise RuntimeError("库存变化超出本批发送次数，停止消耗")
+        raise _settlement_error(session, snapshot, "库存变化超出本批发送次数，停止消耗")
     observed = snapshot["progress"] - pending["progress"]
     low, high = pending["capacity"]
     gain = consumed * pending["value"] * 10000
     # Two rounded progress observations can differ by one basis point.
-    if gain < (observed - 1) * low or gain > (observed + 1) * high:
+    max_gain = (observed + 1) * high
+    if consumed and pending["finish_overflow"] and snapshot["progress"] >= 10000:
+        # At 100%, the room can clamp the credited gain below the item's value.
+        max_gain += pending["finish_overflow"] * 10000
+    if gain < (observed - 1) * low or gain > max_gain:
         if elapsed >= RESPONSE_TIMEOUT:
-            raise RuntimeError("库存减少与进度增长不一致，保留本批账目，不盲目补点")
+            raise _settlement_error(session, snapshot, "库存减少与进度增长不一致，保留本批账目，不盲目补点")
         return
     if snapshot["energy"] < pending["energy"] - consumed:
-        raise RuntimeError("调教点减少超过已核实道具数，停止消耗")
+        raise _settlement_error(session, snapshot, "调教点减少超过已核实道具数，停止消耗")
     if pending.get("last_count") != consumed:
         pending["last_count"] = consumed
         pending["stable_since"] = time.monotonic()
@@ -310,15 +382,19 @@ def _settle(session, snapshot):
     stable_partial = elapsed >= 0.8 and pending["observations"] >= 2 and time.monotonic() - pending["stable_since"] >= 0.3
     if not complete and not stable_partial:
         if elapsed >= RESPONSE_TIMEOUT:
-            raise RuntimeError("本批响应未能稳定，不再补点")
+            raise _settlement_error(session, snapshot, "本批响应未能稳定，不再补点")
         return
     session.confirmed += consumed
+    if consumed and consumed * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"]):
+        session.finish_probe_until = pending["time"] + ROOM_FINISH_WAIT
+    if consumed and pending["finish_overflow"]:
+        session.finishing_item_used = True
     session.zero_batches = session.zero_batches + 1 if consumed == 0 else 0
     session.pending = None
     _log(
         session,
         f"核对本批：发出{pending['sent']}次，库存{pending['stock']}→{item['count']}，实际使用{consumed}个，"
-        f"进度{pending['progress'] / 100:.2f}%→{snapshot['progress'] / 100:.2f}%；"
+        f"点数{pending['energy']}→{snapshot['energy']}，进度{pending['progress'] / 100:.2f}%→{snapshot['progress'] / 100:.2f}%；"
         f"{_remaining_text(snapshot['progress'], pending['capacity'])}；"
         f"漏点{pending['sent'] - consumed}次，本轮已确认{session.confirmed}次。",
     )
@@ -326,16 +402,61 @@ def _settle(session, snapshot):
         session.stop = "连续三批没有实际消耗，停止补点"
 
 
+def _stop_at_budget(session, energy):
+    if session.limit is not None and session.confirmed >= session.limit:
+        session.goal_met = True
+        session.stop = f"已确认使用{session.confirmed}次，达到本轮{session.limit}次额度"
+    elif energy == 0:
+        session.goal_met = session.mode == "all"
+        session.stop = "调教点已为0，无可继续使用的点数"
+    return bool(session.stop)
+
+
+def _finish_room(session, energy):
+    # Free mode replaces stock with infinity and hides energy. Confirm a last
+    # batch only if every capacity consistent with the pre-batch readings implies
+    # the same number of items to reach the observed hard cap.
+    if session.pending:
+        pending = session.pending
+        low, high = _remaining_range(pending["progress"], pending["capacity"])
+        value = pending["value"]
+        minimum, maximum = (low + value - 1) // value, (high + value - 1) // value
+        if not (1 <= minimum == maximum <= pending["sent"]):
+            session.stop = str(_settlement_error(session, None, "房间完成后隐藏库存，无法唯一确认最后一批消耗"))
+            session.settlement_abandoned = True
+            _log(session, session.stop)
+            return
+        session.confirmed += minimum
+        session.pending = None
+        _log(session, f"房间上限已确认，按批前缺口{low}–{high}分和单个+{value}分唯一核定最后{minimum}次。")
+    if not _stop_at_budget(session, energy):
+        if session.last_completed_at_confirmed == session.confirmed:
+            session.stop = "再次进入已完成的房间且没有新的消耗，停止重进"
+        else:
+            session.last_completed_at_confirmed = session.confirmed
+            session.reenter = True
+    budget = "尚未读取初始点数" if session.limit is None else f"本轮确认{session.confirmed}/{session.limit}次"
+    outcome = "返回主页，重新筛选可调教角色" if session.reenter else session.stop
+    _log(session, f"第{session.room}房已满，{budget}。{outcome}。")
+
+
 def _step(context, image, session):
     page = _page(context, image)
     if page is None:
         return
     tab, shift = page
-    snapshot = _snapshot(context, image, tab, shift)
+    snapshot = _snapshot(context, image, tab, shift, session)
+    if snapshot is not None and snapshot["progress"] >= 10000 and session.finish_deadline is None:
+        session.finish_deadline = time.monotonic() + ROOM_FINISH_WAIT
+        _log(session, "房间进度已达100%，等待结束动画与剧情邀请。")
     if snapshot is None:
         session.read_failures += 1
-        if session.pending and time.monotonic() - session.pending["time"] >= RESPONSE_TIMEOUT:
-            raise RuntimeError("连点后无法读取点数或进度，保留账目并停止")
+        if session.pending:
+            if time.monotonic() - session.pending["time"] >= RESPONSE_TIMEOUT:
+                raise _settlement_error(session, None, "连点后无法读取点数或进度，保留账目并停止")
+            return
+        if time.monotonic() < max(session.finish_probe_until, session.finish_deadline or 0):
+            return
         if session.read_failures >= 6:
             raise RuntimeError("连续六次无法明确读取调教数字，停止消耗")
         return
@@ -343,32 +464,23 @@ def _step(context, image, session):
     if session.pending:
         _settle(session, snapshot)
         return
-    if session.stop:
+    if session.stop or session.reenter:
         return
     if session.limit is None:
         session.limit = snapshot["energy"]
-        _log(
-            session,
-            f"全部点数模式：本轮现有调教点{session.limit}，只处理当前房间，分批核对消耗后继续。",
-        )
-    if session.confirmed >= session.limit:
-        session.goal_met = True
-        session.stop = (
-            f"已确认使用{session.confirmed}次，达到本轮初始{session.limit}点额度，不使用之后新增的点数"
-            if session.mode == "all"
-            else f"已确认使用{session.confirmed}次，达到指定{session.limit}次额度"
-        )
-    elif snapshot["progress"] >= 10000 or session.room_complete:
-        session.goal_met = True
-        session.stop = "当前房间已完成"
-    elif snapshot["energy"] == 0:
-        session.goal_met = session.mode == "all"
-        session.stop = "调教点已为0；不补充能量、不购买道具"
-    if session.stop:
-        _log(
-            session,
-            f"{session.stop}；当前剩余调教点{snapshot['energy']}，房间进度{snapshot['progress'] / 100:.2f}%。",
-        )
+        _log(session, f"全部点数模式：本轮初始调教点{session.limit}，分批核对，跨房间累计消耗。")
+    if session.finish_deadline is not None:
+        if time.monotonic() >= session.finish_deadline:
+            if snapshot["progress"] >= 10000 and not session.story_declined:
+                _finish_room(session, snapshot["energy"])
+            else:
+                session.stop = "剧情邀请后的房间状态无法确认，停止消耗"
+                _log(session, session.stop)
+        return
+    if time.monotonic() < session.finish_probe_until:
+        return
+    if _stop_at_budget(session, snapshot["energy"]):
+        _log(session, f"{session.stop}；当前剩余调教点{snapshot['energy']}，房间进度{snapshot['progress'] / 100:.2f}%。")
         return
     preferred = next((name for name in session.tabs if name not in session.empty_tabs), None)
     if preferred is None:
@@ -430,8 +542,12 @@ def _step(context, image, session):
         if result:
             _click(context, _center(result.box))
         return
-    remaining = _safe_remaining(snapshot["progress"], bounds) if bounds is not None else 0
+    remaining, max_remaining = _remaining_range(snapshot["progress"], bounds) if bounds is not None else (0, 0)
     eligible = [item for item in stocked if item["value"] <= remaining]
+    if not eligible and not session.finishing_item_used:
+        # A single finishing item may fit exactly within the rounded display's uncertainty.
+        finish_limit = min(max_remaining, remaining + FINISH_OVERFLOW_LIMIT)
+        eligible = [item for item in stocked if remaining < item["value"] <= finish_limit]
     if not eligible:
         session.empty_tabs.add(tab)
         if session.item_tier == 3 and stocked:
@@ -455,7 +571,9 @@ def _step(context, image, session):
         _click(context, (CENTERS[item["index"]], 1120 + shift))
         return
     session.selection_tries = 0
-    count = min(MAX_BATCH, session.limit - session.confirmed, snapshot["energy"], item["count"], remaining // item["value"])
+    finish_overflow = max(0, item["value"] - remaining)
+    room_count = 1 if finish_overflow else remaining // item["value"]
+    count = min(MAX_BATCH, session.limit - session.confirmed, snapshot["energy"], item["count"], room_count)
     # A stable, reconciled partial batch can be retried for the remaining quota.
     max_issued = 3 * session.limit if session.mode == "fallback" else 3 * session.limit + 30
     count = min(count, max_issued - session.issued) if session.mode == "fallback" else count
@@ -466,12 +584,19 @@ def _step(context, image, session):
     pending = {
         "tab": tab, "index": item["index"], "value": item["value"], "stock": item["count"],
         "energy": snapshot["energy"], "progress": snapshot["progress"], "capacity": bounds,
-        "time": time.monotonic(), "sent": 0,
+        "time": time.monotonic(), "sent": 0, "planned": count, "finish_overflow": finish_overflow,
+        "stock_ocr": item["stock_ocr"], "energy_ocr": snapshot["energy_ocr"], "progress_ocr": snapshot["progress_ocr"],
     }
     session.pending = pending
     gain = count * item["value"]
     item_label = f"{'通用' if tab == 'common' else '活动'}第{item['index'] + 1}格道具"
     after = _remaining_text(snapshot["progress"], bounds, gain)
+    if finish_overflow:
+        _log(
+            session,
+            f"收尾缺口估计{remaining}–{max_remaining}点，道具+{item['value']}点。"
+            f"按百分比舍入容差放行1次，最多溢出{finish_overflow}点，点击后核对实际消耗和进度。",
+        )
     _log(
         session,
         f"第{session.room}房计划用{count}个{item_label}（单个+{item['value']}，合计+{gain}点）。"
@@ -528,6 +653,7 @@ class DailyTrainingInitialize(CustomAction):
             session = TrainingSession(
                 group=group,
                 regular_fallback=fallback.get("attach", {}).get("regular") is not False,
+                prefer_tier_three=prefer_tier_three,
                 mode="all" if all_points else "count", limit=limit,
                 tabs=("common", "event") if common_first else ("event", "common"),
                 item_tier=3 if prefer_tier_three else None,
@@ -536,7 +662,7 @@ class DailyTrainingInitialize(CustomAction):
             goal = "全部点数（按首次读取的现有点数确定额度）" if all_points else f"指定{limit}次"
             _log(
                 session,
-                f"本轮目标：{goal}；只处理当前房间。按画面计算安全连点批次，核对实际消耗后补漏点；"
+                f"本轮目标：{goal}；跨房间累计。按画面计算安全连点批次，核对实际消耗后补漏点；"
                 "禁用桃子与高价值道具，禁止购买及补充能量。"
                 + ("优先使用500／600分三级道具，耗尽后改用200／240分二级道具。" if prefer_tier_three else ""),
             )
@@ -555,7 +681,7 @@ class DailyTrainingState(CustomRecognition):
             stopped = bool(session.stop) and (session.pending is None or session.settlement_abandoned)
             queue_can_continue = session.goal_met or session.mode == "fallback"
             if mode == "finished":
-                hit = stopped
+                hit = stopped or session.reenter
             elif mode == "goal_met":
                 hit = stopped and queue_can_continue
             elif mode == "incomplete":
@@ -563,11 +689,13 @@ class DailyTrainingState(CustomRecognition):
             elif mode == "fallback":
                 hit = session.mode == "fallback"
             elif mode == "clear_group":
-                hit = stopped and session.group_filter_active
+                hit = (stopped or session.reenter) and session.group_filter_active
+            elif mode == "reenter":
+                hit = session.reenter
             elif mode == "uncertain":
                 hit = bool(session.stop) and session.pending is not None
             elif mode == "active":
-                hit = not stopped
+                hit = not stopped and not session.reenter
             else:
                 hit = False
             return CustomRecognition.AnalyzeResult(
@@ -613,7 +741,16 @@ class DailyTrainingEnterRoom(CustomAction):
             session.empty_tabs.clear()
             session.selection = None
             session.selection_tries = 0
-            session.room_complete = False
+            session.finish_probe_until = 0.0
+            session.finish_deadline = None
+            session.story_declined = False
+            session.limit_seen = False
+            session.item_tier = 1 if session.mode == "fallback" else (3 if session.prefer_tier_three else None)
+            session.tier_has_stock_that_would_overflow = False
+            session.item_read_failures = 0
+            session.read_failures = 0
+            session.zero_batches = 0
+            session.finishing_item_used = False
             _click(context, (360, min(570, y + 65)))
             return True
         except Exception as error:
@@ -731,8 +868,12 @@ class DailyTrainingClosePrompt(CustomAction):
                         return False
                 _log(session, f"检测到{session.stop}，仅关闭弹窗；不购买、不补充能量。")
             elif kind in {"story", "limit"}:
-                session.room_complete = session.room_complete or kind == "limit"
                 _click(context, _center(argv.box))
+                if kind == "story" and not session.story_declined:
+                    session.story_declined = True
+                    session.finish_deadline = time.monotonic() + STORY_FOLLOWUP_WAIT
+                elif kind == "limit":
+                    session.limit_seen = True
                 _log(session, "检测到剧情邀请，选择取消，复查房间状态。" if kind == "story" else "检测到已达到调教上限，关闭提示，复查本批消耗。")
             else:
                 return False
@@ -740,3 +881,37 @@ class DailyTrainingClosePrompt(CustomAction):
         except Exception as error:
             print(f"[调教] 弹窗处理失败：{error}", flush=True)
             return False
+
+
+@AgentServer.custom_action("DailyTrainingFinishRoom")
+class DailyTrainingFinishRoom(CustomAction):
+    def run(self, context, argv):
+        session = _session(context)
+        if session.limit_seen:
+            _finish_room(session, None)
+        elif session.finish_deadline is None:
+            session.finish_deadline = time.monotonic() + ROOM_FINISH_WAIT
+        elif time.monotonic() >= session.finish_deadline:
+            _finish_room(session, None)
+        return True
+
+
+@AgentServer.custom_action("DailyTrainingPrepareNextVisit")
+class DailyTrainingPrepareNextVisit(CustomAction):
+    def run(self, context, argv):
+        session = _session(context)
+        if not session.reenter or session.pending or session.stop:
+            return False
+        for suffix in VISIT_HIT_LIMITS:
+            node = "DailyTraining" + suffix
+            if context.get_hit_count(node) > 0 and not context.clear_hit_count(node):
+                return False
+        session.reenter = False
+        session.finish_probe_until = 0.0
+        session.finish_deadline = None
+        session.story_declined = False
+        session.limit_seen = False
+        session.group_filter_active = False
+        session.bonus_filter_clicked_at = None
+        session.bonus_label_seen = False
+        return True
