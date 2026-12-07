@@ -50,11 +50,11 @@
             "[JumpBack]TkfmRecoveryReturnTitleObserved",
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
+            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
             "GameCloseGift",
-            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseEventSignIn",
             "[JumpBack]GameCloseSignIn",
             "[JumpBack]GameTapTitleScreen",
@@ -98,7 +98,7 @@
             "timeout": 1500
         }
     },
-    "GameLoginReconnect": {
+    "__GameLoginReconnectTarget": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -113,6 +113,12 @@
                     100
                 ]
             }
+        }
+    },
+    "GameLoginReconnect": {
+        "recognition": {
+            "type": "And",
+            "param": { "all_of": ["__GameLoginReconnectTarget"] }
         },
         "action": {
             "type": "Click",
@@ -133,19 +139,8 @@
     },
     "GameLoginReconnectExhausted": {
         "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "GameLogin/Reconnect720.png"
-                ],
-                "threshold": 0.96,
-                "roi": [
-                    235,
-                    675,
-                    250,
-                    100
-                ]
-            }
+            "type": "And",
+            "param": { "all_of": ["__GameLoginReconnectTarget"] }
         },
         "action": {
             "type": "DoNothing"
@@ -269,51 +264,104 @@
             "Node.Action.Starting": "检测到活动签到页的“结束时间”四字，点击文字中心，继续识别启动页面。"
         }
     },
-    "GameCloseAnnouncement": {
+    "__GameAnnouncementCloseButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "GameLogin/AnnouncementClose720.png",
+                    "GameLogin/StartupAnnouncementClose720.png"
+                ],
+                "roi": [
+                    310,
+                    1115,
+                    100,
+                    135
+                ],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__GameAnnouncementHeaderImage": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "GameLogin/AnnouncementTitle720.png",
+                    "GameLogin/StartupAnnouncementTitle720.png"
+                ],
+                "roi": [
+                    250,
+                    115,
+                    220,
+                    110
+                ],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__GameAnnouncementHeaderText": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "roi": [
                     100,
-                    150,
+                    115,
                     520,
-                    120
+                    155
                 ],
                 "threshold": 0.3,
                 "expected": [
                     "王城公布栏",
-                    "活动公告",
-                    "最新公告",
                     "王城公佈欄",
+                    "王城公布欄",
+                    "活动公告",
                     "活動公告",
+                    "最新公告",
                     "最新佈告"
                 ]
             }
+        }
+    },
+    "__GameAnnouncementHeader": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "__GameAnnouncementHeaderImage",
+                    "__GameAnnouncementHeaderText"
+                ]
+            }
+        }
+    },
+    "GameCloseAnnouncement": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__GameAnnouncementCloseButton",
+                    "__GameAnnouncementHeader"
+                ],
+                "box_index": 0
+            }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    360,
-                    1155
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {}
             }
         },
         "max_hit": 3,
         "post_delay": 800,
         "pre_wait_freezes": {
             "time": 300,
-            "target": [
-                275,
-                1125,
-                170,
-                65
-            ],
+            "target": true,
             "timeout": 1500
         },
         "focus": {
-            "Node.Action.Starting": "检测到王城公布栏等公告标题，点击屏幕下方空白处关闭。",
-            "Node.Action.Succeeded": "已点击公告下方空白处，继续识别公告、广告或主页。"
+            "Node.Action.Starting": "已确认王城公布栏，点击底部叉号中心。",
+            "Node.Action.Succeeded": "已点击公告关闭按钮，继续识别当前页面。"
         }
     },
     "GameCloseSignIn": {
@@ -491,6 +539,35 @@
             "Node.Action.Succeeded": "启动游戏：识别到启动动画的 SKIP，已点击按钮中心，继续识别画面。"
         }
     },
+    "GameLoginCheckExistingStartup": {
+        "next": [
+            "GameLoginExistingStartupAnnouncement",
+            "[JumpBack]TkfmRecoveryMemberLoginObserved",
+            "TkfmRecoveryLoginObserved",
+            "[JumpBack]TkfmRecoveryWaitLoading",
+            "__TkfmRecoveryAnyScreen"
+        ]
+    },
+    "GameLoginExistingStartupAnnouncement": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "GameCloseAnnouncement"
+                ]
+            }
+        },
+        "next": [
+            "TkfmRecoveryResumeLogin"
+        ],
+        "on_error": [
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1000,
+        "focus": {
+            "Node.Action.Starting": "启动游戏：发现王城公布栏遮挡，接管登录并关闭公告。"
+        }
+    },
     "GameLoginEnsureReady": {
         "next": [
             "GameLoginExistingDispatch"
@@ -515,10 +592,10 @@
             "[JumpBack]TkfmRecoveryReturnTitleObserved",
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
+            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
-            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginBackFallback",
             "GameLoginExistingGiftFallback",
@@ -615,10 +692,10 @@
             "[JumpBack]TkfmRecoverySessionExpiredPriority",
             "[JumpBack]GameLoginReconnect",
             "GameLoginReconnectExhausted",
+            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]TkfmRecoveryReturnMap",
-            "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginBackFallback",
             "GameLoginExistingGiftFallback",

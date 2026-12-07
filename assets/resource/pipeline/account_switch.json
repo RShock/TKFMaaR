@@ -14,24 +14,20 @@
         "timeout": 10000,
         "rate_limit": 350,
         "next": [
-            "[JumpBack]TkfmRecoveryWaitLoading",
+            "[JumpBack]AccountSwitchConfirmRollover",
+            "TkfmRecoverySessionStillBlocked",
             "AccountSwitchBlankForm",
             "[JumpBack]AccountSwitchChooseMember",
             "[JumpBack]AccountSwitchConfirmSignOut",
             "[JumpBack]AccountSwitchConfirmTitle",
             "[JumpBack]AccountSwitchOpenSignOut",
             "[JumpBack]AccountSwitchOpenProviders",
-            "[JumpBack]AccountSwitchConfirmRollover",
             "[JumpBack]AccountSwitchReturnTitle",
             "[JumpBack]AccountSwitchOtherTab",
             "[JumpBack]AccountSwitchOpenSettings",
             "[JumpBack]AccountSwitchOpenMenu",
-            "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]GameWaitResourceCheck",
-            "[JumpBack]TkfmRecoveryAdvertisement",
-            "[JumpBack]GameCloseAnnouncement",
-            "[JumpBack]GameCloseEventSignIn",
-            "[JumpBack]TkfmRecoverySignIn"
+            "[JumpBack]GameSkipStartupAnimation"
         ],
         "on_error": [
             "AccountSwitchNavigationMiss"
@@ -81,6 +77,39 @@
         ],
         "timeout": 15000,
         "rate_limit": 350
+    },
+    "AccountSwitchRecoverFilledForm": {
+        "next": [
+            "AccountSwitchBlankForm",
+            "[JumpBack]AccountSwitchChooseMember",
+            "[JumpBack]AccountSwitchOpenProviders",
+            "[JumpBack]AccountSwitchBackFromFilledForm"
+        ],
+        "timeout": 10000,
+        "rate_limit": 350
+    },
+    "AccountSwitchBackFromFilledForm": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["AccountSwitchFormReady"],
+                    "absent": ["AccountSwitchBlankForm"]
+                }
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": { "key": [4] }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [274, 350, 256, 90],
+            "timeout": 1500
+        },
+        "post_delay": 1000,
+        "max_hit": 2
     },
     "AccountSwitchBlankForm": {
         "recognition": {
@@ -660,15 +689,10 @@
         "timeout": 10000,
         "rate_limit": 400,
         "next": [
-            "[JumpBack]TkfmRecoveryWaitLoading",
             "[JumpBack]AccountSwitchConfirmRollover",
-            "[JumpBack]GameLoginReconnect",
-            "[JumpBack]GameSkipStartupAnimation",
+            "TkfmRecoverySessionStillBlocked",
             "[JumpBack]GameWaitResourceCheck",
-            "[JumpBack]GameCloseGift",
-            "[JumpBack]GameCloseAnnouncement",
-            "[JumpBack]GameCloseEventSignIn",
-            "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]AccountSwitchAuthenticatedTitle",
             "GameMainReady"
         ]

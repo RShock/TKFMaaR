@@ -244,12 +244,19 @@
                     "(?:连线|連線|连接|連接|登入|登录|登錄).*(?:失败|失敗|异常|異常|错误|錯誤|逾时|逾時|超时|超時)",
                     "(?:重新|回到|返回).*(?:登入|登录|登錄|标题|標題)",
                     "(?:网络|網路|網絡).*(?:不稳|不穩|异常|異常|断|斷|错误|錯誤)",
+                    "重新(?:连线|連線|连接|連接)(?:到)?(?:网络|網路|網絡)",
                     "重新(?:启动|啟動|啓動)(?:游戏|遊戲)"
                 ]
             }
         }
     },
     "TkfmRecoverySessionExpiredTarget": {
+        "recognition": {
+            "type": "Or",
+            "param": { "any_of": ["__TkfmRecoverySessionExpiredConfirmTarget", "__GameLoginReconnectTarget"] }
+        }
+    },
+    "__TkfmRecoverySessionExpiredConfirmTarget": {
         "recognition": {
             "type": "And",
             "param": {
@@ -264,13 +271,8 @@
     },
     "TkfmRecoverySessionExpiredPriority": {
         "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TkfmRecoveryPopup",
-                "custom_recognition_param": {
-                    "target": "TkfmRecoverySessionExpiredTarget"
-                }
-            }
+            "type": "And",
+            "param": { "all_of": ["TkfmRecoverySessionExpiredTarget"] }
         },
         "next": [
             "TkfmRecoverySessionExpired"
@@ -282,19 +284,14 @@
     },
     "TkfmRecoverySessionExpired": {
         "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TkfmRecoveryPopup",
-                "custom_recognition_param": {
-                    "target": "TkfmRecoverySessionExpiredTarget"
-                }
-            }
+            "type": "And",
+            "param": { "all_of": ["TkfmRecoverySessionExpiredTarget"] }
         },
         "action": {
             "type": "Custom",
             "param": {
                 "custom_action": "TkfmRunWithRecovery",
-                "custom_action_param": {"mode": "resume_login"}
+                "custom_action_param": {"mode": "resume_session"}
             }
         },
         "pre_wait_freezes": {
@@ -304,13 +301,23 @@
         },
         "post_delay": 800,
         "timeout": 1000,
-        "max_hit": 2,
         "next": [],
         "on_error": [
             "TkfmTaskFailure"
         ],
         "focus": {
             "Node.Action.Starting": "异常恢复：网络／服务器／跨日提示已确认，接管登录，点击确定后处理开始页；保留业务账目，不强制结束游戏进程。"
+        }
+    },
+    "TkfmRecoverySessionStillBlocked": {
+        "recognition": {
+            "type": "And",
+            "param": { "all_of": ["TkfmRecoverySessionExpiredTarget"] }
+        },
+        "next": ["TkfmTaskFailure"],
+        "timeout": 1,
+        "focus": {
+            "Node.Action.Starting": "异常恢复：重新连线提示仍在，结束本次登录接管。"
         }
     },
     "TkfmRecoveryAnnouncementObserved": {
@@ -431,22 +438,15 @@
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    360,
-                    1155
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {}
             }
         },
         "pre_wait_freezes": {
             "time": 300,
-            "target": [
-                275,
-                1125,
-                170,
-                65
-            ],
+            "target": true,
             "timeout": 1500
         },
         "post_delay": 800,
@@ -456,7 +456,7 @@
             "TkfmRecoveryAnnouncement"
         ],
         "focus": {
-            "Node.Action.Starting": "异常恢复：检测到王城公布栏等公告标题，点击屏幕下方空白处关闭，再继续识别登录页面（共享最多两次恢复）。"
+            "Node.Action.Starting": "异常恢复：已确认王城公布栏，点击底部叉号中心，再继续识别登录页面（共享最多两次恢复）。"
         }
     },
     "TkfmRecoveryEventSignIn": {
@@ -638,22 +638,10 @@
     },
     "TkfmRecoveryAnnouncementClosed": {
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    100,
-                    150,
-                    520,
-                    120
-                ],
-                "threshold": 0.3,
-                "expected": [
-                    "王城公布栏",
-                    "活动公告",
-                    "最新公告",
-                    "王城公佈欄",
-                    "活動公告",
-                    "最新佈告"
+                "all_of": [
+                    "GameCloseAnnouncement"
                 ]
             }
         },
@@ -868,7 +856,8 @@
                 "any_of": [
                     "TkfmRecoverySessionExpiredTarget",
                     "TkfmRecoveryExitGameTarget",
-                    "__GameTitleScreenTarget"
+                    "__GameTitleScreenTarget",
+                    "GameWaitResourceCheck"
                 ]
             }
         }
@@ -915,7 +904,10 @@
         "on_error": [
             "TkfmTaskFailure"
         ],
-        "timeout": 1000
+        "timeout": 1000,
+        "focus": {
+            "Node.Action.Starting": "异常恢复：识别到开始页、资源读取或登录提示，接管当前登录流程。"
+        }
     },
     "TkfmRecoveryResumeLogin": {
         "recognition": {
@@ -969,16 +961,16 @@
         "next": [
             "TkfmRecoveryLoginExpired",
             "[JumpBack]TkfmRecoveryLoginWaitLoading",
+            "TkfmRecoveryLoginNetworkConfirm",
+            "TkfmRecoverySessionStillBlocked",
             "TkfmRecoveryMemberLogin",
             "TkfmRecoveryMemberLoginTarget",
             "TkfmRecoveryWebPageUnavailablePriority",
             "TkfmRecoveryLoginCancelExit",
-            "TkfmRecoveryLoginNetworkConfirm",
-            "GameLoginReconnect",
+            "TkfmRecoveryLoginAnnouncement",
             "GameSkipStartupAnimation",
             "GameWaitResourceCheck",
             "TkfmRecoveryLoginAdvertisement",
-            "TkfmRecoveryLoginAnnouncement",
             "TkfmRecoveryLoginEventSignIn",
             "TkfmRecoveryLoginMonthlyCard",
             "TkfmRecoveryLoginTapTitle",
@@ -1202,22 +1194,15 @@
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    360,
-                    1155
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {}
             }
         },
         "pre_wait_freezes": {
             "time": 300,
-            "target": [
-                275,
-                1125,
-                170,
-                65
-            ],
+            "target": true,
             "timeout": 1500
         },
         "post_delay": 800,
@@ -1229,7 +1214,7 @@
         ],
         "max_hit": 3,
         "focus": {
-            "Node.Action.Starting": "异常恢复：已确认公告标题，点击下方空白处，继续登录。"
+            "Node.Action.Starting": "异常恢复：已确认王城公布栏，点击底部叉号中心，继续登录。"
         }
     },
     "TkfmRecoveryLoginEventSignIn": {

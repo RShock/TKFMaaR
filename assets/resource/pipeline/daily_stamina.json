@@ -33,7 +33,6 @@
                     "label": "消耗体力",
                     "initialize": "DailyAffairsInitialize",
                     "home_retry_prefix": "DailyStaminaRouteActivity",
-                    "account_home_retry": true,
                     "non_retryable_hit": "DailyStaminaStageNotFoundGiveUp",
                     "non_retryable_reason": "未找到所选活动或关卡，请检查体力消耗关卡。"
                 }

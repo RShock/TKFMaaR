@@ -97,6 +97,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.ActiveAccount",
                 (Func<MaaProcessor, string>)(processor =>
                     CurrentAccounts.TryGetValue(processor.InstanceId, out var account) ? account.Id : null));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SessionRecoveryFailed",
+                (Action<MaaProcessor>)MarkSessionRecoveryFailed);
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.HasGlobalFault",
+                (Func<MaaProcessor, bool, bool, bool>)HasGlobalFault);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.CanRecoverMemberLogin",
                 (Func<MaaProcessor, bool>)CanRecoverMemberLogin);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.IsSelected",
@@ -312,16 +316,18 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 var login = processor.MaaTasker.AppendTask("AccountSwitchAuthenticate", "{}");
                 var status = await Task.Run(() => login.Wait(), token);
                 token.ThrowIfCancellationRequested();
+                if (GlobalFaults.TryRemove(processor.InstanceId, out var loginFault))
+                {
+                    failed = true;
+                    accountFailed = true;
+                    globalFailure = true;
+                    processor.AddLog(label + "遇到全局故障，队列停止：" + loginFault, "OrangeRed");
+                    break;
+                }
                 if (status != MaaJobStatus.Succeeded)
                 {
                     failed = true;
                     accountFailed = true;
-                    if (GlobalFaults.TryRemove(processor.InstanceId, out var loginFault))
-                    {
-                        globalFailure = true;
-                        processor.AddLog(label + "遇到全局设备故障，队列停止：" + loginFault, "OrangeRed");
-                        break;
-                    }
                     processor.AddLog(label + "未确认登录，跳过此账号的日常。", "OrangeRed");
                     continue;
                 }
@@ -345,15 +351,17 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                     try { result = await accountTask.Run(token); }
                     finally { release?.Invoke(); }
                     token.ThrowIfCancellationRequested();
+                    if (GlobalFaults.TryRemove(processor.InstanceId, out var dailyFault))
+                    {
+                        failed = true;
+                        accountFailed = true;
+                        globalFailure = true;
+                        processor.AddLog(label + "日常执行遇到全局故障，队列停止：" + dailyFault, "OrangeRed");
+                        break;
+                    }
                     if (result.Status == MFATask.MFATaskStatus.SUCCEEDED) continue;
                     failed = true;
                     accountFailed = true;
-                    if (GlobalFaults.TryRemove(processor.InstanceId, out var dailyFault))
-                    {
-                        globalFailure = true;
-                        processor.AddLog(label + "日常执行遇到全局设备故障，队列停止：" + dailyFault, "OrangeRed");
-                        break;
-                    }
                     if (result.ContinueQueue) continue;
                     processor.AddLog(label + (i + 1 < profiles.Length
                         ? "的日常失败，开始处理下一账号。" : "的日常失败。"), "OrangeRed");
@@ -376,7 +384,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 if (GlobalFaults.TryRemove(processor.InstanceId, out var fault))
                 {
                     globalFailure = true;
-                    processor.AddLog(label + "执行遇到全局设备故障，队列停止：" + fault, "OrangeRed");
+                    processor.AddLog(label + "执行遇到全局故障，队列停止：" + fault, "OrangeRed");
                     break;
                 }
                 processor.AddLog(label + "执行中断。", "OrangeRed");
@@ -391,7 +399,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             }
         }
         token.ThrowIfCancellationRequested();
-        if (globalFailure) processor.AddLog("[切换账号] 全局设备故障，未继续尝试剩余账号。", "OrangeRed");
+        if (globalFailure) processor.AddLog("[切换账号] 全局故障，未继续尝试剩余账号。", "OrangeRed");
         else if (failed) processor.AddLog("[切换账号] 所有轮次已处理，部分轮次失败。", "OrangeRed");
         else processor.AddLog("[切换账号] 所有轮次已完成。", changeColor: false);
         return failed || globalFailure ? MaaJobStatus.Failed : MaaJobStatus.Succeeded;
@@ -406,26 +414,89 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static bool Authenticate(IMaaContext context, MaaProcessor processor)
     {
         if (!CurrentAccounts.TryGetValue(processor.InstanceId, out var profile)) return false;
-        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
-        string current = Foreground(processor, token);
-        // Reuse an already visible blank login form or provider page. A failed previous login may
-        // leave populated fields, so that case falls through to one clean game restart.
-        bool navigate = current == UnityActivity
-            ? RunTo(context, processor, "AccountSwitchNavigate", "AccountSwitchBlankForm")
-            : current == WebLoginActivity
-                && RunTo(context, processor, "AccountSwitchRecoverForm", "AccountSwitchBlankForm");
-        if (!navigate && !Cancelled(context, processor))
+        bool restartNavigation = RestartAllowed(processor);
+        if (!ReachBlankForm(context, processor, launchIfNeeded: true))
         {
-            processor.AddLog("[切换账号] 当前路线未到登录页，结束并重新启动工口服一次。", changeColor: false);
-            navigate = RunTo(context, processor, "AccountSwitchRestart", "AccountSwitchBlankForm");
-            if (!navigate && !Cancelled(context, processor))
+            if (CannotRecover(context, processor)) return false;
+            bool recovered = RecoverAccountForm(context, processor, "进入会员登录页", restartNavigation);
+            if (CannotRecover(context, processor)) return false;
+            if (!recovered)
             {
-                string afterRestart = Foreground(processor, token);
-                if (afterRestart != UnityActivity && afterRestart != WebLoginActivity)
-                    throw new AccountGlobalFaultException("工口服未能启动或启动后立即退出");
+                processor.AddLog("[切换账号] 恢复未确认登录表单，重新识别并尝试当前步骤一次。", changeColor: false);
+                if (!ReachBlankForm(context, processor)) return false;
             }
         }
-        return navigate && CompleteMemberLogin(context, processor, profile);
+
+        // Form navigation and login submission are separate steps. Only reaching the
+        // blank form or the unobstructed home page advances the corresponding step.
+        bool restartLogin = RestartAllowed(processor);
+        if (CompleteMemberLogin(context, processor, profile, resetPopupBudget: true)) return true;
+        if (CannotRecover(context, processor)) return false;
+        bool blankForm = RecoverAccountForm(context, processor, "会员登录并进入主页", restartLogin);
+        if (CannotRecover(context, processor)) return false;
+        processor.AddLog("[切换账号] 重新尝试当前账号登录一次。", changeColor: false);
+        return (blankForm || ReachBlankForm(context, processor))
+            && CompleteMemberLogin(context, processor, profile, resetPopupBudget: true);
+    }
+
+    private static bool RestartAllowed(MaaProcessor processor) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.RestartAllowed") as Func<MaaProcessor, bool>)
+            ?.Invoke(processor) ?? processor.InstanceConfiguration.GetValue("TkfmRestartFailedStep", true);
+
+    private static bool CannotRecover(IMaaContext context, MaaProcessor processor) =>
+        Cancelled(context, processor) || GlobalFaults.ContainsKey(processor.InstanceId);
+
+    private static bool ReachBlankForm(IMaaContext context, MaaProcessor processor, bool launchIfNeeded = false)
+    {
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        string current = Foreground(processor, token);
+        if (current == UnityActivity)
+            return RunTo(context, processor, "AccountSwitchNavigate", "AccountSwitchBlankForm", resetPopupBudget: true);
+        if (current == WebLoginActivity)
+            return RunTo(context, processor, "AccountSwitchRecoverForm", "AccountSwitchBlankForm", resetPopupBudget: true);
+        return launchIfNeeded && LaunchToBlankForm(context, processor, "AccountSwitchLaunch");
+    }
+
+    private static bool RecoverAccountForm(IMaaContext context, MaaProcessor processor, string step, bool restartAllowed)
+    {
+        processor.AddLog("[切换账号] " + step + (restartAllowed
+            ? "失败，重启工口服恢复当前步骤（仅一次）。" : "失败，按当前画面进行普通恢复。"), changeColor: false);
+        if (restartAllowed) return LaunchToBlankForm(context, processor, "AccountSwitchRestart");
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        if (Foreground(processor, token) == WebLoginActivity
+            && RunTo(context, processor, "AccountSwitchRecoverFilledForm", "AccountSwitchBlankForm", resetPopupBudget: true)) return true;
+        return !CannotRecover(context, processor) && ReachBlankForm(context, processor);
+    }
+
+    private static bool LaunchToBlankForm(IMaaContext context, MaaProcessor processor, string entry)
+    {
+        bool ready = RunTo(context, processor, entry, "AccountSwitchBlankForm", resetPopupBudget: true);
+        if (!ready && !CannotRecover(context, processor)) HasGlobalFault(processor, probeDevice: true, requireGame: true);
+        return ready;
+    }
+
+    private static void MarkSessionRecoveryFailed(MaaProcessor processor)
+    {
+        if (CurrentAccounts.ContainsKey(processor.InstanceId))
+            GlobalFaults.TryAdd(processor.InstanceId, "游戏要求重新连线，但未能恢复当前账号的会话");
+    }
+
+    private static bool HasGlobalFault(MaaProcessor processor, bool probeDevice, bool requireGame)
+    {
+        if (GlobalFaults.ContainsKey(processor.InstanceId)) return true;
+        if (!probeDevice) return false;
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        try
+        {
+            string foreground = Foreground(processor, token);
+            if (requireGame && foreground != UnityActivity && foreground != WebLoginActivity)
+                GlobalFaults[processor.InstanceId] = "工口服未能启动或启动后立即退出";
+        }
+        catch (AccountGlobalFaultException ex)
+        {
+            GlobalFaults[processor.InstanceId] = ex.Message;
+        }
+        return GlobalFaults.ContainsKey(processor.InstanceId);
     }
 
     private static AccountProfile RecoveryProfile(MaaProcessor processor)
@@ -450,7 +521,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         processor.AddLog(CurrentAccounts.ContainsKey(processor.InstanceId)
             ? "[异常恢复] 检测到工口会员登录页，重新登录本轮账号。"
             : "[异常恢复] 检测到工口会员登录页，使用账号列表首项。", changeColor: false);
-        if (!RunTo(context, processor, "AccountSwitchRecoverForm", "AccountSwitchBlankForm"))
+        string entry = CurrentAccounts.ContainsKey(processor.InstanceId)
+            ? "AccountSwitchRecoverFilledForm" : "AccountSwitchRecoverForm";
+        if (!RunTo(context, processor, entry, "AccountSwitchBlankForm"))
         {
             processor.AddLog("[异常恢复] 未确认空白会员登录表单。", "OrangeRed");
             return false;
@@ -458,12 +531,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return CompleteMemberLogin(context, processor, profile);
     }
 
-    private static bool CompleteMemberLogin(IMaaContext context, MaaProcessor processor, AccountProfile profile)
-    {
-        return CompleteMemberLoginCore(context, processor, profile);
-    }
-
-    private static bool CompleteMemberLoginCore(IMaaContext context, MaaProcessor processor, AccountProfile profile)
+    private static bool CompleteMemberLogin(IMaaContext context, MaaProcessor processor, AccountProfile profile,
+        bool resetPopupBudget = false)
     {
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         if (Cancelled(context, processor) || Foreground(processor, token) != WebLoginActivity) return false;
@@ -510,7 +579,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             while (!Cancelled(context, processor) && clock.Elapsed < TimeSpan.FromSeconds(12))
             {
                 if (Foreground(processor, token) == UnityActivity)
-                    return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady");
+                    return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady", resetPopupBudget);
                 Task.Delay(500, token).GetAwaiter().GetResult();
             }
         }
@@ -895,41 +964,44 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static bool Cancelled(IMaaContext context, MaaProcessor processor) =>
         context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
 
-    private static bool RunTo(IMaaContext context, MaaProcessor processor, string entry, string marker)
+    private static bool RunTo(IMaaContext context, MaaProcessor processor, string entry, string marker,
+        bool resetPopupBudget = false)
     {
         if (Cancelled(context, processor)) return false;
-        var overrides = new JObject();
-        var reset = new[] { "AccountSwitchFormReady", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
+        var popupRecovery = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.PopupRecoveryOverride")
+            as Func<IMaaContext, string, bool, JObject>;
+        if (popupRecovery == null)
+        {
+            processor.AddLog("[切换账号] 通用故障恢复未加载，无法继续切号登录。", "OrangeRed");
+            return false;
+        }
+        var overrides = popupRecovery(context, entry, resetPopupBudget);
+        var reset = new[] { "AccountSwitchFormReady", "AccountSwitchBackFromFilledForm", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
             "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut", "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover",
             "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
-            "GameSkipStartupAnimation", "GameWaitResourceCheck", "TkfmRecoveryAdvertisement",
-            "GameCloseAnnouncement", "GameCloseEventSignIn", "TkfmRecoverySignIn", "GameLoginReconnect", "GameCloseSignIn",
-            "AccountSwitchAuthenticatedTitle", "GameMainReady" };
-        // Keep ordinary recovery and login dispatch out of the account subflow.
-        // A jump-back here must return to the account state machine after a single action.
-        foreach (string name in new[] { "GameLoginReconnect", "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseGift", "GameCloseAnnouncement", "GameCloseEventSignIn",
-            "GameCloseSignIn", "TkfmRecoveryAdvertisement", "TkfmRecoverySignIn" })
-        {
-            var patch = overrides[name] as JObject ?? new JObject();
-            patch["next"] = new JArray();
-            patch["on_error"] = new JArray();
-            overrides[name] = patch;
-        }
+            "GameSkipStartupAnimation", "GameWaitResourceCheck", "AccountSwitchAuthenticatedTitle",
+            "TkfmRecoverySessionStillBlocked", "GameMainReady" };
+        // Startup actions retain their own recognition and return to the current account wait.
+        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck" })
+            overrides[name] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray("TkfmTaskFailure") };
         foreach (string name in reset)
             if (context.GetHitCount(name, out var hits) && hits > 0 && !context.ClearHitCount(name)) return false;
-        if (entry == "AccountSwitchAfterLogin")
-        {
-            if (context.GetHitCount("GameCloseGift", out var gifts) && gifts > 0
-                && !context.ClearHitCount("GameCloseGift")) return false;
-        }
         context.GetHitCount(marker, out var markerBefore);
         overrides["GameMainReady"] = new JObject
         {
             ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
         };
         var result = context.RunTask(entry, overrides.ToString(Formatting.None));
-        return !Cancelled(context, processor) && result?.Status == MaaJobStatus.Succeeded
+        if (Cancelled(context, processor)) return false;
+        bool reached = result?.Status == MaaJobStatus.Succeeded
             && context.GetHitCount(marker, out var count) && count > markerBefore;
+        if (!reached && (marker == "GameMainReady" || marker == "AccountSwitchBlankForm"))
+        {
+            context.GetHitCount("AccountSwitchConfirmRollover", out var networkConfirms);
+            context.GetHitCount("TkfmRecoverySessionStillBlocked", out var sessionBlocks);
+            if (networkConfirms > 0 || sessionBlocks > 0) MarkSessionRecoveryFailed(processor);
+        }
+        return reached;
     }
 
     private static string Foreground(MaaProcessor processor, CancellationToken token) => Regex.Match(
