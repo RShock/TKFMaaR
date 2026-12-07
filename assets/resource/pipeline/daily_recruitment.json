@@ -198,13 +198,13 @@
     },
     "DailyRecruitmentCollectClose": {
         "recognition": {
-            "type": "And",
+            "type": "Or",
             "param": {
-                "all_of": [
-                    "__DailyRecruitmentResultTitle",
-                    "__DailyRecruitmentResultClose"
-                ],
-                "box_index": 1
+                "any_of": [
+                    "__DailyRecruitmentSummaryDismiss",
+                    "__DailyRecruitmentResultExitBottom",
+                    "__DailyRecruitmentResultExitTopRight"
+                ]
             }
         },
         "action": {
@@ -221,12 +221,7 @@
         ],
         "pre_wait_freezes": {
             "time": 300,
-            "target": [
-                265,
-                1180,
-                190,
-                46
-            ],
+            "target": true,
             "timeout": 1200
         },
         "post_delay": 200,
@@ -2160,13 +2155,13 @@
     },
     "DailyRecruitmentImmediateCollectClose": {
         "recognition": {
-            "type": "And",
+            "type": "Or",
             "param": {
-                "all_of": [
-                    "__DailyRecruitmentResultTitle",
-                    "__DailyRecruitmentResultClose"
-                ],
-                "box_index": 1
+                "any_of": [
+                    "__DailyRecruitmentSummaryDismiss",
+                    "__DailyRecruitmentResultExitBottom",
+                    "__DailyRecruitmentResultExitTopRight"
+                ]
             }
         },
         "action": {
@@ -2183,12 +2178,7 @@
         ],
         "pre_wait_freezes": {
             "time": 300,
-            "target": [
-                265,
-                1180,
-                190,
-                46
-            ],
+            "target": true,
             "timeout": 1200
         },
         "post_delay": 200,
@@ -2537,6 +2527,46 @@
                     85
                 ],
                 "threshold": 0.82
+            }
+        }
+    },
+    "__DailyRecruitmentSummaryDismiss": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__DailyRecruitmentResultTitle",
+                    "__DailyRecruitmentResultClose"
+                ],
+                "box_index": 1
+            }
+        }
+    },
+    "__DailyRecruitmentResultExitBottom": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    180,
+                    1040,
+                    360,
+                    240
+                ],
+                "expected": ["^\\s*(退\\s*出|[离離]\\s*[开開]|[Ee][Xx][Ii][Tt])\\s*$"]
+            }
+        }
+    },
+    "__DailyRecruitmentResultExitTopRight": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    485,
+                    20,
+                    235,
+                    135
+                ],
+                "expected": ["^\\s*(退\\s*出|[离離]\\s*[开開]|[Ee][Xx][Ii][Tt])\\s*$"]
             }
         }
     },
