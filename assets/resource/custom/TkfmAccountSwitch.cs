@@ -54,8 +54,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private const int SliderPuzzleSquareWidth = SliderPuzzleSquareHalfWidth * 2;
     // One eighth of the square body still under-travels on wider drags; apply two eighths.
     private const int SliderHorizontalCorrectionX = SliderPuzzleSquareWidth / 4;
-    private const int SliderSourceCornerX = SliderHandleCenterX + SliderPuzzleSquareHalfWidth;
     private const int SliderSourceCornerY = 717;
+    private const int SliderFallbackEndX = 396;
     private const int SliderBaselineWidth = 720;
     private const int SliderBaselineHeight = 1280;
     // Recognition must never sample the static half of the captcha.
@@ -65,6 +65,18 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private const int SliderTargetSearchMinY = 650;
     private const int SliderTargetSearchMaxY = 728;
     private const int SliderPuzzleRingRadius = 2;
+    private const int SliderScaledHandleMinWidth = 75;
+    private const double SliderScaledLayoutScale = 1.7;
+    private const int SliderScaledHandleCenterX = 205;
+    private const int SliderScaledHandleCenterY = 875;
+    private const int SliderScaledTargetSearchMinX = 330;
+    private const int SliderScaledTargetSearchMaxX = 530;
+    private const int SliderScaledTargetSearchMinY = 700;
+    private const int SliderScaledTargetSearchMaxY = 850;
+    private const int SliderScaledDetectionMinX = 300;
+    private const double SliderHandleRetryThreshold = 0.9;
+    private const string SliderPuzzleMaskFile = "SliderPuzzleMask.png";
+    private const string SliderScaledPuzzleMaskFile = "SliderPuzzleMaskScaled720.png";
     // The overlay is semi-transparent white. The inner boundary ring must stay bright,
     // while the ring gain rejects similarly shaped contrast inside the artwork.
     private const double SliderPuzzleMinimumInnerMean = 190;
@@ -74,6 +86,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static readonly ConcurrentDictionary<string, string> GlobalFaults = new();
     private static readonly ConcurrentDictionary<string, Lazy<SliderPuzzleMask>> SliderPuzzleMasks =
         new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, double> SliderLayoutScales = new();
 
     private sealed record AccountProfile(string Id, string Email, string Password);
     private sealed record AccountRunProgress(string Account, int Current, int Total, int Failed);
@@ -82,6 +95,21 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         int SquareLeft, int SquareTop, int SquareRight, int SquareBottom);
     private sealed record SliderTarget(double Score, int X, int Y, double InnerMean, double OuterMean,
         double RingGain);
+
+    private sealed record SliderLayout(double Scale, int HandleCenterX, int HandleCenterY,
+        int TargetSearchMinX, int TargetSearchMaxX, int TargetSearchMinY, int TargetSearchMaxY,
+        int DetectionMinX, string MaskFile);
+
+    private static readonly SliderLayout BaseSliderLayout = new(
+        1.0, SliderHandleCenterX, SliderHandleCenterY,
+        SliderTargetSearchMinX, SliderTargetSearchMaxX, SliderTargetSearchMinY, SliderTargetSearchMaxY,
+        SliderDetectionMinX, SliderPuzzleMaskFile);
+
+    private static readonly SliderLayout ScaledSliderLayout = new(
+        SliderScaledLayoutScale, SliderScaledHandleCenterX, SliderScaledHandleCenterY,
+        SliderScaledTargetSearchMinX, SliderScaledTargetSearchMaxX,
+        SliderScaledTargetSearchMinY, SliderScaledTargetSearchMaxY,
+        SliderScaledDetectionMinX, SliderScaledPuzzleMaskFile);
 
     private sealed class AccountGlobalFaultException : Exception
     {
@@ -123,8 +151,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 "startup" => PrepareStartup(context, processor),
                 "queue" => PrepareAccountQueue(processor),
                 "authenticate" => Authenticate(context, processor),
-                "drag_slider" => DragSlider(context, processor, args, useRecognizedHandle: true),
-                "drag_slider_retry" => DragSlider(context, processor, args, useRecognizedHandle: false),
+                "launch_game" => LaunchGame(processor),
+                "drag_slider" => DragSlider(context, processor, args),
+                "drag_slider_retry" => RunSliderRetry(context, processor),
                 "login_error" => LoginError(processor),
                 "recover_member_login" => RecoverMemberLogin(context, processor),
                 _ => false
@@ -423,7 +452,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             if (!recovered)
             {
                 processor.AddLog("[切换账号] 恢复未确认登录表单，重新识别并尝试当前步骤一次。", changeColor: false);
-                if (!ReachBlankForm(context, processor)) return false;
+                if (!ReachBlankForm(context, processor))
+                {
+                    if (!CannotRecover(context, processor)) HasGlobalFault(processor, probeDevice: true, requireGame: true);
+                    return false;
+                }
             }
         }
 
@@ -450,10 +483,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     {
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         string current = Foreground(processor, token);
-        if (current == UnityActivity)
-            return RunTo(context, processor, "AccountSwitchNavigate", "AccountSwitchBlankForm", resetPopupBudget: true);
         if (current == WebLoginActivity)
             return RunTo(context, processor, "AccountSwitchRecoverForm", "AccountSwitchBlankForm", resetPopupBudget: true);
+        if (current.StartsWith(GamePackage + "/", StringComparison.Ordinal))
+            return RunTo(context, processor, "AccountSwitchNavigate", "AccountSwitchBlankForm", resetPopupBudget: true);
         return launchIfNeeded && LaunchToBlankForm(context, processor, "AccountSwitchLaunch");
     }
 
@@ -468,11 +501,33 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return !CannotRecover(context, processor) && ReachBlankForm(context, processor);
     }
 
-    private static bool LaunchToBlankForm(IMaaContext context, MaaProcessor processor, string entry)
+    private static bool LaunchToBlankForm(IMaaContext context, MaaProcessor processor, string entry) =>
+        RunTo(context, processor, entry, "AccountSwitchBlankForm", resetPopupBudget: true);
+
+    private static bool LaunchGame(MaaProcessor processor)
     {
-        bool ready = RunTo(context, processor, entry, "AccountSwitchBlankForm", resetPopupBudget: true);
-        if (!ready && !CannotRecover(context, processor)) HasGlobalFault(processor, probeDevice: true, requireGame: true);
-        return ready;
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        processor.AddLog("[切换账号] 正在所选设备上启动工口服。", changeColor: false);
+        // Capture Activity Manager's exit code and Android diagnostics separately from the ADB transport.
+        string output = Adb(processor, token,
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " + UnityActivity
+            + " 2>&1\nprintf '\\nTKFM_LAUNCH_EXIT=%s\\n' \"$?\"\nexit 0\n", timeoutSeconds: 20);
+        var result = Regex.Match(output, @"(?m)^TKFM_LAUNCH_EXIT=(\d+)\r?$");
+        if (!result.Success) throw new AccountGlobalFaultException("ADB 未返回完整的工口服启动结果");
+
+        string status = Regex.Match(output, @"(?mi)^Status:[ \t]*([^\r\n]+)").Groups[1].Value.Trim();
+        string rejection = Regex.Match(output, @"(?mi)^(?:Error\b|Exception\b|SecurityException\b)[^\r\n]*").Value.Trim();
+        if (result.Groups[1].Value != "0" || rejection.Length > 0
+            || (status.Length > 0 && status != "ok" && status != "timeout"))
+        {
+            string reason = rejection.Length > 0 ? rejection
+                : status.Length > 0 ? "Status: " + status : "退出码 " + result.Groups[1].Value;
+            throw new AccountGlobalFaultException("Android 启动工口服失败：" + reason);
+        }
+
+        processor.AddLog(status == "timeout" ? "[切换账号] Android 等待启动超时，继续识别当前页面。"
+            : "[切换账号] 工口服启动命令已完成，等待会员登录页面。", changeColor: false);
+        return true;
     }
 
     private static void MarkSessionRecoveryFailed(MaaProcessor processor)
@@ -481,22 +536,29 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             GlobalFaults.TryAdd(processor.InstanceId, "游戏要求重新连线，但未能恢复当前账号的会话");
     }
 
+    // TkfmRunWithRecovery calls this across the dynamic extension boundary.
     private static bool HasGlobalFault(MaaProcessor processor, bool probeDevice, bool requireGame)
     {
         if (GlobalFaults.ContainsKey(processor.InstanceId)) return true;
         if (!probeDevice) return false;
-        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         try
         {
-            string foreground = Foreground(processor, token);
-            if (requireGame && foreground != UnityActivity && foreground != WebLoginActivity)
-                GlobalFaults[processor.InstanceId] = "工口服未能启动或启动后立即退出";
+            if (requireGame) ConfirmGameProcess(processor);
+            else EnsureAdbResponsive(processor, processor.CancellationTokenSource?.Token ?? CancellationToken.None);
         }
         catch (AccountGlobalFaultException ex)
         {
-            GlobalFaults[processor.InstanceId] = ex.Message;
+            GlobalFaults.TryAdd(processor.InstanceId, ex.Message);
         }
         return GlobalFaults.ContainsKey(processor.InstanceId);
+    }
+
+    private static void ConfirmGameProcess(MaaProcessor processor)
+    {
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        string output = Adb(processor, token, "pidof " + GamePackage + "\nexit 0\n");
+        if (string.IsNullOrWhiteSpace(output))
+            GlobalFaults.TryAdd(processor.InstanceId, "工口服在启动和恢复后没有运行进程");
     }
 
     private static AccountProfile RecoveryProfile(MaaProcessor processor)
@@ -545,8 +607,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         for (int attempt = 1; attempt <= MaxSliderAttempts; attempt++)
         {
             if (Cancelled(context, processor)) return false;
-            // The handle turns blue after a failed drag, so later attempts use its fixed position.
-            // Every attempt still captures a new screen and detects the new right-side target.
+            // The handle turns blue after a failed drag. Re-recognize both supported layouts
+            // before each retry and keep the drag anchor tied to the actual control box.
             bool dragged = attempt == 1 ? DragFirstSlider(context) : DragRetrySlider(context);
             if (!dragged)
             {
@@ -608,73 +670,125 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             == MaaJobStatus.Succeeded;
     }
 
-    private static bool DragSlider(IMaaContext context, MaaProcessor processor, in RunArgs args,
-        bool useRecognizedHandle)
+    private static bool DragSlider(IMaaContext context, MaaProcessor processor, in RunArgs args)
     {
-        if (context.Tasker.Controller == null) return false;
-        int startX = 0;
-        int startY = 0;
-        if (useRecognizedHandle)
+        return DragSliderFromBox(context, processor, args.RecognitionBox, null);
+    }
+
+    private static bool RunSliderRetry(IMaaContext context, MaaProcessor processor)
+    {
+        using var image = context.GetImage();
+        if (image != null)
         {
-            if (args.RecognitionBox == null
-                || !args.RecognitionBox.TryGetValues(out int x, out int y, out int width, out int height))
-                return false;
-            startX = x + width / 2;
-            startY = y + height / 2;
+            if (context.TemplateMatch("AccountSwitch/SliderHandleRetryScaled720.png", image,
+                    out var scaledHandle, SliderHandleRetryThreshold,
+                    x: 155, y: 745, w: 155, h: 180, order: "Score")
+                && scaledHandle?.HitBox != null)
+            {
+                return DragSliderFromBox(context, processor, scaledHandle.HitBox, SliderScaledLayoutScale);
+            }
+            if (context.TemplateMatch("AccountSwitch/SliderHandleRetry720.png", image,
+                    out var standardHandle, SliderHandleRetryThreshold,
+                    x: 200, y: 720, w: 180, h: 120, order: "Score")
+                && standardHandle?.HitBox != null)
+            {
+                return DragSliderFromBox(context, processor, standardHandle.HitBox, 1.0);
+            }
         }
 
+        double fallbackScale = SliderLayoutScales.GetValueOrDefault(processor.InstanceId, 1.0);
+        processor.AddLog($"[切换账号] 重试手柄未识别，沿用登录布局比例 {fallbackScale:F2} 的固定起点。", "Orange");
+        return DragSliderFromBox(context, processor, null, fallbackScale);
+    }
+
+    private static bool DragSliderFromBox(IMaaContext context, MaaProcessor processor,
+        IMaaRectBuffer recognitionBox, double? layoutScaleOverride)
+    {
+        if (context.Tasker.Controller == null) return false;
         if (!TryGetSliderGray(context.Tasker.Controller, out var gray, out var imageWidth, out var imageHeight))
             return false;
 
-        double scaleX = imageWidth / (double)SliderBaselineWidth;
-        double scaleY = imageHeight / (double)SliderBaselineHeight;
-        if (!useRecognizedHandle)
+        double imageScaleX = imageWidth / (double)SliderBaselineWidth;
+        double imageScaleY = imageHeight / (double)SliderBaselineHeight;
+        double layoutScale = layoutScaleOverride
+            ?? SliderLayoutScales.GetValueOrDefault(processor.InstanceId, 1.0);
+        int startX;
+        int startY;
+        if (recognitionBox != null
+            && recognitionBox.TryGetValues(out int x, out int y, out int width, out int height))
         {
-            startX = (int)Math.Round(SliderHandleCenterX * scaleX);
-            startY = (int)Math.Round(SliderHandleCenterY * scaleY);
+            startX = x + width / 2;
+            startY = y + height / 2;
+            if (layoutScaleOverride == null)
+            {
+                int normalizedWidth = (int)Math.Round(width / imageScaleX);
+                layoutScale = normalizedWidth >= SliderScaledHandleMinWidth
+                    ? SliderScaledLayoutScale : 1.0;
+            }
+        }
+        else
+        {
+            var fallbackLayout = SliderLayoutFor(layoutScale);
+            startX = (int)Math.Round(fallbackLayout.HandleCenterX * imageScaleX);
+            startY = (int)Math.Round(fallbackLayout.HandleCenterY * imageScaleY);
         }
 
+        SliderLayoutScales[processor.InstanceId] = layoutScale;
+        var layout = SliderLayoutFor(layoutScale);
         string maskPath;
         try
         {
-            maskPath = Path.Combine(SliderResourceRoot(processor), "image", "AccountSwitch",
-                "SliderPuzzleMask.png");
+            maskPath = Path.Combine(SliderResourceRoot(processor), "image", "AccountSwitch", layout.MaskFile);
         }
         catch
         {
             maskPath = null;
         }
-        if (!TryFindSliderTarget(gray, maskPath, out var target))
+        if (!TryFindSliderTarget(gray, imageWidth, imageHeight, maskPath, layout, out var target))
         {
-            int fallbackEndX = (int)Math.Round(imageWidth * 0.55);
+            int fallbackOffset = (int)Math.Round(
+                (SliderFallbackEndX - SliderHandleCenterX) * layout.Scale * imageScaleX);
+            int fallbackEndX = startX + fallbackOffset;
             if (fallbackEndX <= startX)
             {
-                processor.AddLog("[切换账号] 未找到拼图边界环匹配目标，且 55% 兜底终点不位于手柄右侧。", "Orange");
+                processor.AddLog("[切换账号] 未找到拼图边界环匹配目标，且缩放兜底终点不位于手柄右侧。", "Orange");
                 return false;
             }
-            processor.AddLog($"[切换账号] 未找到拼图边界环匹配目标，使用 55% 宽度兜底拖动到 ({fallbackEndX},{startY})。", "Orange");
+            processor.AddLog(
+                $"[切换账号] 未找到拼图边界环匹配目标，按布局比例 {layout.Scale:F2} 兜底拖动到 " +
+                $"({fallbackEndX},{startY})。", "Orange");
             return DragWithEasing(context, processor, new SliderDrag(startX, startY, fallbackEndX, startY));
         }
-        int deltaX = (int)Math.Round((target.X - SliderSourceCornerX + SliderHorizontalCorrectionX) * scaleX);
-        int deltaY = (int)Math.Round((target.Y - SliderSourceCornerY) * scaleY);
+
+        int sourceCornerX = startX + (int)Math.Round(
+            SliderPuzzleSquareHalfWidth * layout.Scale * imageScaleX);
+        int sourceCornerY = startY - (int)Math.Round(
+            (SliderHandleCenterY - SliderSourceCornerY) * layout.Scale * imageScaleY);
+        int correctionX = (int)Math.Round(
+            SliderHorizontalCorrectionX * layout.Scale * imageScaleX);
+        int deltaX = target.X - sourceCornerX + correctionX;
+        int deltaY = target.Y - sourceCornerY;
         int endX = startX + deltaX;
         int endY = startY + deltaY;
         if (endX <= startX)
         {
-            processor.AddLog($"[切换账号] 拼图目标位于起点左侧（起点 {SliderSourceCornerX},{SliderSourceCornerY}，目标 " +
-                $"{target.X},{target.Y}），本次不拖动。", "Orange");
+            processor.AddLog(
+                $"[切换账号] 拼图目标位于起点左侧（手柄 {startX},{startY}，目标 {target.X},{target.Y}），本次不拖动。",
+                "Orange");
             return false;
         }
 
         var drag = new SliderDrag(startX, startY, endX, endY);
-        processor.AddLog($"[切换账号] 整块拼图轮廓：拼图锚点 ({SliderSourceCornerX},{SliderSourceCornerY})，" +
-            $"目标 ({target.X},{target.Y})，手柄 ({startX},{startY}) -> ({endX},{endY})，拖动 ({deltaX},{deltaY})，" +
+        processor.AddLog(
+            $"[切换账号] 布局比例 {layout.Scale:F2}，拼图目标 ({target.X},{target.Y})，" +
+            $"手柄 ({startX},{startY}) -> ({endX},{endY})，拖动 ({deltaX},{deltaY})，" +
             $"图像 {imageWidth}x{imageHeight}，边界环得分 {target.Score:F1}，" +
-            $"环内/环外 {target.InnerMean:F1}/{target.OuterMean:F1}，" +
-            $"边界环增益 {target.RingGain:F1}。",
-            changeColor: false);
+            $"环内/环外 {target.InnerMean:F1}/{target.OuterMean:F1}。", changeColor: false);
         return DragWithEasing(context, processor, drag);
     }
+
+    private static SliderLayout SliderLayoutFor(double scale) =>
+        scale >= 1.25 ? ScaledSliderLayout : BaseSliderLayout;
 
     private static bool TryGetSliderGray(IMaaController controller, out byte[] gray, out int width, out int height)
     {
@@ -689,16 +803,16 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0) return false;
         width = bitmap.Width;
         height = bitmap.Height;
-        gray = new byte[SliderBaselineWidth * SliderBaselineHeight];
-        for (int gy = 0; gy < SliderBaselineHeight; gy++)
+        gray = new byte[width * height];
+        int firstX = (int)Math.Round(
+            Math.Min(SliderDetectionMinX, SliderScaledDetectionMinX) * width / (double)SliderBaselineWidth);
+        for (int y = 0; y < height; y++)
         {
-            int sy = Math.Min(height - 1, (int)((long)gy * height / SliderBaselineHeight));
-            int targetRow = gy * SliderBaselineWidth;
-            for (int gx = SliderDetectionMinX; gx < SliderBaselineWidth; gx++)
+            int row = y * width;
+            for (int x = firstX; x < width; x++)
             {
-                int sx = Math.Min(width - 1, (int)((long)gx * width / SliderBaselineWidth));
-                SKColor color = bitmap.GetPixel(sx, sy);
-                gray[targetRow + gx] = (byte)((color.Red + color.Green + color.Blue) / 3);
+                SKColor color = bitmap.GetPixel(x, y);
+                gray[row + x] = (byte)((color.Red + color.Green + color.Blue) / 3);
             }
         }
         return true;
@@ -828,10 +942,12 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             squareLeft, squareTop, squareRight, squareBottom);
     }
 
-    private static bool TryFindSliderTarget(byte[] gray, string maskPath, out SliderTarget target)
+    private static bool TryFindSliderTarget(byte[] gray, int imageWidth, int imageHeight,
+        string maskPath, SliderLayout layout, out SliderTarget target)
     {
         target = null;
-        if (gray == null || gray.Length < SliderBaselineWidth * SliderBaselineHeight
+        if (gray == null || imageWidth <= 0 || imageHeight <= 0
+            || gray.Length < imageWidth * imageHeight
             || string.IsNullOrWhiteSpace(maskPath) || !File.Exists(maskPath)) return false;
 
         SliderPuzzleMask puzzle;
@@ -846,11 +962,18 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             return false;
         }
 
+        double imageScaleX = imageWidth / (double)SliderBaselineWidth;
+        double imageScaleY = imageHeight / (double)SliderBaselineHeight;
+        int searchMinX = (int)Math.Round(layout.TargetSearchMinX * imageScaleX);
+        int searchMaxX = (int)Math.Round(layout.TargetSearchMaxX * imageScaleX);
+        int searchMinY = (int)Math.Round(layout.TargetSearchMinY * imageScaleY);
+        int searchMaxY = (int)Math.Round(layout.TargetSearchMaxY * imageScaleY);
+        int detectionMinX = (int)Math.Round(layout.DetectionMinX * imageScaleX);
         double bestScore = double.NegativeInfinity;
         SliderTarget best = null;
-        for (int y = SliderTargetSearchMinY; y <= SliderTargetSearchMaxY; y++)
+        for (int y = searchMinY; y <= searchMaxY; y++)
         {
-            for (int x = SliderTargetSearchMinX; x <= SliderTargetSearchMaxX; x++)
+            for (int x = searchMinX; x <= searchMaxX; x++)
             {
                 int maskLeft = x - puzzle.SquareRight;
                 int maskTop = y - puzzle.SquareBottom;
@@ -862,18 +985,16 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 {
                     int gy = maskTop + puzzle.InnerY[i];
                     int gx = maskLeft + puzzle.InnerX[i];
-                    if (gy < 0 || gy >= SliderBaselineHeight
-                        || gx < SliderDetectionMinX || gx >= SliderBaselineWidth) continue;
-                    innerSum += gray[gy * SliderBaselineWidth + gx];
+                    if (gy < 0 || gy >= imageHeight || gx < detectionMinX || gx >= imageWidth) continue;
+                    innerSum += gray[gy * imageWidth + gx];
                     innerCount++;
                 }
                 for (int i = 0; i < puzzle.OuterX.Length; i++)
                 {
                     int gy = maskTop + puzzle.OuterY[i];
                     int gx = maskLeft + puzzle.OuterX[i];
-                    if (gy < 0 || gy >= SliderBaselineHeight
-                        || gx < SliderDetectionMinX || gx >= SliderBaselineWidth) continue;
-                    outerSum += gray[gy * SliderBaselineWidth + gx];
+                    if (gy < 0 || gy >= imageHeight || gx < detectionMinX || gx >= imageWidth) continue;
+                    outerSum += gray[gy * imageWidth + gx];
                     outerCount++;
                 }
                 if (innerCount == 0 || outerCount == 0) continue;
@@ -1010,7 +1131,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
 
     private static string Quote(string value) => "'" + value.Replace("'", "'\"'\"'") + "'";
 
-    private static string Adb(MaaProcessor processor, CancellationToken token, string command)
+    private static string Adb(MaaProcessor processor, CancellationToken token, string command, int timeoutSeconds = 8)
     {
         token.ThrowIfCancellationRequested();
         var device = processor.Config.AdbDevice;
@@ -1028,7 +1149,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         using (process)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
             try
@@ -1044,6 +1165,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             {
                 if (!process.HasExited) process.Kill();
                 throw;
+            }
+            catch (OperationCanceledException ex)
+            {
+                if (!process.HasExited) process.Kill();
+                throw new AccountGlobalFaultException($"ADB 命令超过 {timeoutSeconds} 秒未返回", ex);
             }
             catch (AccountGlobalFaultException) { throw; }
             catch (Exception ex)

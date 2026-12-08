@@ -47,9 +47,10 @@
     },
     "AccountSwitchLaunch": {
         "action": {
-            "type": "StartApp",
+            "type": "Custom",
             "param": {
-                "package": "com.pinkcore.tkfm"
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {"mode": "launch_game"}
             }
         },
         "next": ["AccountSwitchNavigate"]
@@ -58,14 +59,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/LoginForm720.png",
-                "roi": [
-                    274,
-                    350,
-                    180,
-                    90
+                "template": [
+                    "AccountSwitch/LoginForm720.png",
+                    "AccountSwitch/LoginFormScaled720.png"
                 ],
-                "threshold": 0.91
+                "roi": [
+                    240,
+                    160,
+                    260,
+                    290
+                ],
+                "threshold": [
+                    0.91,
+                    0.9
+                ]
             }
         }
     },
@@ -101,11 +108,16 @@
         },
         "action": {
             "type": "ClickKey",
-            "param": { "key": [4] }
+            "param": {"key": [4]}
         },
         "pre_wait_freezes": {
             "time": 300,
-            "target": [274, 350, 256, 90],
+            "target": [
+                240,
+                160,
+                400,
+                290
+            ],
             "timeout": 1500
         },
         "post_delay": 1000,
@@ -127,14 +139,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/EmptyEmail720.png",
-                "roi": [
-                    237,
-                    440,
-                    156,
-                    38
+                "template": [
+                    "AccountSwitch/EmptyEmail720.png",
+                    "AccountSwitch/EmptyEmailScaled720.png"
                 ],
-                "threshold": 0.93
+                "roi": [
+                    195,
+                    290,
+                    255,
+                    190
+                ],
+                "threshold": [
+                    0.93,
+                    0.9
+                ]
             }
         }
     },
@@ -142,14 +160,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/EmptyPassword720.png",
-                "roi": [
-                    237,
-                    492,
-                    229,
-                    40
+                "template": [
+                    "AccountSwitch/EmptyPassword720.png",
+                    "AccountSwitch/EmptyPasswordScaled720.png"
                 ],
-                "threshold": 0.93
+                "roi": [
+                    195,
+                    375,
+                    370,
+                    155
+                ],
+                "threshold": [
+                    0.93,
+                    0.9
+                ]
             }
         }
     },
@@ -157,14 +181,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/MemberLogin720.png",
-                "roi": [
-                    198,
-                    617,
-                    166,
-                    165
+                "template": [
+                    "AccountSwitch/MemberLogin720.png",
+                    "AccountSwitch/MemberLoginScaled720.png"
                 ],
-                "threshold": 0.91
+                "roi": [
+                    140,
+                    610,
+                    230,
+                    180
+                ],
+                "threshold": [
+                    0.91,
+                    0.9
+                ]
             }
         },
         "action": {
@@ -352,7 +382,7 @@
             "timeout": 1500
         },
         "post_delay": 1200,
-        "max_hit": 2
+        "max_hit": 4
     },
     "AccountSwitchConfirmRollover": {
         "recognition": {
@@ -546,14 +576,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/SliderHandle720.png",
-                "roi": [
-                    220,
-                    735,
-                    200,
-                    80
+                "template": [
+                    "AccountSwitch/SliderHandle720.png",
+                    "AccountSwitch/SliderHandleScaled720.png"
                 ],
-                "threshold": 0.88
+                "roi": [
+                    155,
+                    745,
+                    155,
+                    180
+                ],
+                "threshold": [
+                    0.88,
+                    0.9
+                ]
             }
         },
         "action": {
@@ -590,14 +626,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/SliderRetryPrompt720.png",
-                "roi": [
-                    320,
-                    760,
-                    120,
-                    50
+                "template": [
+                    "AccountSwitch/SliderRetryPrompt720.png",
+                    "AccountSwitch/SliderRetryPromptScaled720.png"
                 ],
-                "threshold": 0.9
+                "roi": [
+                    310,
+                    745,
+                    150,
+                    165
+                ],
+                "threshold": [
+                    0.9,
+                    0.9
+                ]
             }
         },
         "timeout": 1200,
@@ -607,14 +649,20 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "AccountSwitch/SliderSuccessRight720.png",
-                "roi": [
-                    360,
-                    735,
-                    120,
-                    90
+                "template": [
+                    "AccountSwitch/SliderSuccessRight720.png",
+                    "AccountSwitch/SliderSuccessRightScaled720.png"
                 ],
-                "threshold": 0.95
+                "roi": [
+                    320,
+                    700,
+                    300,
+                    220
+                ],
+                "threshold": [
+                    0.95,
+                    0.9
+                ]
             }
         },
         "timeout": 1200,
@@ -623,16 +671,19 @@
     },
     "AccountSwitchSubmitLogin": {
         "recognition": {
-            "type": "TemplateMatch",
+            "type": "FeatureMatch",
             "param": {
-                "template": "AccountSwitch/LoginButton720.png",
-                "roi": [
-                    160,
-                    825,
-                    400,
-                    90
+                "template": [
+                    "AccountSwitch/LoginButton720.png"
                 ],
-                "threshold": 0.9
+                "roi": [
+                    75,
+                    825,
+                    585,
+                    250
+                ],
+                "count": 4,
+                "ratio": 0.7
             }
         },
         "action": {
@@ -655,10 +706,10 @@
                     "登\\s*[入录]\\s*[錯错]\\s*[誤误]"
                 ],
                 "roi": [
-                    160,
-                    585,
-                    400,
-                    80
+                    80,
+                    480,
+                    560,
+                    260
                 ]
             }
         },
@@ -734,6 +785,6 @@
             "timeout": 1500
         },
         "post_delay": 1200,
-        "max_hit": 3
+        "max_hit": 4
     }
 }
