@@ -11,7 +11,8 @@
 - `ErrorLogExport.cs` 导出最近三天的前端日志、原生追踪和故障截图。
 - `NativeTraceRetention.cs` 管理安装目录 `debug/` 顶层的原生轮转日志。
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
-- `EmulatorConnectionDefaults.cs` 补齐保存的 MuMu 模拟器启动参数。
+- `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
+- `EmulatorInventory.cs` 读取 Windows 安装记录，调用 MuMu 和雷电的只读管理命令枚举实例。用户补录的管理程序由前端传入，单次查询有超时。
 
 ## 约束
 

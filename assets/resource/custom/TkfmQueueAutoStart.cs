@@ -76,12 +76,9 @@ internal sealed class TkfmQueueAutoStartService : IDisposable
         {
             processor.AddLog("[开始任务] 正在检查所选模拟器，并等待 ADB 就绪。", changeColor: false);
             if (AppDomain.CurrentDomain.GetData("TKFMaa.Emulator.PrepareForQueue")
-                is not Func<MaaProcessor, string, CancellationToken, Task> prepare)
+                is not Func<MaaProcessor, string, CancellationToken, Action, Task> prepare)
                 throw new InvalidOperationException("模拟器自动启动扩展尚未加载");
-            await prepare(processor, "[开始任务] ", lifetime.Token);
-            lifetime.Token.ThrowIfCancellationRequested();
-
-            Dispatcher.UIThread.Post(() =>
+            await prepare(processor, "[开始任务] ", lifetime.Token, () =>
             {
                 if (disposed || !ReferenceEquals(processor.ViewModel, viewModel) || viewModel.IsRunning
                     || processor.IsClosed || processor.IsConnecting || processor.IsTaskRunActive

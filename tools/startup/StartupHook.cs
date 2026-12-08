@@ -10,6 +10,10 @@ internal static class StartupHook
             AppDomain.CurrentDomain.SetData("TKFMaa.ResolveEmulatorConnection",
                 new Func<string, string, string, bool, string, string, string[]>(EmulatorConnectionDefaults.Resolve));
 
+            AppDomain.CurrentDomain.SetData("TKFMaa.FindEmulatorManagers", new Func<string[]>(EmulatorInventory.FindManagers));
+            AppDomain.CurrentDomain.SetData("TKFMaa.ReadEmulatorInstances",
+                new Func<string, int?, CancellationToken, Task<string>>(EmulatorInventory.Read));
+
             Run(root, "NativeTraceRetention", () => NativeTraceRetention.Start(root));
             Run(root, "ScheduleBootstrap", () => ScheduleBootstrap.Start(root));
         }

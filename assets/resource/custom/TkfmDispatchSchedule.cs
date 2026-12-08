@@ -17,6 +17,7 @@ using Avalonia.Data;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MaaFramework.Binding;
@@ -271,7 +272,7 @@ internal sealed class DispatchClock : IDisposable
     private bool disposed;
     private const string PrepareForQueueKey = "TKFMaa.Emulator.PrepareForQueue";
     private const string AutoStartForQueueKey = "TKFMaa.Emulator.AutoStartForQueue";
-    private readonly Func<MaaProcessor, string, CancellationToken, Task> prepareForQueue;
+    private readonly Func<MaaProcessor, string, CancellationToken, Action, Task> prepareForQueue;
     private readonly Func<MaaProcessor, bool> autoStartForQueue;
     private const string AutoStart = DispatchDevice.AutoStartOption;
     private const string AutoClose = "定时任务执行完毕后关闭模拟器";
@@ -283,7 +284,7 @@ internal sealed class DispatchClock : IDisposable
     private readonly Dictionary<string, Action> dailyRuns = new Dictionary<string, Action>();
     private readonly HashSet<string> migratedTimers = new HashSet<string>();
     private readonly HashSet<string> invalidTimes = new HashSet<string>();
-    private readonly HashSet<StackPanel> testPanels = new HashSet<StackPanel>();
+    private readonly Dictionary<StackPanel, EmulatorLaunchPanel> testPanels = new();
     private readonly Dictionary<ToggleSwitch, EventHandler<RoutedEventArgs>> dispatchToggles = new();
     private readonly Dictionary<Grid, (DockPanel Host, TextBlock Title, Border Clock)> dispatchClocks = new();
     private readonly HashSet<Button> dispatchCancelButtons = new();
@@ -340,13 +341,30 @@ internal sealed class DispatchClock : IDisposable
 
     internal DispatchClock()
     {
-        prepareForQueue = async (processor, label, token) =>
+        prepareForQueue = async (processor, label, token, startQueue) =>
         {
-            var device = DispatchDevice.Snapshot(processor);
-            await DispatchDevice.Prepare(processor, device, true, token, label);
-            DispatchDevice.RebindSavedDevice(processor, device, updateSelection: true);
+            if (!working.Add(processor.InstanceId)) throw new InvalidOperationException("当前配置正在准备模拟器");
+            try
+            {
+                var device = DispatchDevice.Snapshot(processor);
+                if (SharedBusy(processor, device)) throw new InvalidOperationException("设备正在执行其他任务");
+                await PrepareDevice(processor, device, token, label);
+                if (disposed || processor.IsClosed || processor.IsConnecting || Busy(processor) || SharedBusy(processor, device))
+                    throw new InvalidOperationException("助手或设备正在处理其他任务");
+                token.ThrowIfCancellationRequested();
+                DispatchDevice.RebindSavedDevice(processor, device, updateSelection: true);
+                bool explicitTarget = device["manager"] != null;
+                if (explicitTarget) SuspendDailyPolicy(processor);
+                try { startQueue(); }
+                catch
+                {
+                    if (explicitTarget) RestoreDailyPolicy(processor);
+                    throw;
+                }
+            }
+            finally { working.Remove(processor.InstanceId); }
         };
-        autoStartForQueue = DispatchDevice.AutoStartEnabled;
+        autoStartForQueue = processor => DispatchDevice.AutoStartEnabled(processor) || DispatchDevice.HasExplicitTarget(processor);
         AppDomain.CurrentDomain.SetData(PrepareForQueueKey, prepareForQueue);
         AppDomain.CurrentDomain.SetData(AutoStartForQueueKey, autoStartForQueue);
         AppDomain.CurrentDomain.SetData("TKFMaa.Dispatch.Schedule.IsBusy",
@@ -458,8 +476,8 @@ internal sealed class DispatchClock : IDisposable
         || processor.MaaTasker?.IsRunning == true;
 
     private bool SharedBusy(MaaProcessor owner, JObject job) => MaaProcessor.Processors.ToArray().Any(p =>
-        !ReferenceEquals(p, owner) && (Busy(p) || working.Contains(p.InstanceId))
-        && p.Config.AdbDevice.AdbSerial == (string)job["serial"]);
+        !ReferenceEquals(p, owner) && (Busy(p) || p.IsConnecting || working.Contains(p.InstanceId))
+        && DispatchDevice.SharesTarget(p, job));
 
     private void Tick(object sender, EventArgs args)
     {
@@ -470,6 +488,7 @@ internal sealed class DispatchClock : IDisposable
         {
             try
             {
+                if (CanEditEmulator(processor)) DispatchDevice.SaveControllerChoice(processor);
                 if (!Busy(processor)) MigrateDailyTimers(processor);
                 if (dailyRuns.TryGetValue(processor.InstanceId, out var finishDaily) && !Busy(processor))
                 {
@@ -742,7 +761,7 @@ internal sealed class DispatchClock : IDisposable
 
     private async Task PrepareDevice(MaaProcessor processor, JObject device, CancellationToken token, string label)
     {
-        await DispatchDevice.Prepare(processor, device, Enabled(processor, AutoStart), token, label);
+        await DispatchDevice.Prepare(processor, device, Enabled(processor, AutoStart), token, label, () => SharedBusy(processor, device));
     }
 
     private void RefreshDispatchUi()
@@ -969,11 +988,33 @@ internal sealed class DispatchClock : IDisposable
         return DispatchTimePrefix + (enabled ? "未预约，执行一次每日派遣后自动计算" : "自动派遣未开启");
     }
 
+    private sealed class EmulatorLaunchPanel
+    {
+        internal readonly ComboBox Choice = new()
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            PlaceholderText = "跟随当前控制器"
+        };
+        internal readonly Button Refresh = new() { Content = "刷新实例" };
+        internal readonly Button Browse = new() { Content = "选择管理程序…" };
+        internal readonly Button Test = new() { Content = "测试自动启动", IsEnabled = false };
+        internal readonly TextBlock Inventory = new() { TextWrapping = TextWrapping.Wrap };
+        internal readonly TextBlock Status = new() { Text = "正在检查启动条件…", TextWrapping = TextWrapping.Wrap };
+        internal readonly TextBlock Result = new() { IsVisible = false, TextWrapping = TextWrapping.Wrap };
+        internal bool Loading;
+        internal bool Updating;
+        internal bool Probing;
+        internal DateTime NextProbe;
+        internal List<EmulatorChoice> Choices = new();
+        internal string TargetKey;
+    }
+
     private void InstallLaunchTest()
     {
         var root = Instances.TopLevel;
         if (root == null) return;
-        testPanels.RemoveWhere(panel => panel.GetVisualRoot() == null);
+        foreach (var stale in testPanels.Keys.Where(panel => panel.GetVisualRoot() == null).ToArray())
+            testPanels.Remove(stale);
         foreach (var view in root.GetVisualDescendants().OfType<TaskQueueView>())
         {
             if (view.DataContext is not TaskQueueViewModel vm) continue;
@@ -981,70 +1022,202 @@ internal sealed class DispatchClock : IDisposable
             {
                 if (toggle.Parent is not Grid row || row.Parent is not StackPanel parent) continue;
                 var panel = parent.Children.OfType<StackPanel>().FirstOrDefault(p => p.Name == "TkfmAutoStartTest");
-                if (panel == null || !testPanels.Contains(panel))
+                if (panel == null || !testPanels.TryGetValue(panel, out var ui))
                 {
                     if (panel != null) parent.Children.Remove(panel);
-                    panel = new StackPanel { Name = "TkfmAutoStartTest", Spacing = 4, Margin = new Thickness(0, 0, 10, 6) };
-                    var button = new Button { Content = "测试自动启动", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Right };
-                    var status = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
-                    panel.Children.Add(button);
-                    panel.Children.Add(status);
+                    panel = new StackPanel { Name = "TkfmAutoStartTest", Spacing = 6, Margin = new Thickness(0, 0, 10, 8) };
+                    ui = new EmulatorLaunchPanel();
+                    var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
+                    ui.Refresh.Margin = ui.Browse.Margin = new Thickness(0, 0, 6, 0);
+                    buttons.Children.Add(ui.Refresh);
+                    buttons.Children.Add(ui.Browse);
+                    buttons.Children.Add(ui.Test);
+                    panel.Children.Add(new TextBlock { Text = "启动模拟器实例" });
+                    panel.Children.Add(ui.Choice);
+                    panel.Children.Add(buttons);
+                    panel.Children.Add(ui.Inventory);
+                    panel.Children.Add(ui.Status);
+                    panel.Children.Add(ui.Result);
                     parent.Children.Insert(parent.Children.IndexOf(row) + 1, panel);
-                    testPanels.Add(panel);
-                    button.Click += async (_, __) => await TestLaunch(vm.Processor, button, status);
+                    testPanels.Add(panel, ui);
+                    var launch = ui;
+                    launch.Choice.SelectionChanged += (_, _) =>
+                    {
+                        if (launch.Updating || !CanEditEmulator(vm.Processor) || launch.Choice.SelectedItem is not EmulatorChoice choice) return;
+                        try { DispatchDevice.SelectController(vm.Processor, choice); }
+                        catch (Exception ex)
+                        {
+                            launch.TargetKey = null;
+                            SyncLaunchChoice(vm.Processor, launch);
+                            launch.Result.Text = ex.Message;
+                            launch.Result.IsVisible = true;
+                        }
+                    };
+                    launch.Refresh.Click += async (_, _) => await RefreshEmulators(vm.Processor, launch);
+                    launch.Browse.Click += async (_, _) => await BrowseEmulator(vm.Processor, launch);
+                    launch.Test.Click += async (_, _) => await TestLaunch(vm.Processor, launch);
+                    _ = RefreshEmulators(vm.Processor, launch);
                 }
-                var test = (Button)panel.Children[0];
                 var processor = vm.Processor;
-                if (working.Contains(processor.InstanceId) || Busy(processor) || processor.IsConnecting || processor.IsClosed)
-                    test.IsEnabled = false;
-                else if (test.Tag == null) _ = RefreshTestButton(processor, test);
+                bool canEdit = CanEditEmulator(processor);
+                if (!ui.Loading) SyncLaunchChoice(processor, ui);
+                ui.Choice.IsEnabled = canEdit && !ui.Loading && vm.CurrentController == MaaControllerTypes.Adb;
+                ui.Refresh.IsEnabled = canEdit && !ui.Loading && OperatingSystem.IsWindows();
+                ui.Browse.IsEnabled = ui.Refresh.IsEnabled;
+                if (!canEdit || ui.Loading)
+                {
+                    ui.Test.IsEnabled = false;
+                    ui.Status.Text = processor.IsConnecting ? "正在连接设备。"
+                        : !canEdit ? "助手正在准备设备或执行任务，请等到空闲后再测试。"
+                        : "正在读取模拟器实例…";
+                    ui.NextProbe = DateTime.MinValue;
+                }
+                else if (!ui.Probing && DateTime.UtcNow >= ui.NextProbe) _ = RefreshTestButton(processor, ui);
             }
         }
     }
 
-    private async Task RefreshTestButton(MaaProcessor processor, Button button)
+    private bool CanEditEmulator(MaaProcessor processor) => !disposed && !processor.IsClosed && !processor.IsConnecting
+        && !Busy(processor) && !working.Contains(processor.InstanceId);
+
+    private async Task RefreshEmulators(MaaProcessor processor, EmulatorLaunchPanel ui, string manualPath = null)
     {
-        button.Tag = this;
+        if (ui.Loading || disposed) return;
+        ui.Loading = true;
+        ui.Test.IsEnabled = false;
+        ui.Inventory.Text = "正在查找已安装的模拟器和实例…";
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                ui.Inventory.Text = "此系统使用前端已选的 ADB 设备。";
+                return;
+            }
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+            var (choices, issues) = await DispatchDevice.Discover(processor, manualPath, timeout.Token);
+            if (disposed || ui.Choice.GetVisualRoot() == null) return;
+            if (manualPath != null && choices.Any(choice => DispatchDevice.SameManager(choice.Manager, manualPath)))
+                DispatchDevice.RememberManager(processor, manualPath);
+            ui.Choices = choices;
+            if (CanEditEmulator(processor) && processor.ViewModel?.CurrentDevice is not AdbDeviceInfo
+                && choices.FirstOrDefault(choice => choice.Matches(DispatchDevice.Choice(processor))) is { } saved)
+                DispatchDevice.SelectController(processor, saved);
+            ui.TargetKey = null;
+            SyncLaunchChoice(processor, ui);
+            string summary = choices.Count == 0 ? "未找到支持的实例。可以选择 MuMu 或雷电的管理程序。"
+                : "与顶部「当前控制器」同步。";
+            ui.Inventory.Text = issues.Count == 0 ? summary : summary + "\n" + string.Join("\n", issues);
+        }
+        catch (Exception ex)
+        {
+            ui.Inventory.Text = ex is OperationCanceledException ? "读取实例超时，请刷新重试。" : ex.Message;
+        }
+        finally
+        {
+            ui.Loading = false;
+            ui.NextProbe = DateTime.MinValue;
+        }
+    }
+
+    private static void SyncLaunchChoice(MaaProcessor processor, EmulatorLaunchPanel ui)
+    {
+        var target = DispatchDevice.Choice(processor);
+        string key = target?.ToString(Formatting.None) ?? (processor.ViewModel?.CurrentDevice as AdbDeviceInfo)?.AdbSerial ?? "";
+        if (ui.TargetKey == key) return;
+        ui.TargetKey = key;
+        var selected = ui.Choices.FirstOrDefault(choice => choice.Matches(target));
+        var available = ui.Choices;
+        if (selected == null && target != null)
+        {
+            selected = new EmulatorChoice((string)target["manager"], (int)target["index"], (string)target["name"], "待刷新");
+            available = ui.Choices.Append(selected).ToList();
+        }
+        ui.Updating = true;
+        try
+        {
+            ui.Choice.ItemsSource = available;
+            ui.Choice.SelectedItem = selected;
+        }
+        finally { ui.Updating = false; }
+        ui.Result.IsVisible = false;
+        ui.Test.IsEnabled = false;
+        ui.NextProbe = DateTime.MinValue;
+    }
+
+    private async Task BrowseEmulator(MaaProcessor processor, EmulatorLaunchPanel ui)
+    {
+        if (!CanEditEmulator(processor) || ui.Loading || Instances.TopLevel?.StorageProvider is not { } storage) return;
+        try
+        {
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "选择 MuMu 或雷电的模拟器管理程序",
+                FileTypeFilter = new[] { new FilePickerFileType("模拟器管理程序") { Patterns = new[] { "MuMuManager.exe", "ldconsole.exe", "dnconsole.exe" } } }
+            });
+            if (!CanEditEmulator(processor)) return;
+            var file = files.FirstOrDefault();
+            if (file != null && file.Path.IsFile) await RefreshEmulators(processor, ui, file.Path.LocalPath);
+        }
+        catch (Exception ex) { ui.Inventory.Text = ex.Message; }
+    }
+
+    private async Task RefreshTestButton(MaaProcessor processor, EmulatorLaunchPanel ui)
+    {
+        ui.Probing = true;
         try
         {
             var device = DispatchDevice.Snapshot(processor);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            var running = await DispatchDevice.Running(processor, device, timeout.Token);
-            if (!disposed && button.GetVisualRoot() != null)
+            string key = ui.TargetKey;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            string reason = SharedBusy(processor, device) ? "所选设备正在被其他助手配置使用。"
+                : await DispatchDevice.TestUnavailable(processor, device, timeout.Token);
+            if (SharedBusy(processor, device)) reason = "所选设备正在被其他助手配置使用。";
+            DispatchDevice.CheckTarget(processor, device);
+            if (ui.TargetKey == key && CanEditEmulator(processor) && !ui.Loading && ui.Test.GetVisualRoot() != null)
             {
-                DispatchDevice.CheckTarget(processor, device);
-                button.IsEnabled = running == false && !Busy(processor) && !SharedBusy(processor, device)
-                    && !working.Contains(processor.InstanceId);
+                ui.Status.Text = reason ?? "模拟器已关闭，可以测试启动。";
+                ui.Test.IsEnabled = reason == null;
             }
         }
-        catch { button.IsEnabled = false; }
-        finally { button.Tag = null; }
+        catch (Exception ex)
+        {
+            ui.Test.IsEnabled = false;
+            ui.Status.Text = ex is OperationCanceledException ? "查询设备状态超时。" : ex.Message;
+        }
+        finally
+        {
+            ui.Probing = false;
+            ui.NextProbe = DateTime.UtcNow.AddSeconds(5);
+        }
     }
 
-    private async Task TestLaunch(MaaProcessor processor, Button button, TextBlock status)
+    private async Task TestLaunch(MaaProcessor processor, EmulatorLaunchPanel ui)
     {
-        if (Busy(processor) || processor.IsConnecting || processor.IsClosed || !working.Add(processor.InstanceId)) return;
-        button.IsEnabled = false;
-        status.IsVisible = true;
-        status.Text = "正在测试…";
+        if (!CanEditEmulator(processor) || !working.Add(processor.InstanceId)) return;
+        ui.Test.IsEnabled = false;
+        ui.Result.IsVisible = true;
+        ui.Result.Text = "正在测试…";
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         operations[processor.InstanceId] = timeout;
         try
         {
             var device = DispatchDevice.Snapshot(processor);
             if (SharedBusy(processor, device)) throw new InvalidOperationException("设备正在执行其他任务");
-            await DispatchDevice.Prepare(processor, device, true, timeout.Token, "[测试自动启动] ");
-            status.Text = "模拟器已启动，ADB 已就绪。";
+            var unavailable = await DispatchDevice.TestUnavailable(processor, device, timeout.Token);
+            if (unavailable != null) throw new InvalidOperationException(unavailable);
+            await DispatchDevice.Prepare(processor, device, true, timeout.Token, "[测试自动启动] ", () => SharedBusy(processor, device));
+            ui.Result.Text = "模拟器已启动，ADB 已就绪。";
         }
         catch (Exception ex)
         {
-            status.Text = ex is OperationCanceledException ? "启动测试超时。" : ex.Message;
-            processor.AddLog("[测试自动启动] " + status.Text, "OrangeRed");
+            ui.Result.Text = ex is OperationCanceledException ? "启动测试超时或已取消。" : ex.Message;
+            processor.AddLog("[测试自动启动] " + ui.Result.Text, "OrangeRed");
         }
         finally
         {
             operations.Remove(processor.InstanceId);
             working.Remove(processor.InstanceId);
+            ui.NextProbe = DateTime.MinValue;
         }
     }
 
@@ -1078,6 +1251,11 @@ internal sealed class DispatchClock : IDisposable
             processor.SetTasker();
             Change(processor, id, j =>
             {
+                if (job["manager"] != null)
+                {
+                    j["adb"] = (string)job["adb"];
+                    j["serial"] = (string)job["serial"];
+                }
                 j["retry_on_disconnected"] = processor.InstanceConfiguration.GetValue(ConfigurationKeys.RetryOnDisconnected, false);
                 j["auto_detect"] = processor.InstanceConfiguration.GetValue("AutoDetectOnConnectionFailed", true);
                 j["before_task"] = processor.InstanceConfiguration.GetValue("BeforeTask", "None");
@@ -1223,7 +1401,7 @@ internal sealed class DispatchClock : IDisposable
             foreach (var task in startupTasks) task.PropertyChanged -= KeepStartupChecked;
             startupTasks.Clear();
             foreach (var box in startupCheckboxes.Keys.ToArray()) ReleaseStartupCheckbox(box);
-            foreach (var panel in testPanels)
+            foreach (var panel in testPanels.Keys)
                 if (panel.Parent is StackPanel parent) parent.Children.Remove(panel);
             testPanels.Clear();
             foreach (var toggle in dispatchToggles.Keys.ToArray()) UnbindDispatchToggle(toggle);
@@ -1233,6 +1411,29 @@ internal sealed class DispatchClock : IDisposable
             foreach (var box in controllerLabels.Keys.ToArray()) RestoreControllerLabel(box);
         });
     }
+}
+
+internal sealed class EmulatorChoice
+{
+    internal string Manager { get; }
+    internal int Index { get; }
+    internal string Name { get; }
+    internal AdbDeviceInfo Controller { get; }
+    private readonly string status;
+
+    internal EmulatorChoice(string manager, int index, string name, string status, AdbDeviceInfo controller = null)
+    {
+        Manager = manager;
+        Index = index;
+        Name = name;
+        this.status = status;
+        Controller = controller;
+    }
+
+    internal bool Matches(JObject selection) => selection != null && (int?)selection["index"] == Index
+        && DispatchDevice.SameManager((string)selection["manager"], Manager);
+
+    public override string ToString() => $"{Name} · 实例 {Index} · {status}";
 }
 
 internal static class DispatchDevice
@@ -1245,6 +1446,183 @@ internal static class DispatchDevice
             .FirstOrDefault(row => row.InterfaceItem?.Entry == "GameLoginStart")
             ?.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == AutoStartOption);
         return option?.Index == 0;
+    }
+
+    private const string ChoiceKey = "TkfmStartupEmulatorV1";
+    private const string ManagersKey = "TkfmManualEmulatorManagersV1";
+
+    internal static bool SamePath(string a, string b) => string.Equals(a, b,
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    internal static JObject Choice(MaaProcessor processor)
+    {
+        if (!OperatingSystem.IsWindows() || processor.ViewModel?.CurrentController != MaaControllerTypes.Adb)
+            return null;
+        if (processor.ViewModel.CurrentDevice is AdbDeviceInfo device) return ControllerChoice(device);
+        if (processor.ViewModel.IsConnected && processor.Config.AdbDevice.Info is AdbDeviceInfo active)
+            return ControllerChoice(active);
+        return SavedChoice(processor);
+    }
+
+    private static JObject SavedChoice(MaaProcessor processor)
+    {
+        try
+        {
+            var data = JObject.Parse(processor.InstanceConfiguration.GetValue(ChoiceKey, "{}"));
+            return (int?)data["index"] >= 0 && ValidManagerPath((string)data["manager"]) ? data : null;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or OverflowException) { return null; }
+    }
+
+    private static bool ValidManagerPath(string path) => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)
+        && new[] { "MuMuManager.exe", "ldconsole.exe", "dnconsole.exe" }.Any(name => SamePath(name, Path.GetFileName(path)));
+
+    // Both LD console filenames refer to the same installation and instance list.
+    private static string ManagerIdentity(string path) => SamePath(Path.GetFileName(path), "dnconsole.exe")
+        ? Path.Combine(Path.GetDirectoryName(path), "ldconsole.exe") : path;
+
+    internal static bool SameManager(string a, string b) => SamePath(ManagerIdentity(a), ManagerIdentity(b));
+
+    private static JObject ControllerChoice(AdbDeviceInfo device)
+    {
+        try
+        {
+            var extras = JObject.Parse(device.Config ?? "{}")["extras"];
+            bool muMu = extras?["mumu"] is JObject;
+            if (extras?[muMu ? "mumu" : "ld"] is not JObject emulator || (int?)emulator["index"] is not int index || index < 0)
+                return null;
+            string root = (string)emulator["path"];
+            string folder = Path.GetDirectoryName(device.AdbPath);
+            var folders = new[] { folder, root, muMu && !string.IsNullOrWhiteSpace(root) ? Path.Combine(root, "nx_main") : null };
+            var names = muMu ? new[] { "MuMuManager.exe" } : new[] { "ldconsole.exe", "dnconsole.exe" };
+            string manager = folders.Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
+                .SelectMany(path => names.Select(name => Path.Combine(path, name))).FirstOrDefault(File.Exists);
+            return manager == null ? null : new JObject { ["manager"] = manager, ["index"] = index, ["name"] = device.Name };
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or OverflowException) { return null; }
+    }
+
+    internal static bool HasExplicitTarget(MaaProcessor processor) => Choice(processor) != null;
+
+    internal static void SaveControllerChoice(MaaProcessor processor)
+    {
+        if (!OperatingSystem.IsWindows() || processor.ViewModel?.CurrentController != MaaControllerTypes.Adb
+            || processor.ViewModel.CurrentDevice is not AdbDeviceInfo device) return;
+        var choice = ControllerChoice(device);
+        if (JToken.DeepEquals(choice, SavedChoice(processor))) return;
+        processor.InstanceConfiguration.SetValue(ChoiceKey, choice?.ToString(Formatting.None) ?? "{}");
+    }
+
+    internal static void SelectController(MaaProcessor processor, EmulatorChoice choice)
+    {
+        if (processor.ViewModel is not TaskQueueViewModel vm || vm.CurrentController != MaaControllerTypes.Adb
+            || choice.Controller == null) return;
+        if (vm.CurrentDevice is AdbDeviceInfo current && choice.Matches(ControllerChoice(current))) return;
+        var device = vm.Devices.OfType<AdbDeviceInfo>().FirstOrDefault(item => choice.Matches(ControllerChoice(item)))
+            ?? choice.Controller;
+        // Let the native selection update the saved controller, but do not auto-connect a closed instance.
+        var suppress = typeof(TaskQueueViewModel).GetField("_suppressAutoConnect",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("当前前端版本无法同步模拟器选择");
+        var oldSuppress = suppress.GetValue(vm);
+        try
+        {
+            suppress.SetValue(vm, true);
+            if (!vm.Devices.Contains(device)) vm.Devices.Add(device);
+            vm.CurrentDevice = device;
+        }
+        finally { suppress.SetValue(vm, oldSuppress); }
+        SaveControllerChoice(processor);
+    }
+
+    private static string[] ManualManagers(MaaProcessor processor)
+    {
+        try { return JArray.Parse(processor.InstanceConfiguration.GetValue(ManagersKey, "[]")).Values<string>().Where(ValidManagerPath).ToArray(); }
+        catch (JsonException) { return Array.Empty<string>(); }
+    }
+
+    internal static void RememberManager(MaaProcessor processor, string manager)
+    {
+        var paths = ManualManagers(processor).Append(manager).Distinct(StringComparer.OrdinalIgnoreCase);
+        processor.InstanceConfiguration.SetValue(ManagersKey, new JArray(paths).ToString(Formatting.None));
+    }
+
+    internal static async Task<(List<EmulatorChoice>, List<string>)> Discover(MaaProcessor processor, string manual, CancellationToken token)
+    {
+        var known = ManualManagers(processor).Append((string)Choice(processor)?["manager"]).Append(manual).Where(ValidManagerPath).ToArray();
+        if (AppDomain.CurrentDomain.GetData("TKFMaa.FindEmulatorManagers") is not Func<string[]> find)
+            throw new InvalidOperationException("模拟器查找组件未加载，请重新启动助手");
+        string[] registered = await Task.Run(find, token).WaitAsync(token);
+        string[] managers = known.Concat(registered).Where(ValidManagerPath).OrderByDescending(File.Exists)
+            .GroupBy(ManagerIdentity, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToArray();
+        var inventory = await Task.WhenAll(managers.Select(async manager =>
+        {
+            try { return (Rows: await ReadManager(manager, null, token), Error: (string)null); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { return (Rows: new JArray(), Error: $"{Path.GetDirectoryName(manager)}：{ex.Message}"); }
+        }));
+        var choices = new List<EmulatorChoice>();
+        foreach (var row in inventory.SelectMany(result => result.Rows).OfType<JObject>())
+        {
+            string vendor = (string)row["vendor"] == "ld" ? "雷电" : "MuMu";
+            string name = (string)row["name"];
+            string label = string.IsNullOrWhiteSpace(name) ? vendor
+                : name.Contains(vendor, StringComparison.OrdinalIgnoreCase) ? name : vendor + " · " + name;
+            choices.Add(new EmulatorChoice((string)row["manager"], (int)row["index"], label,
+                (bool?)row["running"] switch { true => "运行中", false => "已关闭", _ => "状态未知" }, DeviceInfo(row)));
+        }
+        // Add the installation folder for identically named instances from separate installations.
+        var duplicated = choices.GroupBy(choice => (choice.Name, choice.Index)).Where(group => group.Count() > 1)
+            .SelectMany(group => group).ToArray();
+        foreach (var choice in duplicated)
+        {
+            int i = choices.IndexOf(choice);
+            choices[i] = new EmulatorChoice(choice.Manager, choice.Index,
+                choice.Name + "（" + Path.GetDirectoryName(choice.Manager) + "）", "已找到", choice.Controller);
+        }
+        return (choices.OrderBy(choice => choice.Name, StringComparer.CurrentCulture).ThenBy(choice => choice.Index).ToList(),
+            inventory.Select(result => result.Error).Where(message => message != null).ToList());
+    }
+
+    private static async Task<JArray> ReadManager(string manager, int? index, CancellationToken token)
+    {
+        if (AppDomain.CurrentDomain.GetData("TKFMaa.ReadEmulatorInstances") is not Func<string, int?, CancellationToken, Task<string>> read)
+            throw new InvalidOperationException("模拟器查找组件未加载，请重新启动助手");
+        return JArray.Parse(await read(manager, index, token));
+    }
+
+    private static async Task<JObject> ReadInstance(JObject device, CancellationToken token, bool allowMissing = false)
+    {
+        string manager = (string)device["manager"];
+        int index = (int)device["index"];
+        var rows = await ReadManager(manager, index, token);
+        if (allowMissing && rows.Count == 0) return null;
+        if (rows.Count != 1 || rows[0] is not JObject instance)
+            throw new InvalidOperationException($"无法确认实例 {index}，请刷新并重新选择启动目标");
+        return instance;
+    }
+
+    internal static bool SharesTarget(MaaProcessor processor, JObject device)
+    {
+        string serial = (string)device["serial"];
+        if (!string.IsNullOrWhiteSpace(serial) && (serial == SelectedDevice(processor).Serial || serial == processor.Config.AdbDevice.AdbSerial))
+            return true;
+        if (device["manager"] == null) return false;
+        var choice = Choice(processor);
+        if (choice != null && (int?)choice["index"] == (int?)device["index"] && SameManager((string)choice["manager"], (string)device["manager"]))
+            return true;
+        var selected = SelectedDevice(processor);
+        try
+        {
+            string manager = (string)device["manager"];
+            bool mumu = SamePath(Path.GetFileName(manager), "MuMuManager.exe");
+            var extras = JObject.Parse(selected.Config ?? "{}")["extras"]?[mumu ? "mumu" : "ld"];
+            string root = (string)extras?["path"];
+            if (string.IsNullOrWhiteSpace(root) || (int?)extras?["index"] != (int?)device["index"]) return false;
+            return SamePath(Path.GetDirectoryName(manager), Path.GetFullPath(root))
+                || (mumu && SamePath(Path.GetDirectoryName(manager), Path.Combine(Path.GetFullPath(root), "nx_main")));
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or OverflowException) { return false; }
     }
 
     private static AdbDeviceInfo SavedDevice(MaaProcessor processor) =>
@@ -1272,10 +1650,12 @@ internal static class DispatchDevice
 
     internal static JObject Snapshot(MaaProcessor processor)
     {
+        if (processor.ViewModel?.CurrentController != MaaControllerTypes.Adb)
+            throw new InvalidOperationException("请先在助手中选择 ADB 控制器");
+        if (Choice(processor) is JObject choice) return choice;
         var selected = SelectedDevice(processor);
         string adb = AdbExecutable(selected.Adb);
-        if (processor.ViewModel?.CurrentController != MaaControllerTypes.Adb
-            || adb.Length == 0 || string.IsNullOrWhiteSpace(selected.Serial))
+        if (adb.Length == 0 || string.IsNullOrWhiteSpace(selected.Serial))
             throw new InvalidOperationException("请先选择并保存要使用的 ADB 设备");
         return new JObject { ["adb"] = adb, ["serial"] = selected.Serial };
     }
@@ -1284,6 +1664,44 @@ internal static class DispatchDevice
     {
         CheckTarget(processor, target);
         var active = processor.Config.AdbDevice;
+        if (target["manager"] != null)
+        {
+            if (target["instance_info"] is not JObject instance || processor.ViewModel is not TaskQueueViewModel vm)
+                throw new InvalidOperationException("所选模拟器尚未完成 ADB 准备");
+            var resolved = DeviceInfo(instance);
+            bool changed = !SamePath(active.AdbPath, resolved.AdbPath) || active.AdbSerial != resolved.AdbSerial
+                || active.Config != resolved.Config;
+            if (!Equals(vm.CurrentDevice, resolved))
+            {
+                // Avoid native auto-connect and its concurrent reset while the queue is being prepared.
+                var syncing = typeof(TaskQueueViewModel).GetField("_isSyncing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var suppress = typeof(TaskQueueViewModel).GetField("_suppressAutoConnect", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (syncing == null || suppress == null) throw new InvalidOperationException("当前前端版本无法切换模拟器设备");
+                var oldSync = syncing.GetValue(vm);
+                var oldSuppress = suppress.GetValue(vm);
+                try
+                {
+                    syncing.SetValue(vm, true);
+                    suppress.SetValue(vm, true);
+                    var match = vm.Devices.OfType<AdbDeviceInfo>().FirstOrDefault(item => Equals(item, resolved));
+                    if (match == null) vm.Devices.Add(resolved);
+                    vm.CurrentDevice = match ?? resolved;
+                }
+                finally
+                {
+                    syncing.SetValue(vm, oldSync);
+                    suppress.SetValue(vm, oldSuppress);
+                }
+            }
+            active.Name = resolved.Name;
+            active.AdbPath = resolved.AdbPath;
+            active.AdbSerial = resolved.AdbSerial;
+            active.Config = resolved.Config;
+            active.Info = resolved;
+            processor.InstanceConfiguration.SetValue(ConfigurationKeys.AdbDevice, resolved);
+            if (updateSelection && changed) processor.SetTasker();
+            return;
+        }
         var saved = SavedDevice(processor);
         if (string.IsNullOrWhiteSpace(active.AdbSerial))
         {
@@ -1313,7 +1731,13 @@ internal static class DispatchDevice
     internal static void CheckTarget(MaaProcessor processor, JObject target)
     {
         var current = Snapshot(processor);
-        if ((string)current["serial"] != (string)target["serial"] || !string.Equals(
+        if (current["manager"] != null || target["manager"] != null)
+        {
+            if (!SameManager((string)current["manager"], (string)target["manager"]) || (int?)current["index"] != (int?)target["index"])
+                throw new InvalidOperationException("所选模拟器实例已变更，请重新开始或预约");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace((string)target["adb"]) || (string)current["serial"] != (string)target["serial"] || !string.Equals(
             Path.GetFullPath((string)current["adb"]), Path.GetFullPath((string)target["adb"]),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new InvalidOperationException("当前 ADB 设备与任务登记的设备不一致");
@@ -1377,12 +1801,15 @@ internal static class DispatchDevice
         return result;
     }
 
-    private static async Task<bool> Connected(JObject device, CancellationToken token)
+    private static async Task<bool> Connected(JObject device, CancellationToken token, bool onlineOnly = false)
     {
         string adb = (string)device["adb"], serial = (string)device["serial"];
         var devices = await Command(adb, new[] { "devices" }, token);
-        return devices.Split('\n').Any(line => line.TrimStart().StartsWith(serial + "\t", StringComparison.Ordinal)
-            || line.TrimStart().StartsWith(serial + " ", StringComparison.Ordinal));
+        return devices.Split('\n').Any(line =>
+        {
+            var fields = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            return fields.Length >= 2 && fields[0] == serial && (!onlineOnly || fields[1] == "device");
+        });
     }
 
     private static async Task<bool> Ready(JObject device, CancellationToken token)
@@ -1404,6 +1831,7 @@ internal static class DispatchDevice
     internal static async Task<bool?> Running(MaaProcessor processor, JObject device, CancellationToken token)
     {
         CheckTarget(processor, device);
+        if (device["manager"] != null) return (bool?)(await ReadInstance(device, token))["running"];
         var automatic = Resolve(processor, false);
         string serial = (string)device["serial"];
         if (MuMu(automatic, out var manager, out var index)) return await MuMuRunning(manager, index, serial, token);
@@ -1429,9 +1857,15 @@ internal static class DispatchDevice
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
     }
 
-    internal static async Task Prepare(MaaProcessor processor, JObject device, bool allowStart, CancellationToken token, string label)
+    internal static async Task Prepare(MaaProcessor processor, JObject device, bool allowStart, CancellationToken token,
+        string label, Func<bool> sharedBusy)
     {
         CheckTarget(processor, device);
+        if (device["manager"] != null)
+        {
+            await PrepareInstance(processor, device, allowStart, token, label, sharedBusy);
+            return;
+        }
         string serial = (string)device["serial"];
         if (await Ready(device, token))
         {
@@ -1442,6 +1876,7 @@ internal static class DispatchDevice
         if (!allowStart) throw new InvalidOperationException("ADB 设备未就绪，自动启动模拟器已关闭");
         var running = await Running(processor, device, token);
         CheckTarget(processor, device);
+        if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
         var command = Resolve(processor, true);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
@@ -1493,6 +1928,18 @@ internal static class DispatchDevice
     internal static async Task Close(MaaProcessor processor, JObject device, CancellationToken token)
     {
         CheckTarget(processor, device);
+        if (device["manager"] != null)
+        {
+            var selected = await ReadInstance(device, token);
+            string selectedSerial = (string)device["serial"];
+            if ((string)selected["vendor"] != "mumu" || (bool?)selected["running"] != true
+                || string.IsNullOrWhiteSpace(selectedSerial) || selectedSerial != (string)selected["serial"]
+                || selectedSerial != processor.Config.AdbDevice.AdbSerial || !SamePath((string)selected["adb"], processor.Config.AdbDevice.AdbPath))
+                throw new InvalidOperationException("当前模拟器没有可确认的单实例关闭命令，已保留运行状态");
+            CheckTarget(processor, device);
+            await MuMuControl(selected, "shutdown", token);
+            return;
+        }
         if (MuMu(Resolve(processor, false), out var manager, out var index))
         {
             var result = await Command(manager, new[] { "control", "-v", index, "shutdown" }, token);
@@ -1500,7 +1947,7 @@ internal static class DispatchDevice
             return;
         }
         string serial = (string)device["serial"];
-        if (Regex.IsMatch(serial, @"^emulator-[0-9]+$") && await Connected(device, token))
+        if (!IsLdDevice(SelectedDevice(processor).Config) && Regex.IsMatch(serial, @"^emulator-[0-9]+$") && await Connected(device, token))
         {
             CheckTarget(processor, device);
             await Command((string)device["adb"], new[] { "-s", serial, "emu", "kill" }, token);
@@ -1509,12 +1956,126 @@ internal static class DispatchDevice
         throw new InvalidOperationException("当前模拟器没有可确认的单实例关闭命令，已保留运行状态");
     }
 
+    private static bool IsLdDevice(string config)
+    {
+        try { return JObject.Parse(config ?? "{}")["extras"]?["ld"] != null; }
+        catch (JsonException) { return false; }
+    }
+
+    internal static async Task<string> TestUnavailable(MaaProcessor processor, JObject device, CancellationToken token)
+    {
+        bool? running = await Running(processor, device, token);
+        if (running == true) return "模拟器已在运行。关闭所选实例后可测试冷启动。";
+        if (running == null) return "无法确认模拟器是否关闭，请检查设备或管理程序。";
+        if (device["manager"] == null && Resolve(processor, true).Length != 2)
+            return "当前 ADB 设备没有可用的启动程序。请在上方选择具体实例，或使用前端的自定义启动设置。";
+        return null;
+    }
+
+    private static AdbDeviceInfo DeviceInfo(JObject instance)
+    {
+        string vendor = (string)instance["vendor"];
+        var extras = new JObject { ["enable"] = true, ["path"] = (string)instance["root"], ["index"] = (int)instance["index"] };
+        if (vendor == "ld") extras["pid"] = (int)instance["pid"];
+        var config = new JObject { ["extras"] = new JObject { [vendor] = extras } };
+        return new AdbDeviceInfo((string)instance["name"], (string)instance["adb"], (string)instance["serial"],
+            AdbScreencapMethods.EmulatorExtras, AdbInputMethods.Default, config.ToString(Formatting.None), "./MaaAgentBinary");
+    }
+
+    private static async Task MuMuControl(JObject instance, string action, CancellationToken token)
+    {
+        string index = ((int)instance["index"]).ToString(CultureInfo.InvariantCulture);
+        string result = await Command((string)instance["manager"], new[] { "control", "-v", index, action }, token);
+        if (result.TrimStart().StartsWith("{")) ParseManager(result);
+    }
+
+    private static void SetEndpoint(JObject device, JObject instance)
+    {
+        device["adb"] = (string)instance["adb"];
+        device["serial"] = (string)instance["serial"];
+    }
+
+    private static async Task PrepareInstance(MaaProcessor processor, JObject device, bool allowStart, CancellationToken token,
+        string label, Func<bool> sharedBusy)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        var wait = timeout.Token;
+        try
+        {
+            var instance = await ReadInstance(device, wait);
+            CheckTarget(processor, device);
+            SetEndpoint(device, instance);
+            if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+            bool? running = (bool?)instance["running"];
+            if (running == null) throw new InvalidOperationException("无法确认所选实例的运行状态");
+            if (running == false)
+            {
+                if (!allowStart) throw new InvalidOperationException("所选实例已关闭，自动启动模拟器已关闭");
+                if ((string)instance["vendor"] == "ld")
+                {
+                    if (await Connected(device, wait, onlineOnly: true))
+                        throw new InvalidOperationException("所选雷电实例已关闭，但它的 ADB 地址已被占用");
+                    CheckTarget(processor, device);
+                    if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+                    string index = ((int)instance["index"]).ToString(CultureInfo.InvariantCulture);
+                    await Command((string)instance["manager"], new[] { "launch", "--index", index }, wait);
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty((string)instance["serial"]) && await Connected(device, wait, onlineOnly: true))
+                        throw new InvalidOperationException("所选 MuMu 实例已关闭，但它的 ADB 地址已被占用");
+                    CheckTarget(processor, device);
+                    if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+                    await MuMuControl(instance, "launch", wait);
+                }
+                processor.AddLog(label + $"已请求启动 {(string)instance["name"]} · 实例 {(int)instance["index"]}，等待 ADB 就绪。", changeColor: false);
+            }
+            else if (!allowStart && (string)instance["serial"] == "")
+                throw new InvalidOperationException("所选实例已运行，管理程序未返回 ADB 地址");
+
+            while (true)
+            {
+                wait.ThrowIfCancellationRequested();
+                CheckTarget(processor, device);
+                // A manager can briefly omit the selected instance during boot. Only probe ADB with a fresh row.
+                if (instance != null) SetEndpoint(device, instance);
+                if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+                if ((string)instance?["launchError"] is string error && (bool?)instance["running"] != true)
+                    throw new InvalidOperationException("模拟器启动失败：" + error);
+                if ((bool?)instance?["running"] == true && !string.IsNullOrWhiteSpace((string)instance["serial"])
+                    && ((string)instance["vendor"] != "ld" || (int)instance["pid"] > 0) && await Ready(device, wait))
+                {
+                    var confirmed = await ReadInstance(device, wait, allowMissing: allowStart);
+                    wait.ThrowIfCancellationRequested();
+                    CheckTarget(processor, device);
+                    if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+                    if ((bool?)confirmed?["running"] == true && (string)confirmed["serial"] == (string)device["serial"]
+                        && (int)instance["pid"] == (int)confirmed["pid"])
+                    {
+                        device["instance_info"] = confirmed;
+                        processor.AddLog(label + $"ADB 设备 {(string)device["serial"]} 已就绪。", changeColor: false);
+                        return;
+                    }
+                }
+                if (!allowStart) throw new InvalidOperationException("所选实例的 ADB 尚未就绪，自动启动模拟器已关闭");
+                await Task.Delay(2000, wait);
+                instance = await ReadInstance(device, wait, allowMissing: true);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("等待所选模拟器就绪超过三分钟，请检查实例状态及 ADB 调试设置");
+        }
+    }
+
     private static async Task<string> Command(string executable, IEnumerable<string> arguments, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.GetDirectoryName(executable) ?? string.Empty,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
