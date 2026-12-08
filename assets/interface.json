@@ -1,13 +1,13 @@
 {
     "interface_version": 2,
     "name": "TKFMaaR",
-    "title": "TKFMaaR v2.5",
+    "title": "TKFMaaR v2.6",
     "icon": "./logo.png",
     "description": "天下布魔小助手~",
     "contact": "https://github.com/RShock/TKFMaaR/issues",
     "license": "MIT",
     "github": "https://github.com/RShock/TKFMaaR",
-    "version": "2.5",
+    "version": "2.6",
     "controller": [
         {
             "name": "安卓端",
@@ -1274,7 +1274,7 @@
             "inputs": [
                 {
                     "name": "次数",
-                    "pipeline_type": "int",
+                    "pipeline_type": "string",
                     "default": "4",
                     "verify": "^[1-9][0-9]*$",
                     "pattern_msg": "请输入正整数"
