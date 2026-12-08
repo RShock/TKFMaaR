@@ -437,19 +437,21 @@ class DailyAffairsInitialize(CustomAction):
             print(f"[每日政务] 无法读取扫荡日期记录，本轮跳过三个前置扫荡。{error}", flush=True)
             return True
 
+        scope = "[每日政务 / 多账号]" if account_mode else "[每日政务]"
         eligible = []
         for kind in selected:
             last = session.last_sweeps.get(kind)
-            if not account_mode and last is not None and today - last < SWEEP_INTERVAL:
+            if last is not None and today - last < SWEEP_INTERVAL:
                 due = last + SWEEP_INTERVAL
-                print(f"[每日政务] {LABELS[kind]}上次确认扣券或无票的日期为 {last:%Y-%m-%d}，最早 {due:%Y-%m-%d} 再检查。", flush=True)
+                print(f"{scope} {LABELS[kind]}未到期，跳过。上次确认扣券或无票为 {last:%Y-%m-%d}，{due:%Y-%m-%d} 起再检查。",
+                      flush=True)
             else:
                 eligible.append(kind)
         session.selected = tuple(eligible)
         session.handed_off = not eligible
         if eligible:
             names = "、".join(LABELS[kind] for kind in eligible)
-            print(f"[每日政务] 本轮可扫荡：{names}。每项最多3次。", flush=True)
+            print(f"{scope} 本轮可扫荡：{names}。每项最多3次。", flush=True)
         return True
 
 

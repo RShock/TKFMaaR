@@ -32,7 +32,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     internal const string ConfigKey = "TkfmAccountProfilesV1";
     internal const string TaskEntry = "AccountSwitchStart";
     internal const string WarningText =
-        "为简化逻辑，多账号模式下不支持【自动派遣】中的【最速派遣】和【每隔2天清一次常驻门票】";
+        "多账号模式下停用最速派遣。常驻门票按账号和副本分别计算两天扫荡间隔。";
     internal const string ServerText = "目前仅支持工口服（没有E服账号测试）";
     internal const string SingleAccountHint = "只有一个账号的无需配置";
     internal const string NoSelectedAccountHint = "未选中账号时，不切换账号，直接执行后续。";
