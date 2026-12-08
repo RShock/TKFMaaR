@@ -2751,6 +2751,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyRecruitmentImmediateSlot1Ready",
             "DailyRecruitmentImmediateSlot1Confirm",
+            "DailyRecruitmentImmediateSlot1RecruitButton",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -2906,6 +2907,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyRecruitmentImmediateSlot2Ready",
             "DailyRecruitmentImmediateSlot2Confirm",
+            "DailyRecruitmentImmediateSlot2RecruitButton",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -3061,6 +3063,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyRecruitmentImmediateSlot3Ready",
             "DailyRecruitmentImmediateSlot3Confirm",
+            "DailyRecruitmentImmediateSlot3RecruitButton",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -3216,6 +3219,7 @@
             "[JumpBack]CommonWaitLoading",
             "DailyRecruitmentImmediateSlot4Ready",
             "DailyRecruitmentImmediateSlot4Confirm",
+            "DailyRecruitmentImmediateSlot4RecruitButton",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {

@@ -147,20 +147,29 @@ def _valid_slot(slot) -> bool:
     return type(slot) is int and slot in RECRUITMENT_SLOTS
 
 
+def _recruitment_attempt_count(context):
+    # Confirmed attempts are appended without gaps. Find the last one without
+    # re-reading the full ledger on each recognition callback.
+    low, high = 0, 1
+    while context.get_anchor(f"TkfmRecruitmentAttempt{high}"):
+        low, high = high, high * 2
+    while high - low > 1:
+        midpoint = (low + high) // 2
+        if context.get_anchor(f"TkfmRecruitmentAttempt{midpoint}"):
+            low = midpoint
+        else:
+            high = midpoint
+    return low
+
+
 def _recruitment_budget(context):
     config = (context.get_node_data("DailyRecruitmentBudgetConfig") or {}).get("attach", {})
-    enabled = True
     maximum = config.get("total", 1)
-    if type(maximum) is not int or not 1 <= maximum <= 100:
-        raise ValueError("征才总次数必须为 1–100 的整数")
-    entries = []
-    if enabled:
-        for index in range(1, 101):
-            entry = context.get_anchor(f"TkfmRecruitmentAttempt{index}")
-            if not entry:
-                break
-            entries.append(entry)
-    return enabled, maximum, entries
+    if isinstance(maximum, str) and re.fullmatch(r"[1-9][0-9]*", maximum):
+        maximum = int(maximum)
+    if type(maximum) is not int or maximum < 1:
+        raise ValueError("征才总次数必须为正整数")
+    return maximum, _recruitment_attempt_count(context)
 
 
 def _slot_outcome(context, slot):
@@ -259,9 +268,9 @@ class DailyRecruitmentResumePendingEmpty(CustomAction):
             clear_recovered_recruitment_pending(context)
             _SLOT_SESSIONS.pop(slot, None)
             _OVERVIEW_OBSERVATIONS.pop(f"login_pending_empty_{slot}", None)
-            _, maximum, entries = _recruitment_budget(context)
+            maximum, processed = _recruitment_budget(context)
             print(f"[全境征才] 登录恢复后连续确认第{slot}栏仍为空，上一笔提交未开始；"
-                  f"保留已确认{len(entries)}/{maximum}次，重新打开本栏读取词条；不补发刷新或加速额度。", flush=True)
+                  f"保留已确认{processed}/{maximum}次，重新打开本栏读取词条；不补发刷新或加速额度。", flush=True)
             return True
         except Exception as error:
             print(f"[全境征才] 登录后核对待确认栏位失败：{error}", flush=True)
@@ -279,12 +288,12 @@ class DailyRecruitmentBudgetState(CustomRecognition):
             _ensure_task_session(argv.task_detail.task_id)
             if mode != "finished" and not _valid_slot(slot):
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_slot"})
-            enabled, maximum, entries = _recruitment_budget(context)
-            detail = {"mode": mode, "slot": slot, "processed": len(entries), "maximum": maximum}
+            maximum, processed = _recruitment_budget(context)
+            detail = {"mode": mode, "slot": slot, "processed": processed, "maximum": maximum}
             box = None
             if mode == "can_open":
-                allowed = not enabled or (
-                    len(entries) < maximum and _pending_slot(context) is None
+                allowed = (
+                    processed < maximum and _pending_slot(context) is None
                     and _slot_outcome(context, slot) not in {
                         f"DailyRecruitmentSlot{slot}CountRecruit", f"DailyRecruitmentSlot{slot}CountLeader"
                     }
@@ -294,18 +303,13 @@ class DailyRecruitmentBudgetState(CustomRecognition):
                     if result and result.hit:
                         box = result.box
             elif mode == "can_accelerate":
-                # A missed opening click may be retried, but after submitting the
-                # confirmation only wait for its result or retry that same prompt.
-                # Returning home cannot grant another ticket-consuming submission.
-                confirmed = context.get_hit_count(f"DailyRecruitmentImmediateSlot{slot}Confirm") > 0
-                detail["confirmation_attempted"] = confirmed
-                if len(entries) < maximum and _planned_acceleration(context, slot) and not confirmed:
+                if processed < maximum and _planned_acceleration(context, slot):
                     box = OVERVIEW_BOX
             elif _overview_is_clear(context, argv.image):
                 if mode == "finished":
                     states = [_overview_slot_state(context, argv.image, number) for number in RECRUITMENT_SLOTS]
                     finished = (
-                        (len(entries) >= maximum or (maximum <= 4 and "empty" not in states))
+                        (processed >= maximum or (maximum <= 4 and "empty" not in states))
                         and _pending_slot(context) is None
                         and "ready" not in states
                         and all(state in KNOWN_OVERVIEW_STATES for state in states)
@@ -345,25 +349,27 @@ class DailyRecruitmentRecordAttempt(CustomAction):
             if not param or not _valid_slot(param.get("slot")) or param.get("outcome") not in {"Recruit", "Leader"}:
                 return False
             slot, outcome = param["slot"], param["outcome"]
-            enabled, maximum, entries = _recruitment_budget(context)
+            maximum, processed = _recruitment_budget(context)
             node = f"DailyRecruitmentSlot{slot}Count{outcome}"
-            if enabled and _slot_outcome(context, slot) != node:
+            if _slot_outcome(context, slot) != node:
                 # Each ordinal has its own pending marker; the same slot can be recruited in
                 # several batches, so the node name alone cannot identify a ledger write.
-                appended = bool(entries) and entries[-1] == node and context.get_anchor(
-                    f"TkfmRecruitmentWriting{len(entries)}"
-                ) == node
+                appended = (
+                    processed > 0
+                    and context.get_anchor(f"TkfmRecruitmentAttempt{processed}") == node
+                    and context.get_anchor(f"TkfmRecruitmentWriting{processed}") == node
+                )
                 if not appended:
-                    if len(entries) >= maximum:
+                    if processed >= maximum:
                         return False
-                    if not context.set_anchor(f"TkfmRecruitmentWriting{len(entries) + 1}", node):
+                    if not context.set_anchor(f"TkfmRecruitmentWriting{processed + 1}", node):
                         return False
-                    if not context.set_anchor(f"TkfmRecruitmentAttempt{len(entries) + 1}", node):
+                    if not context.set_anchor(f"TkfmRecruitmentAttempt{processed + 1}", node):
                         return False
+                    processed += 1
                 if not context.set_anchor(f"TkfmRecruitmentSlot{slot}Outcome", node):
                     return False
-                _, _, entries = _recruitment_budget(context)
-                suffix = "；总次数已达标，保留剩余招募自然倒计时" if len(entries) == maximum else ""
+                suffix = "；总次数已达标，保留剩余招募自然倒计时" if processed == maximum else ""
                 session = _SLOT_SESSIONS.get(slot, {})
                 submitted = session.get("submitted")
                 expected_actions = {"recruit_guaranteed", "recruit_fallback"} if outcome == "Recruit" else {"skip_leader"}
@@ -374,8 +380,8 @@ class DailyRecruitmentRecordAttempt(CustomAction):
                         f"第{slot}栏：已确认开始征才；本次词条和选词记录不可用"
                         if outcome == "Recruit" else f"第{slot}栏：已确认保留领袖词条，本栏没有开始征才"
                     )
-                print(f"[全境征才] {result}。已处理 {len(entries)}/{maximum}{suffix}", flush=True)
-            if not context.set_anchor(f"TkfmRecruitmentWriting{len(entries)}", "DailyRecruitmentBudgetConfig"):
+                print(f"[全境征才] {result}。已处理 {processed}/{maximum}{suffix}", flush=True)
+            if not context.set_anchor(f"TkfmRecruitmentWriting{processed}", "DailyRecruitmentBudgetConfig"):
                 return False
             if not context.set_anchor(RECRUITMENT_PENDING_ANCHOR, "DailyRecruitmentBudgetConfig"):
                 return False
@@ -419,7 +425,7 @@ class DailyRecruitmentFinishBatch(CustomAction):
 class DailyRecruitmentPlanVacancies(CustomAction):
     def run(self, context, argv):
         try:
-            _, maximum, entries = _recruitment_budget(context)
+            maximum, processed = _recruitment_budget(context)
             if _pending_slot(context) is not None:
                 return False
             image = context.tasker.controller.cached_image
@@ -429,7 +435,7 @@ class DailyRecruitmentPlanVacancies(CustomAction):
             if any(state not in KNOWN_OVERVIEW_STATES for state in states.values()):
                 return False
             # Existing ready results already provide vacancies without spending acceleration tickets.
-            needed = max(0, maximum - len(entries) - sum(state == "ready" for state in states.values()))
+            needed = max(0, maximum - processed - sum(state == "ready" for state in states.values()))
             targets = [slot for slot, state in states.items() if state == "recruiting"][:needed] if maximum > 4 else []
             for slot, state in states.items():
                 # A naturally finished slot is collected together with planned accelerated slots.
@@ -437,7 +443,7 @@ class DailyRecruitmentPlanVacancies(CustomAction):
                 value = f"__DailyRecruitmentSlot{slot}CanAccelerate" if reusable else "DailyRecruitmentBudgetConfig"
                 if not context.set_anchor(f"TkfmRecruitmentSlot{slot}Accelerate", value):
                     return False
-            print(f"[全境征才] 已处理 {len(entries)}/{maximum}，本批仅加速栏位 {targets}；其余自然倒计时", flush=True)
+            print(f"[全境征才] 已处理 {processed}/{maximum}，本批仅加速栏位 {targets}；其余自然倒计时", flush=True)
             return True
         except Exception as error:
             print(f"[全境征才] 栏位规划失败：{error}", flush=True)
@@ -780,8 +786,8 @@ class DailyRecruitOverviewComplete(CustomRecognition):
             if not _overview_is_clear(context, argv.image):
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "not_clear_overview"})
             states = [_overview_slot_state(context, argv.image, slot) for slot in RECRUITMENT_SLOTS]
-            enabled, maximum, entries = _recruitment_budget(context)
-            exhausted = enabled and len(entries) >= maximum
+            maximum, processed = _recruitment_budget(context)
+            exhausted = processed >= maximum
             complete = _pending_slot(context) is None and all(
                 state in {"recruiting", "ready", "skipped_leader"} or (exhausted and state == "empty")
                 for state in states
