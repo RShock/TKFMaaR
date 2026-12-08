@@ -30,6 +30,7 @@ MAX_BATCH = 10
 FINISH_OVERFLOW_LIMIT = 3
 INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
+RETRYABLE_READ_STOP = "连续六次无法明确读取调教数字，停止消耗"
 ROOM_FINISH_WAIT = 4.5
 STORY_FOLLOWUP_WAIT = 2.0
 BONUS_FILTER_WAIT = 3.0
@@ -77,7 +78,6 @@ class TrainingSession:
     finish_probe_until: float = 0.0
     finish_deadline: float | None = None
     story_declined: bool = False
-    limit_seen: bool = False
     reenter: bool = False
     last_completed_at_confirmed: int | None = None
     finishing_item_used: bool = False
@@ -350,12 +350,22 @@ def _settlement_error(session, snapshot, reason):
 def _settle(session, snapshot):
     pending = session.pending
     item = snapshot["items"][pending["index"]]
-    elapsed = time.monotonic() - pending["time"]
-    if snapshot["tab"] != pending["tab"] or item["value"] != pending["value"] or item["count"] is None:
-        if elapsed >= RESPONSE_TIMEOUT:
+    now = time.monotonic()
+    deadline = max(pending["time"] + RESPONSE_TIMEOUT, session.finish_deadline or 0)
+    same_item = snapshot["tab"] == pending["tab"] and item["value"] == pending["value"]
+    consumed = pending["stock"] - item["count"] if same_item and item["count"] is not None else None
+    # Near the cap, infinity can replace the stock even before the progress display updates.
+    can_finish = pending["sent"] * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"])
+    closing = snapshot["progress"] < pending["progress"] or snapshot["progress"] == 10000
+    if can_finish and (closing or (consumed is not None and consumed > pending["sent"])):
+        if now >= deadline:
+            raise _settlement_error(session, snapshot, "收尾后未确认自由调教模式，保留末批账目")
+        return
+    if consumed is None:
+        if now >= deadline:
             raise _settlement_error(session, snapshot, "连点后道具或库存无法确认，保留未结清账目，停止消耗")
         return
-    consumed = pending["stock"] - item["count"]
+    elapsed = now - pending["time"]
     if not 0 <= consumed <= pending["sent"]:
         raise _settlement_error(session, snapshot, "库存变化超出本批发送次数，停止消耗")
     observed = snapshot["progress"] - pending["progress"]
@@ -413,22 +423,26 @@ def _stop_at_budget(session, energy):
 
 
 def _finish_room(session, energy):
-    # Free mode replaces stock with infinity and hides energy. Confirm a last
-    # batch only if every capacity consistent with the pre-batch readings implies
-    # the same number of items to reach the observed hard cap.
+    # Reaching free mode proves the cap was reachable within the sent clicks.
+    # Intersect that bound with the range from the rounded pre-batch progress.
     if session.pending:
         pending = session.pending
         low, high = _remaining_range(pending["progress"], pending["capacity"])
         value = pending["value"]
-        minimum, maximum = (low + value - 1) // value, (high + value - 1) // value
-        if not (1 <= minimum == maximum <= pending["sent"]):
+        minimum = (low + value - 1) // value
+        maximum = min((high + value - 1) // value, pending["sent"])
+        if not (1 <= minimum == maximum):
             session.stop = str(_settlement_error(session, None, "房间完成后隐藏库存，无法唯一确认最后一批消耗"))
             session.settlement_abandoned = True
             _log(session, session.stop)
             return
         session.confirmed += minimum
         session.pending = None
-        _log(session, f"房间上限已确认，按批前缺口{low}–{high}分和单个+{value}分唯一核定最后{minimum}次。")
+        _log(
+            session,
+            f"已识别自由调教模式，批前缺口{low}–{high}分，道具+{value}分，"
+            f"本批发送{pending['sent']}次，确认消耗{minimum}次。",
+        )
     if not _stop_at_budget(session, energy):
         if session.last_completed_at_confirmed == session.confirmed:
             session.stop = "再次进入已完成的房间且没有新的消耗，停止重进"
@@ -444,6 +458,9 @@ def _step(context, image, session):
     page = _page(context, image)
     if page is None:
         return
+    if _find(context, image, "FreeMode"):
+        _finish_room(session, None)
+        return
     tab, shift = page
     snapshot = _snapshot(context, image, tab, shift, session)
     if snapshot is not None and snapshot["progress"] >= 10000 and session.finish_deadline is None:
@@ -452,13 +469,14 @@ def _step(context, image, session):
     if snapshot is None:
         session.read_failures += 1
         if session.pending:
-            if time.monotonic() - session.pending["time"] >= RESPONSE_TIMEOUT:
+            deadline = max(session.pending["time"] + RESPONSE_TIMEOUT, session.finish_deadline or 0)
+            if time.monotonic() >= deadline:
                 raise _settlement_error(session, None, "连点后无法读取点数或进度，保留账目并停止")
             return
         if time.monotonic() < max(session.finish_probe_until, session.finish_deadline or 0):
             return
         if session.read_failures >= 6:
-            raise RuntimeError("连续六次无法明确读取调教数字，停止消耗")
+            raise RuntimeError(RETRYABLE_READ_STOP)
         return
     session.read_failures = 0
     if session.pending:
@@ -672,6 +690,23 @@ class DailyTrainingInitialize(CustomAction):
             return False
 
 
+@AgentServer.custom_action("DailyTrainingPrepareFailureResume")
+class DailyTrainingPrepareFailureResume(CustomAction):
+    def run(self, context, argv):
+        session = _session(context)
+        if session.pending is not None:
+            _log(session, "继续任务：上一批消耗仍未结清，保留账目，停止继续消耗。")
+            return False
+        if session.stop == RETRYABLE_READ_STOP:
+            session.stop = ""
+            session.read_failures = 0
+        if session.stop and not session.goal_met:
+            _log(session, f"继续任务：安全停止条件仍有效。{session.stop}")
+            return False
+        _log(session, f"继续任务：保留本轮已确认{session.confirmed}次、已发出{session.issued}次及原目标。")
+        return True
+
+
 @AgentServer.custom_recognition("DailyTrainingState")
 class DailyTrainingState(CustomRecognition):
     def analyze(self, context, argv):
@@ -744,7 +779,6 @@ class DailyTrainingEnterRoom(CustomAction):
             session.finish_probe_until = 0.0
             session.finish_deadline = None
             session.story_declined = False
-            session.limit_seen = False
             session.item_tier = 1 if session.mode == "fallback" else (3 if session.prefer_tier_three else None)
             session.tier_has_stock_that_would_overflow = False
             session.item_read_failures = 0
@@ -873,7 +907,7 @@ class DailyTrainingClosePrompt(CustomAction):
                     session.story_declined = True
                     session.finish_deadline = time.monotonic() + STORY_FOLLOWUP_WAIT
                 elif kind == "limit":
-                    session.limit_seen = True
+                    session.finish_deadline = max(session.finish_deadline or 0, time.monotonic() + STORY_FOLLOWUP_WAIT)
                 _log(session, "检测到剧情邀请，选择取消，复查房间状态。" if kind == "story" else "检测到已达到调教上限，关闭提示，复查本批消耗。")
             else:
                 return False
@@ -886,13 +920,7 @@ class DailyTrainingClosePrompt(CustomAction):
 @AgentServer.custom_action("DailyTrainingFinishRoom")
 class DailyTrainingFinishRoom(CustomAction):
     def run(self, context, argv):
-        session = _session(context)
-        if session.limit_seen:
-            _finish_room(session, None)
-        elif session.finish_deadline is None:
-            session.finish_deadline = time.monotonic() + ROOM_FINISH_WAIT
-        elif time.monotonic() >= session.finish_deadline:
-            _finish_room(session, None)
+        _finish_room(_session(context), None)
         return True
 
 
@@ -910,7 +938,6 @@ class DailyTrainingPrepareNextVisit(CustomAction):
         session.finish_probe_until = 0.0
         session.finish_deadline = None
         session.story_declined = False
-        session.limit_seen = False
         session.group_filter_active = False
         session.bonus_filter_clicked_at = None
         session.bonus_label_seen = False

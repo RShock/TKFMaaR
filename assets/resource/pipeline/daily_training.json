@@ -1437,9 +1437,19 @@
                     "success_any_hit": [
                         "DailyTrainingGoalMetOnMain"
                     ],
+                    "failure_resume_prepare": "DailyTrainingPrepareFailureResume",
                     "non_retryable_hit": "DailyTrainingStoppedOnMain",
                     "non_retryable_reason": "调教未达到本轮目标，已安全停止。具体原因见调教日志。"
                 }
+            }
+        }
+    },
+    "DailyTrainingPrepareFailureResume": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingPrepareFailureResume",
+                "custom_action_param": {}
             }
         }
     },
@@ -2386,7 +2396,7 @@
                                     56
                                 ],
                                 "expected": [
-                                    "自由调教模式"
+                                    "^自由[调調]教模式$"
                                 ]
                             }
                         }
