@@ -137,21 +137,15 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 return RetryAccountStep(context, processor, entry, label, restartOnFailure,
                     successAnyHit, continueQueueFailureHit);
             }
-            if (IncompleteMemberLogin(context))
-            {
-                return failureBehavior == PauseBehavior
-                    ? PauseForFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure)
-                    : FinishFailure(processor, label + "的工口会员重新登录失败。", continueAfterFailure);
-            }
-            if (HitCount(context, nonRetryableHit) > previousNonRetryableHits)
-            {
-                string reason = (string?)param["non_retryable_reason"] ?? label + "尚未满足游戏内的前置条件。";
-                return restartOnFailure
-                    ? FinishFailure(processor, reason, continueAfterFailure)
-                    : PauseForFailure(processor, reason, continueAfterFailure);
-            }
+            bool memberLoginFailed = IncompleteMemberLogin(context);
+            bool safetyStop = HitCount(context, nonRetryableHit) > previousNonRetryableHits;
+            string? failureResumeReason = memberLoginFailed ? label + "的工口会员重新登录失败。"
+                : safetyStop ? (string?)param["non_retryable_reason"] ?? label + "尚未满足游戏内的前置条件。"
+                : null;
+            if (failureResumeReason != null && restartOnFailure)
+                return FinishFailure(processor, failureResumeReason, continueAfterFailure);
             bool returnedHome = false;
-            if (!string.IsNullOrWhiteSpace(homeRetryPrefix) && WebPageFaultCount(context) == 0
+            if (failureResumeReason == null && !string.IsNullOrWhiteSpace(homeRetryPrefix) && WebPageFaultCount(context) == 0
                 && context.GetHitCount("TkfmRecoveryReturnHomeRequested", out var returnRequests)
                 && returnRequests > 0)
             {
@@ -160,32 +154,49 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             }
             if (Cancelled(context, processor)) return false;
 
+            bool webPageUnavailable = WebPageFaultCount(context) > 0;
+            if (!returnedHome && !restartOnFailure && (failureResumeReason != null || !webPageUnavailable))
+            {
+                string reason = failureResumeReason ?? label + "执行失败。";
+                bool? resume = WaitForFailureResume(processor, reason);
+                if (Cancelled(context, processor) || resume == false) return false;
+                if (resume == null)
+                    return FinishFailure(processor, reason + " 暂停服务不可用。", continueAfterFailure);
+                returnedHome = RecoverAfterFailureResume(context, processor, label);
+                if (Cancelled(context, processor)) return false;
+                if (!returnedHome)
+                {
+                    RecordFailure(context, label + "继续后未能恢复主页");
+                    return FinishFailure(processor, label + "继续后未能恢复主页。", continueAfterFailure);
+                }
+                string? prepare = (string?)param["failure_resume_prepare"];
+                if (!string.IsNullOrWhiteSpace(prepare) && !RunOnce(context, processor, prepare))
+                {
+                    if (Cancelled(context, processor)) return false;
+                    RecordFailure(context, label + "继续后未通过任务安全检查");
+                    return FinishFailure(processor, label + "继续后未通过任务安全检查，请查看任务日志。",
+                        continueAfterFailure);
+                }
+            }
+
             if (!returnedHome)
             {
-                bool webPageUnavailable = WebPageFaultCount(context) > 0;
-                if (!restartOnFailure && !webPageUnavailable)
-                    return PauseForFailure(processor, label + "执行失败。", continueAfterFailure);
-
                 processor.AddLog("[异常恢复] " + label + (webPageUnavailable
                     ? "：识别到网页无法打开，结束游戏进程并重新登录。"
                     : "：结束游戏进程并重新登录。"), "OrangeRed");
                 // The login module already stops and starts the game in its own entry.
                 if (args.NodeName != "GameLoginStart")
                 {
-                    ResetNavigationHits(context, "Game");
-                    string loginOverride = LoginOverride(context, processor).ToString(Formatting.None);
-                    if (!RunAttempt(context, processor, "TkfmRecoveryRestartGame",
-                        new[] { "GameMainReady" }, loginOverride))
+                    if (!RestartGame(context, processor))
                     {
                         if (Cancelled(context, processor)) return false;
                         RecordFailure(context, label + "的重启或登录失败");
                         return FinishFailure(processor, label + "的重启或登录失败。", continueAfterFailure);
                     }
-                    MarkGamePrepared(processor);
                 }
             }
 
-            // Both methods use the same navigation reset, entry, and completion checks.
+            // All recovery paths use the same navigation reset, entry, and completion checks.
             if (Cancelled(context, processor)) return false;
             ResetNavigationHits(context);
             string retryOverride = RetryOverride(entry).ToString(Formatting.None);
@@ -214,9 +225,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             LoggerHelper.Error("TKFMaa 恢复调度异常", ex);
             RecordFailure(context, "恢复调度失败：" + ex.Message);
             string reason = "恢复调度失败：" + ex.Message + "；不递归重启。";
-            return failureBehavior == PauseBehavior
-                ? PauseForFailure(processor, reason, continueAfterFailure)
-                : FinishFailure(processor, reason, continueAfterFailure);
+            return FinishFailure(processor, reason, continueAfterFailure);
         }
         finally
         {
@@ -236,15 +245,12 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         if (restartOnFailure)
         {
             processor.AddLog("[异常恢复] " + label + "：结束游戏进程并重新登录（当前步骤仅一次）。", "OrangeRed");
-            ResetNavigationHits(context, "Game");
-            recovered = RunAttempt(context, processor, "TkfmRecoveryRestartGame", new[] { "GameMainReady" },
-                LoginOverride(context, processor).ToString(Formatting.None));
-            if (recovered) MarkGamePrepared(processor);
+            recovered = RestartGame(context, processor);
         }
         else
         {
             processor.AddLog("[异常恢复] " + label + "：尝试普通恢复并确认主页。", changeColor: false);
-            recovered = TryReturnHome(context, processor, accountQueue: true);
+            recovered = TryReturnHome(context, processor, includeLoginAndPopups: true);
         }
 
         if (Cancelled(context, processor) || AccountFault(processor, probeDevice: !recovered,
@@ -348,33 +354,49 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         return migrated;
     }
 
-    private static bool PauseForFailure(MaaProcessor processor, string reason, bool continueAfterFailure)
+    private static bool? WaitForFailureResume(MaaProcessor processor, string reason)
     {
-        processor.AddLog("[故障暂停] " + reason + " 不重启，等待人工处理。", "OrangeRed");
         try
         {
             object? service = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.Service");
             var method = service?.GetType().GetMethod("PauseForFailure",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (service != null && method != null)
-            {
-                object? result = method.Invoke(service, new object[] { processor, reason });
-                if (result is bool paused && paused) return false;
-            }
-        }
-        catch (TargetInvocationException ex)
-        {
-            processor.AddLog("[故障暂停] 暂停服务异常：" + (ex.InnerException?.Message ?? ex.Message), "OrangeRed");
+            return method?.Invoke(service, new object[] { processor, reason }) as bool?;
         }
         catch (Exception ex)
         {
-            processor.AddLog("[故障暂停] 暂停服务异常：" + ex.Message, "OrangeRed");
+            processor.AddLog("[故障暂停] 暂停服务异常：" + (ex.InnerException?.Message ?? ex.Message), "OrangeRed");
+            return null;
         }
-        return FinishFailure(processor, reason + " 暂停服务不可用。", continueAfterFailure);
+    }
+
+    private static bool RecoverAfterFailureResume(IMaaContext context, MaaProcessor processor, string label)
+    {
+        processor.AddLog("[异常恢复] " + label + "：检查当前画面并尝试确认主页。", changeColor: false);
+        if (IncompleteMemberLogin(context)) ResetAccountMemberLogin(context);
+        if (TryReturnHome(context, processor, includeLoginAndPopups: true))
+        {
+            MarkGamePrepared(processor);
+            return true;
+        }
+        if (Cancelled(context, processor)) return false;
+        if (IncompleteMemberLogin(context)) ResetAccountMemberLogin(context);
+        processor.AddLog("[异常恢复] " + label + "：尚未确认主页，重启游戏并重新登录一次。", "OrangeRed");
+        return RestartGame(context, processor);
+    }
+
+    private static bool RestartGame(IMaaContext context, MaaProcessor processor)
+    {
+        ResetNavigationHits(context, "Game");
+        if (!RunAttempt(context, processor, "TkfmRecoveryRestartGame", new[] { "GameMainReady" },
+            LoginOverride(context, processor).ToString(Formatting.None))) return false;
+        MarkGamePrepared(processor);
+        return true;
     }
 
     private static bool Cancelled(IMaaContext context, MaaProcessor processor) =>
-        context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
+        context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true
+            || processor.MaaTasker?.IsStopping == true;
 
     private static ulong HitCount(IMaaContext context, string? node) =>
         !string.IsNullOrWhiteSpace(node) && context.GetHitCount(node, out var hits) ? hits : 0;
@@ -465,7 +487,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         return false;
     }
 
-    private static bool TryReturnHome(IMaaContext context, MaaProcessor processor, bool accountQueue = false)
+    private static bool TryReturnHome(IMaaContext context, MaaProcessor processor, bool includeLoginAndPopups = false)
     {
         var overrides = new JObject
         {
@@ -490,7 +512,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 ["focus"] = new JObject { ["Node.Action.Starting"] = "异常恢复：发送一次安卓返回键，然后重新确认主页。" }
             }
         };
-        if (accountQueue)
+        if (includeLoginAndPopups)
         {
             overrides["TkfmRecoveryReturnHome"] = new JObject
             {
@@ -630,6 +652,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         var errors = new JArray(WebPageUnavailable);
         foreach (string popup in PopupObservations) next.Add("[JumpBack]" + popup);
         foreach (string popup in PopupActions) errors.Add("[JumpBack]" + popup);
+        // Only fall back to the full back button in game navigation, after known popups.
+        if (wait == "AccountSwitchNavigate") errors.Add("[JumpBack]TkfmRecoveryBackButton");
         foreach (var route in NodeList(node["next"])) next.Add(route.DeepClone());
         foreach (var route in NodeList(node["on_error"])) errors.Add(route.DeepClone());
         errors.Add("TkfmRecoveryUnhandled");
@@ -691,7 +715,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             foreach (var control in new Dictionary<string, ulong> {
                 ["TkfmRecoveryLoginDispatch"] = 200,
                 ["TkfmRecoveryLoginTapTitle"] = 5, ["TkfmRecoveryLoginCancelExit"] = 3,
-                [networkConfirm] = 2, ["TkfmRecoveryLoginAdvertisement"] = 3,
+                [networkConfirm] = 2, ["TkfmRecoveryLoginAdvertisement"] = 4,
                 ["TkfmRecoveryLoginAnnouncement"] = 3, ["TkfmRecoveryLoginEventSignIn"] = 3,
                 ["TkfmRecoveryLoginMonthlyCard"] = 1
             })

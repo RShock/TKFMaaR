@@ -414,7 +414,7 @@
                 "custom_action_param": {}
             }
         },
-        "max_hit": 3,
+        "max_hit": 4,
         "post_delay": 800,
         "pre_wait_freezes": {
             "time": 300,
@@ -731,12 +731,12 @@
             "timeout": 1500
         },
         "post_delay": 800,
-        "max_hit": 2,
+        "max_hit": 4,
         "next": [
             "GameLoginExistingReturnDispatch"
         ],
         "focus": {
-            "Node.Action.Starting": "启动准备：识别到左上返回箭头，点击图片中心后继续判断当前页面（与异常恢复共享最多两次）。"
+            "Node.Action.Starting": "启动准备：识别到左上返回箭头，点击图片中心后继续判断当前页面（与异常恢复共享最多四次）。"
         }
     },
     "GameLoginWaitForAdvertisement": {
@@ -782,7 +782,7 @@
                 "roi": [
                     310,
                     105,
-                    105,
+                    170,
                     60
                 ],
                 "threshold": 0.85

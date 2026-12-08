@@ -28,6 +28,7 @@ POPUP_NODES = (
 
 _LOGIN_DEADLINES: dict[str, float] = {}
 _RESTORED_RECRUITMENT_PENDING: dict[str, dict] = {}
+POPUP_RECOVERY_LIMIT = 4
 LOGIN_RECOVERY_LIMIT = 2
 LOGIN_RECOVERY_SECONDS = 90
 LOADING_WAIT_SECONDS = 60
@@ -273,21 +274,23 @@ class TkfmRecoveryPopup(CustomRecognition):
                 context.get_hit_count("TkfmRecoverySignIn") + context.get_hit_count("GameCloseSignIn") >= 1
             ):
                 return self._miss("monthly_card_already_clicked_once", used)
+            limit = POPUP_RECOVERY_LIMIT
             if target == "TkfmRecoverySessionExpiredTarget":
+                limit = LOGIN_RECOVERY_LIMIT
                 used = context.get_hit_count("TkfmRecoveryLoginBegin")
-                if used >= LOGIN_RECOVERY_LIMIT:
-                    return self._miss("login_recovery_limit_reached", used)
-            elif used >= 2:
+                if used >= limit:
+                    return self._miss("login_recovery_limit_reached", used, limit)
+            elif used >= limit:
                 return self._miss("popup_recovery_limit_reached", used)
             # GameCloseGift positively requires the advertisement tabs and its
             # arrow on one frame. A full back plate also appears on real ads,
             # so it cannot distinguish an ad from an ordinary business page.
             result = context.run_recognition(target, argv.image)
             if result is None or not result.hit:
-                return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed", used)
+                return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed", used, limit)
             return CustomRecognition.AnalyzeResult(
                 box=result.box,
-                detail={"popup": target, "attempt": used + 1, "limit": 2},
+                detail={"popup": target, "attempt": used + 1, "limit": limit},
             )
         except Exception as error:
             return CustomRecognition.AnalyzeResult(
@@ -295,5 +298,5 @@ class TkfmRecoveryPopup(CustomRecognition):
             )
 
     @staticmethod
-    def _miss(reason, used=0):
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, "used": used, "limit": 2})
+    def _miss(reason, used=0, limit=POPUP_RECOVERY_LIMIT):
+        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, "used": used, "limit": limit})

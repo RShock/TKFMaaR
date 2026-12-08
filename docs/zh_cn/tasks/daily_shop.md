@@ -2,7 +2,7 @@
 
 入口：`DailyShopStart`。实现：`assets/resource/pipeline/daily_shop.json`、`agent/daily_shop.py`；选项：`assets/interface.json`。
 
-入口经 [统一异常恢复](task_recovery.md) 执行 `DailyShopStartAttempt`；故障时先识别并尝试关闭广告或公告，每个任务合计最多两次，随后才按原设置重启或暂停。弹窗恢复跳回原后续识别，不初始化商城账目；游戏重启重做同样保留购买记录和累计扫描额度。
+入口经 [统一异常恢复](task_recovery.md) 执行 `DailyShopStartAttempt`；故障时先识别并尝试关闭广告或公告，每个任务合计最多四次，随后才按原设置重启或暂停。弹窗恢复跳回原后续识别，不初始化商城账目；游戏重启重做同样保留购买记录和累计扫描额度。
 
 ## 前置状态
 

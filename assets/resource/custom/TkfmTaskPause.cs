@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -168,12 +169,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
         foreach (var toggle in view.GetVisualDescendants().OfType<Button>()
                      .Where(button => button.Classes.Contains("PlayStopButton")).ToArray())
-        {
             AttachStopRelease(toggle, state);
-            if (!(toggle.Parent is StackPanel parent)) continue;
-            EnsureButton(parent, parent.Children.IndexOf(toggle), state, 28);
-            EnsureContinueButton(parent, parent.Children.IndexOf(toggle), state, 28);
-        }
     }
 
     private void AttachStopRelease(Button button, PauseState state)
@@ -316,6 +312,9 @@ internal sealed class TkfmTaskPauseService : IDisposable
         private const int ManualPause = 1;
         private const int FailurePause = 2;
         private int pauseMode;
+        private readonly object pauseLock = new object();
+        private TaskCompletionSource<bool>? failureResume;
+        private bool disposed;
 
         internal PauseState(MaaProcessor processor)
         {
@@ -329,6 +328,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
         internal void Attach(MaaTasker? tasker)
         {
             if (ReferenceEquals(Tasker, tasker)) return;
+            if (Tasker != null) Resume(false);
             Detach();
             Tasker = tasker;
             if (tasker == null) return;
@@ -338,49 +338,57 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
         internal void Pause()
         {
-            if (IsPaused || ViewModel?.IsRunning != true) return;
-            gate.Reset();
-            Volatile.Write(ref pauseMode, ManualPause);
+            lock (pauseLock)
+            {
+                if (disposed || IsPaused || ViewModel?.IsRunning != true) return;
+                gate.Reset();
+                Volatile.Write(ref pauseMode, ManualPause);
+            }
             Processor.AddLog("[暂停任务] 已冻结在下一个识别、动作或等待节点开始前；不停止任务，不重启游戏。", changeColor: false);
         }
 
         internal bool PauseForFailure(string reason)
         {
-            if (ViewModel?.IsRunning != true || Processor.MaaTasker?.IsStopping == true) return false;
-            if (!IsPaused) gate.Reset();
-            Volatile.Write(ref pauseMode, FailurePause);
-            Processor.AddLog("[故障暂停] " + reason
-                + " 已冻结在下一个节点边界；修复设备或游戏状态后点击“继续任务”。"
-                + "本步骤保持失败状态。", "OrangeRed");
-            try
+            var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tasker = Processor.MaaTasker;
+            var queue = Processor.CancellationTokenSource;
+            lock (pauseLock)
             {
-                while (IsPaused)
-                {
-                    if (ViewModel?.IsRunning != true || Processor.MaaTasker?.IsStopping == true
-                        || Processor.CancellationTokenSource?.IsCancellationRequested == true)
-                    {
-                        Resume(false);
-                        break;
-                    }
-                    gate.Wait(100);
-                }
+                if (disposed || IsFailurePaused || CannotContinue()) return false;
+                failureResume = resume;
+                gate.Reset();
+                Volatile.Write(ref pauseMode, FailurePause);
             }
-            catch (ObjectDisposedException)
+            Processor.AddLog("[故障暂停] " + reason + " 点击“继续任务”检查当前画面并恢复。", "OrangeRed");
+
+            while (!resume.Task.Wait(100))
             {
-                return false;
+                if (CannotContinue()) Resume(false);
             }
-            return true;
+            return resume.Task.Result && !CannotContinue() && ReferenceEquals(tasker, Processor.MaaTasker)
+                && ReferenceEquals(queue, Processor.CancellationTokenSource);
         }
+
+        private bool CannotContinue() => ViewModel?.IsRunning != true || Processor.MaaTasker?.IsStopping == true
+            || Processor.CancellationTokenSource?.IsCancellationRequested == true;
 
         internal void ReleaseForStop(object? sender, PointerPressedEventArgs args) => Resume(false);
 
-        internal void Resume(bool log)
+        internal void Resume(bool requestedByUser)
         {
-            bool wasPaused = IsPaused;
-            Volatile.Write(ref pauseMode, Running);
-            gate.Set();
-            if (log && wasPaused)
-                Processor.AddLog("[继续任务] 已从当前节点边界恢复执行。", changeColor: false);
+            lock (pauseLock)
+            {
+                if (disposed || !IsPaused) return;
+                bool recoverFailure = IsFailurePaused;
+                bool userResume = requestedByUser && !CannotContinue();
+                Volatile.Write(ref pauseMode, Running);
+                gate.Set();
+                if (userResume)
+                    Processor.AddLog(recoverFailure ? "[继续任务] 已请求恢复当前故障步骤。"
+                        : "[继续任务] 已从当前节点边界恢复执行。", changeColor: false);
+                failureResume?.TrySetResult(userResume);
+                failureResume = null;
+            }
         }
 
         private void OnCallback(object? sender, MaaCallbackEventArgs args)
@@ -409,9 +417,13 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
         public void Dispose()
         {
-            Resume(false);
-            Detach();
-            gate.Dispose();
+            lock (pauseLock)
+            {
+                Resume(false);
+                disposed = true;
+                Detach();
+                gate.Dispose();
+            }
         }
     }
 }
