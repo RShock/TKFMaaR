@@ -14,8 +14,10 @@ internal static class StartupHook
             AppDomain.CurrentDomain.SetData("TKFMaa.ReadEmulatorInstances",
                 new Func<string, int?, CancellationToken, Task<string>>(EmulatorInventory.Read));
 
-            Run(root, "UpdateHeaderCompatibility", () =>
-                UpdateHeaderCompatibility.Start(error => Record(root, "UpdateHeaderCompatibility", error)));
+            Run(root, "UserDataMigration", () => UserDataMigration.Apply(root,
+                message => Record(root, "UserDataMigration", message)));
+            Run(root, "DesktopWindowCompatibility", () =>
+                DesktopWindowCompatibility.Start((module, error) => Record(root, module, error)));
             Run(root, "NativeTraceRetention", () => NativeTraceRetention.Start(root));
             Run(root, "ScheduleBootstrap", () => ScheduleBootstrap.Start(root));
         }
@@ -28,14 +30,17 @@ internal static class StartupHook
         catch (Exception ex) { Record(root, name, ex); }
     }
 
-    private static void Record(string root, string name, Exception error)
+    private static void Record(string root, string name, Exception error) =>
+        Record(root, name, error.GetBaseException().Message);
+
+    private static void Record(string root, string name, string message)
     {
         try
         {
             string logs = Path.Combine(root, "logs");
             Directory.CreateDirectory(logs);
             File.AppendAllText(Path.Combine(logs, "tkfm-startup.log"),
-                $"{DateTimeOffset.Now:O} {name}: {error.GetBaseException().Message}{Environment.NewLine}");
+                $"{DateTimeOffset.Now:O} {name}: {message}{Environment.NewLine}");
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

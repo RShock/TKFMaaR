@@ -88,7 +88,7 @@
 
 ## 关于
 
-- TKFMaa 不启用「帮助改进软件」。`TkfmDeveloperSettings` 关闭原生 Sentry 遥测并隐藏「关于」里的整张卡片，资源 Interface 不提供接收地址。本地任务日志和故障截图见「日志交互」。「关于」不显示「使用教程」，启动迁移同时让前端跳过首次使用教程。
+- TKFMaa 不启用「帮助改进软件」。`TkfmDeveloperSettings` 关闭原生 Sentry 遥测并隐藏「关于」里的整张卡片，资源 Interface 不提供接收地址。本地任务日志和故障截图见「日志交互」。「关于」不显示「使用教程」，桌面 StartupHook 在主窗口显示前跳过首次使用教程。
 
 ## 运行中修改配置
 
@@ -101,8 +101,8 @@
 
 ## 桌面启动与用户资源
 
-- 桌面发布包另装 `tools/startup/` 的 .NET StartupHook，只注册诊断、定时引导和模拟器兼容入口，不迁移、导入或改写用户配置。
-- 启动组件不创建或处理 `.tkfm-import-request`、`.tkfm-first-run-*` 和 `.tkfm-userdata.json`，也不显示旧版导入或迁移失败窗口。
+- 桌面发布包另装 `tools/startup/` 的 .NET StartupHook，注册诊断、定时引导和桌面兼容入口。首次教程标记在内存中设置。旧版商城、派遣和自定义关卡截图的同目录迁移由启动组件在前端读取配置前执行。
+- 手动跨安装目录导入入口已移除，同目录迁移故障写入启动日志。
 - `config/`、根 `appsettings.json` 和自定义关卡截图由前端及资源扩展直接读写；发布包不包含这些用户资料。
 - 用户截图保存在 `userdata/resource/image/UserStages/`，第二资源包保留 `UserStages/...` 相对引用。更新与用户目录约定见[更新与用户配置](../../../docs/zh_cn/tasks/updates_and_userdata.md)。
 
@@ -110,7 +110,7 @@
 
 - 启动自动检查资源版本，资源仓库和反馈元信息只指向 `RShock/TKFMaaR`；不向Fork前原项目查询。`EnableCheckVersion` 默认true；`EnableAutoUpdateResource` 默认false，可自行开启且后续不强制重置。不开启自动安装时由用户确认更新；`EnableAutoUpdateMFA`保持false，前端/native统一由项目完整包维护。
 - 复用原生同目录更新；发布包排除config、appsettings和用户截图。用户图片须放userdata第二资源包，禁止重新将维护者config或截图打入发布包。启动组件不补改用户配置。
-- `TkfmForkUpdateCheckV1`保留历史配置标记；不根据该标记强开用户明确关闭的检查。开发脚本对旧策略的首次修复仍保留。GitHub下载源由首次初始化及扩展固定。
+- 更新通知的「不再提示」会关闭自动检测与自动更新，并保存 `TkfmForkUpdateCheckV1`，使开发脚本和扩展的旧策略修复跳过该配置。更新设置页把原生项目资源更新操作显示为「手动更新」，沿用原生命令和忙碌保护。GitHub 下载源由首次初始化及扩展固定。
 - 开发者设置随连接初始化把前端下载源固定为 GitHub，并清理 `DownloadSourceIndex` 与 `DownloadCDK`；更新页隐藏下载源下拉框、CDK、购买链接、到期提示及 Token 输入和链接。更新匿名访问 GitHub，继续支持代理和资源更新操作。不能只隐藏 Mirror 选项而不改已保存索引，否则仍可能从 Mirror 下载。
 - 资源更新渠道仍是前端可见的 Alpha、Beta、Stable。三者不是不同分支，而是同一仓库 GitHub Release 的筛选条件：Stable 排除预发布，Beta 接受 beta 与 stable、排除 alpha，Alpha 接受全部；当前 UI 更新渠道控件由固定前端自身隐藏。
 - MFAAvalonia 2.16.2 的发布工作流按 `v*` tag 创建同一仓库的 GitHub Release，tag 含 `-` 时标记为预发布。因此可用 `alpha`、`beta` tag 表示内测、公测，正式版用不带后缀的 tag；不能把“公测版/内测版”描述成独立代码分支。

@@ -1,9 +1,9 @@
 using System.Collections;
 using System.Reflection;
 
-internal static class UpdateHeaderCompatibility
+internal static class DesktopWindowCompatibility
 {
-    internal static void Start(Action<Exception> report)
+    internal static void Start(Action<string, Exception> report)
     {
         var domain = AppDomain.CurrentDomain;
         var installed = 0;
@@ -35,18 +35,32 @@ internal static class UpdateHeaderCompatibility
                         handler = (_, _) =>
                         {
                             dataContextChanged.RemoveEventHandler(sender, handler);
+                            try { SuppressFirstUseTutorial(sender.GetType().Assembly); }
+                            catch (Exception ex) { report("FirstUseTutorial", ex); }
+                            try { UpdateNotificationSettings.Install(sender.GetType().Assembly, report); }
+                            catch (Exception ex) { report(nameof(UpdateNotificationSettings), ex); }
                             try { RemoveGradientAnimation(window.GetProperty("NonClientAreaContent")!.GetValue(sender)); }
-                            catch (Exception ex) { report(ex); }
+                            catch (Exception ex) { report("UpdateHeaderCompatibility", ex); }
                         };
                         dataContextChanged.AddEventHandler(sender, handler);
                     }
-                    catch (Exception ex) { report(ex); }
+                    catch (Exception ex) { report(nameof(DesktopWindowCompatibility), ex); }
                 });
                 var callback = onContentChanged.Method.CreateDelegate(addHandler.GetParameters()[1].ParameterType, onContentChanged.Target);
                 addHandler.Invoke(null, [changed, callback]);
             }
-            catch (Exception ex) { report(ex); }
+            catch (Exception ex) { report(nameof(DesktopWindowCompatibility), ex); }
         }
+    }
+
+    private static void SuppressFirstUseTutorial(Assembly frontend)
+    {
+        var manager = frontend.GetType("MFAAvalonia.Configuration.ConfigurationManager", throwOnError: true)!;
+        var current = manager.GetField("Current", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
+        var values = (IDictionary)current.GetType().GetProperty("Config")!.GetValue(current)!;
+        // RootViewContent reads this flag on Loaded. Avoid the native SetValue call,
+        // which immediately serializes the entire current configuration.
+        values["UI.HasCompletedFirstUseTutorial"] = true;
     }
 
     private static void RemoveGradientAnimation(object? header)

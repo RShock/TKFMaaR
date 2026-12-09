@@ -76,12 +76,13 @@ internal sealed class TkfmDeveloperSettingsService : IDisposable
             foreach (var view in root.GetVisualDescendants().OfType<AboutUserControl>())
                 ApplyAboutSettings(view);
 
+            foreach (var view in root.GetVisualDescendants().OfType<VersionUpdateSettingsUserControl>())
+                ApplyGithubOnly(view);
+
             var processorNow = MaaProcessorManager.Instance.Current;
             if (processorNow == null) return;
             foreach (var view in root.GetVisualDescendants().OfType<GameSettingsUserControl>())
                 Install(view, processorNow);
-            foreach (var view in root.GetVisualDescendants().OfType<VersionUpdateSettingsUserControl>())
-                ApplyGithubOnly(view);
         }
         catch (Exception ex)
         {
@@ -251,6 +252,14 @@ internal sealed class TkfmDeveloperSettingsService : IDisposable
     private static void ApplyGithubOnly(VersionUpdateSettingsUserControl view)
     {
         if (!(view.DataContext is VersionUpdateSettingsUserControlModel model)) return;
+        // Keep the native update command and busy-state binding, and label its icon-only action.
+        var manualUpdate = view.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(button => ReferenceEquals(button.Command, model.UpdateResourceCommand));
+        if (manualUpdate != null && !Equals(manualUpdate.Content, "手动更新"))
+        {
+            manualUpdate.Content = "手动更新";
+            ToolTip.SetTip(manualUpdate, "从 GitHub 检查并安装本项目更新。");
+        }
         model.EnableCheckVersion = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableCheckVersion, true);
         model.EnableAutoUpdateMFA = false;
         // MFAAvalonia 2.16.2 declares checking first, followed by the two

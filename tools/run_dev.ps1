@@ -182,7 +182,7 @@ $frontendProcess = Start-Process -FilePath $frontendPath -WorkingDirectory $runt
 Write-Output "已启动 $($interface.name) $($interface.version)，PID：$($frontendProcess.Id)"
 Write-Output '版本检查使用 RShock/TKFMaaR，保留用户的检查与资源自动更新设置。'
 Write-Output '任务识别与实时预览共用一个截图控制器，不再另建预览连接。'
-Write-Output '启动组件只加载诊断与定时扩展，不迁移或导入用户配置。'
+Write-Output '启动组件会自动迁移同一安装目录内的旧版选项和截图。'
 Write-Output "资源：$(Join-Path $projectRoot 'assets/resource')"
 Write-Output "Agent：$(Join-Path $projectRoot 'agent/main.py')"
 Write-Output '未传入自动执行参数；请在界面中手动运行需要验证的任务。'

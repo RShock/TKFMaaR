@@ -3,22 +3,24 @@
 ## 用途
 
 - 在不修改 MFAAvalonia EXE/DLL 的前提下，通过 .NET StartupHook 注册桌面诊断与启动扩展。
-- 启动组件在前端读取界面配置前运行，但不迁移、导入或重写用户配置。
+- 启动组件在前端读取界面配置前执行同目录兼容迁移。
 
 ## 模块
 
 - `StartupHook.cs` 注册错误日志导出、日志留存、定时任务引导及模拟器连接兼容入口；附属步骤失败只写日志，不弹窗、不阻断前端启动。
+- `UserDataMigration.cs` 备份并转换本安装目录的旧商城和派遣选项，补齐缺失的更新默认配置，并复制旧 `resource/image/UserStages/` 中尚未迁入的截图。`ShopOptionsMigration.cs` 按已保存的商品 ID 拆分清单并转换旧材料折扣开关，保留空清单和已有独立设置。
 - `ErrorLogExport.cs` 导出最近三天的前端日志、原生追踪和故障截图。
 - `NativeTraceRetention.cs` 管理安装目录 `debug/` 顶层的原生轮转日志。
-- `UpdateHeaderCompatibility.cs` 在 MFAAvalonia 2.16.2 主窗口显示前移除更新文字的渐变动画，保留静态前景和更新入口。Avalonia 以纯色前景应用该动画时会抛出画刷类型转换异常。
+- `DesktopWindowCompatibility.cs` 在 MFAAvalonia 2.16.2 主窗口显示前跳过首次教程，并移除标题栏更新文字的渐变动画，避免画刷类型转换异常。
+- `UpdateNotificationSettings.cs` 在启动检查前为原生资源更新通知补充「不再提示」。按通知标题及原生按钮识别新版提示。点击后在当前配置保存关闭自动检测和自动更新，清除标题栏提示，并标记旧更新策略已迁移。
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
 - `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
 - `EmulatorInventory.cs` 读取 Windows 安装记录，调用 MuMu 和雷电的只读管理命令枚举实例。用户补录的管理程序由前端传入，单次查询有超时。
 
 ## 约束
 
-- 用户配置、实例和自定义关卡截图仍由前端及资源扩展直接读写，不在启动阶段做版本迁移。
-- 不再创建或处理 `.tkfm-import-request`、首次迁移标记和导入锁，也不显示旧版导入或迁移错误窗口。
+- 自动迁移只在有待写入的配置或截图时备份相关原文件至 `backup/userdata-*`。图片保留原文件，目标同名图片优先保留，冲突写入启动日志。迁移只访问本安装目录，不跟随链接或联接。
+- 手动跨安装目录导入入口已移除。自动迁移使用独立的 `.tkfm-userdata-migration.lock` 避免同时改写，失败写启动日志。
 - 启动诊断异常必须写入 `logs/tkfm-startup.log` 后继续，不能因为诊断或扩展初始化失败而阻止主界面启动。
 - 开发启动和发布构建使用 `tools/install_startup.py` 安装 `TkfmStartup.dll`，并清理旧 `TkfmFirstRun` Hook 配置。
 
