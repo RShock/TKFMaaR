@@ -2192,6 +2192,37 @@
         ],
         "timeout": 20000
     },
+    "DailyRecruitmentAccelerationSkip": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["DailyRecruitmentImmediateCollectSkip"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}, "target": true}
+        },
+        "post_delay": 200,
+        "max_hit": 6,
+        "focus": {"Node.Action.Succeeded": "征才加速期间出现录取动画，已点击 SKIP。"}
+    },
+    "DailyRecruitmentAccelerationClose": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["DailyRecruitmentImmediateCollectClose"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}, "target": true}
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1200
+        },
+        "post_delay": 200,
+        "max_hit": 3,
+        "focus": {"Node.Action.Succeeded": "征才加速期间已点击退出或关闭录取结果，等待返回总览。"}
+    },
     "DailyRecruitmentReturnFromOverview": {
         "recognition": {
             "type": "TemplateMatch",
@@ -2659,9 +2690,11 @@
     "DailyRecruitmentImmediateSlot1Router": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot1Ready",
             "DailyRecruitmentImmediateSlot1Confirm",
             "DailyRecruitmentImmediateSlot1RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "timeout": 15000
@@ -2749,9 +2782,11 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot1Ready",
             "DailyRecruitmentImmediateSlot1Confirm",
             "DailyRecruitmentImmediateSlot1RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -2815,9 +2850,11 @@
     "DailyRecruitmentImmediateSlot2Router": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot2Ready",
             "DailyRecruitmentImmediateSlot2Confirm",
             "DailyRecruitmentImmediateSlot2RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "timeout": 15000
@@ -2905,9 +2942,11 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot2Ready",
             "DailyRecruitmentImmediateSlot2Confirm",
             "DailyRecruitmentImmediateSlot2RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -2971,9 +3010,11 @@
     "DailyRecruitmentImmediateSlot3Router": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot3Ready",
             "DailyRecruitmentImmediateSlot3Confirm",
             "DailyRecruitmentImmediateSlot3RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "timeout": 15000
@@ -3061,9 +3102,11 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot3Ready",
             "DailyRecruitmentImmediateSlot3Confirm",
             "DailyRecruitmentImmediateSlot3RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -3127,9 +3170,11 @@
     "DailyRecruitmentImmediateSlot4Router": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot4Ready",
             "DailyRecruitmentImmediateSlot4Confirm",
             "DailyRecruitmentImmediateSlot4RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "timeout": 15000
@@ -3217,9 +3262,11 @@
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateSlot4Ready",
             "DailyRecruitmentImmediateSlot4Confirm",
             "DailyRecruitmentImmediateSlot4RecruitButton",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
             "DailyRecruitmentResumeFromMain"
         ],
         "pre_wait_freezes": {
@@ -3238,7 +3285,10 @@
     "DailyRecruitmentImmediateBatchRouter": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]DailyRecruitmentAccelerationSkip",
             "DailyRecruitmentImmediateCollectResults",
+            "[JumpBack]DailyRecruitmentAccelerationClose",
+            "DailyRecruitmentCycleCompleted",
             "DailyRecruitmentBudgetFinished",
             "DailyRecruitmentImmediateAllSkipped",
             "DailyRecruitmentResumeFromMain"

@@ -127,6 +127,8 @@ _CYCLE_HIT_COUNT_NODES = (
     "DailyRecruitmentImmediateCollectResults",
     "DailyRecruitmentImmediateCollectSkip",
     "DailyRecruitmentImmediateCollectClose",
+    "DailyRecruitmentAccelerationSkip",
+    "DailyRecruitmentAccelerationClose",
     "DailyRecruitmentCollectResults",
     "DailyRecruitmentCollectSkip",
     "DailyRecruitmentCollectClose",
@@ -843,7 +845,10 @@ class DailyRecruitBatchState(CustomRecognition):
                 elif mode == "collected":
                     collected = context.get_hit_count("DailyRecruitmentImmediateCollectResults") > 0
                     closed = context.get_hit_count("DailyRecruitmentImmediateCollectClose") > 0
-                    hit = collected and closed and all(
+                    early_result_closed = context.get_hit_count("DailyRecruitmentAccelerationClose") > 0
+                    # Closing an early result can leave no ready slot for the one-key collect button.
+                    result_handled = (collected and closed) or (early_result_closed and "empty" in states)
+                    hit = result_handled and all(
                         state in EMPTY_STATES or (state == "recruiting" and not _planned_acceleration(context, slot))
                         for slot, state in zip(RECRUITMENT_SLOTS, states)
                     )

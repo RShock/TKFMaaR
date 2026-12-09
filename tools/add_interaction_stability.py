@@ -10,6 +10,7 @@ PRE_WAIT_FREEZES_MS = 300
 EXEMPT_NODES = {
     "DailyRecruitmentCollectSkip": "skip button is only available during the recruitment animation",
     "DailyRecruitmentImmediateCollectSkip": "skip button is only available during the recruitment animation",
+    "DailyRecruitmentAccelerationSkip": "same transient recruitment animation can open during slot acceleration",
     "DailyStaminaSkipSweepAnimationLower": "skip button is only available during the sweep animation",
     "DailyStaminaSkipSweepAnimationUpper": "skip button is only available during the sweep animation",
     "GameTapTitleScreen": "title screen background is continuously animated",
