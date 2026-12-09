@@ -24,6 +24,7 @@ on:
       - ".python-version"
       - "**.py"
       - "tools/startup/**"
+      - "tools/smoke/**"
   pull_request:
     branches:
       - "**"
@@ -36,6 +37,7 @@ on:
       - ".python-version"
       - "**.py"
       - "tools/startup/**"
+      - "tools/smoke/**"
   workflow_dispatch:
 
 jobs:
@@ -298,6 +300,26 @@ jobs:
           name: TKFMaaR-${{ matrix.os }}-${{ matrix.arch }}
           path: "install"
 
+  update-smoke:
+    name: Smoke test Windows update prompt
+    needs: install
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: TKFMaaR-win-x86_64
+          path: build/windows-package
+      - name: Render the resource update prompt
+        shell: pwsh
+        run: ./tools/smoke/run_update_smoke.ps1 -Package build/windows-package
+
   changelog:
     name: Generate changelog
     needs: meta
@@ -344,7 +366,7 @@ jobs:
 
   release:
     if: ${{ needs.meta.outputs.is_release == 'true' }}
-    needs: [meta, install, changelog]
+    needs: [meta, install, changelog, update-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write

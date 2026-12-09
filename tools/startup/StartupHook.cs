@@ -14,6 +14,8 @@ internal static class StartupHook
             AppDomain.CurrentDomain.SetData("TKFMaa.ReadEmulatorInstances",
                 new Func<string, int?, CancellationToken, Task<string>>(EmulatorInventory.Read));
 
+            Run(root, "UpdateHeaderCompatibility", () =>
+                UpdateHeaderCompatibility.Start(error => Record(root, "UpdateHeaderCompatibility", error)));
             Run(root, "NativeTraceRetention", () => NativeTraceRetention.Start(root));
             Run(root, "ScheduleBootstrap", () => ScheduleBootstrap.Start(root));
         }
