@@ -375,6 +375,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                         MaaAction = original.MaaAction, OwnerViewModel = original.OwnerViewModel,
                         SourceItem = original.SourceItem, RunId = original.RunId, ContinueOnError = false
                     };
+                    var wrapForSkip = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.WrapAccountTask")
+                        as Action<MaaProcessor, MFATask>;
+                    wrapForSkip?.Invoke(processor, accountTask);
                     var trackStamina = AppDomain.CurrentDomain.GetData("TKFMaa.TrackActiveStaminaTask")
                         as Func<MaaProcessor, MFATask, Action?>;
                     var release = trackStamina?.Invoke(processor, accountTask);

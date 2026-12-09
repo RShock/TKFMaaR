@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -16,9 +17,11 @@ using MaaFramework.Binding;
 using MaaFramework.Binding.Custom;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
+using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Pages;
 using MFAAvalonia.Views.UserControls.Dashboard;
+using Newtonsoft.Json.Linq;
 
 // UI and callback gate only. MaaFramework has no native tasker pause API; blocking
 // the synchronous Node.*.Starting callback freezes the pipeline at a recoverable boundary.
@@ -42,6 +45,11 @@ public sealed class TkfmTaskPause : IMaaCustomAction
 internal sealed class TkfmTaskPauseService : IDisposable
 {
     private const string FailurePauseQueryKey = "TKFMaa.TaskPause.IsFailurePaused";
+    private const string WrapAccountTaskKey = "TKFMaa.TaskPause.WrapAccountTask";
+    private const string ContinueLabel = "继续任务";
+    private const string NextTaskLabel = "下个任务";
+    private const string ContinueTooltip = "按列表顺序执行今天尚未完成的已勾选任务。";
+    private const string NextTaskTooltip = "终止当前任务及其剩余重复次数，接着执行队列的下一项。";
     private const string ContinueButtonName = "TkfmContinueDailyTasksButton";
     private static bool TaskListBusy() =>
         (AppDomain.CurrentDomain.GetData("TKFMaa.TaskListGuard.IsBusy") as Func<bool>)?.Invoke() == true;
@@ -64,9 +72,25 @@ internal sealed class TkfmTaskPauseService : IDisposable
     internal TkfmTaskPauseService()
     {
         AppDomain.CurrentDomain.SetData(FailurePauseQueryKey, (Func<MaaProcessor, bool>)IsFailurePaused);
+        AppDomain.CurrentDomain.SetData(WrapAccountTaskKey, (Action<MaaProcessor, MFATask>)WrapAccountTask);
+        MaaProcessor.Processors.CollectionChanged += OnProcessorsChanged;
+        OnProcessorsChanged(null, EventArgs.Empty);
         timer.Tick += Refresh;
         timer.Start();
         Refresh(null, EventArgs.Empty);
+    }
+
+    private void OnProcessorsChanged(object? sender, EventArgs args)
+    {
+        if (disposed) return;
+        foreach (var processor in MaaProcessor.Processors.ToArray()) EnsureState(processor);
+        foreach (var removed in states.Keys.Where(p => !MaaProcessor.Processors.Contains(p)).ToArray())
+            if (states.TryRemove(removed, out var state)) state.Dispose();
+    }
+
+    private void WrapAccountTask(MaaProcessor processor, MFATask task)
+    {
+        if (!disposed && states.TryGetValue(processor, out var state)) state.WrapTask(task);
     }
 
     private void Refresh(object? sender, EventArgs args)
@@ -80,12 +104,6 @@ internal sealed class TkfmTaskPauseService : IDisposable
                 state.Attach(processor.MaaTasker);
                 if (processor.ViewModel?.IsRunning != true || processor.MaaTasker?.IsStopping == true)
                     state.Resume(false);
-            }
-
-            foreach (var removed in states.Keys.Where(p => !MaaProcessor.Processors.Contains(p)).ToArray())
-            {
-                states[removed].Dispose();
-                states.TryRemove(removed, out _);
             }
 
             if (TaskListBusy()) return;
@@ -122,6 +140,19 @@ internal sealed class TkfmTaskPauseService : IDisposable
                     UpdateButton(button, state);
                     continue;
                 }
+                if (state.ViewModel?.IsRunning == true || state.Processor.IsTaskRunActive)
+                {
+                    var skippable = state.GetSkippableTask();
+                    button.Content = NextTaskLabel;
+                    button.CommandParameter = skippable;
+                    button.IsVisible = true;
+                    button.IsEnabled = skippable != null;
+                    ToolTip.SetTip(button, NextTaskTooltip);
+                    continue;
+                }
+                button.Content = ContinueLabel;
+                button.CommandParameter = null;
+                ToolTip.SetTip(button, ContinueTooltip);
                 if (!available.TryGetValue(state.Processor, out bool show))
                 {
                     show = canContinue?.Invoke(state.Processor) == true;
@@ -242,7 +273,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
         var button = new Button
         {
             Name = ContinueButtonName,
-            Content = "继续任务",
+            Content = ContinueLabel,
             Tag = state,
             IsVisible = false,
             IsEnabled = false,
@@ -253,10 +284,15 @@ internal sealed class TkfmTaskPauseService : IDisposable
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTip.SetTip(button, "按列表顺序执行今天尚未完成的已勾选任务。");
+        ToolTip.SetTip(button, ContinueTooltip);
         button.Click += (_, __) =>
         {
             if (disposed || button.Tag is not PauseState current) return;
+            if (Equals(button.Content, NextTaskLabel))
+            {
+                if (button.CommandParameter is ActiveTask shown && current.Skip(shown)) button.IsEnabled = false;
+                return;
+            }
             var run = AppDomain.CurrentDomain.GetData("TKFMaa.DailyCompletion.Continue") as Action<MaaProcessor>;
             run?.Invoke(current.Processor);
         };
@@ -266,7 +302,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
     private static void Toggle(PauseState state)
     {
-        if (state.ViewModel?.IsRunning != true) return;
+        if (state.ViewModel?.IsRunning != true || state.IsSkipping) return;
         if (state.IsPaused) state.Resume(true);
         else state.Pause();
     }
@@ -275,7 +311,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
     {
         bool running = state.ViewModel?.IsRunning == true;
         button.IsVisible = running;
-        button.IsEnabled = running;
+        button.IsEnabled = running && !state.IsSkipping;
         button.Content = state.IsPaused ? "继续任务" : "暂停任务";
         ToolTip.SetTip(button, state.IsPaused
             ? "解除节点边界闸门，从当前状态机继续执行。"
@@ -287,6 +323,8 @@ internal sealed class TkfmTaskPauseService : IDisposable
         if (disposed) return;
         disposed = true;
         AppDomain.CurrentDomain.SetData(FailurePauseQueryKey, null);
+        AppDomain.CurrentDomain.SetData(WrapAccountTaskKey, null);
+        MaaProcessor.Processors.CollectionChanged -= OnProcessorsChanged;
         timer.Stop();
         timer.Tick -= Refresh;
         styledRoot?.Styles.Remove(taskListToolbarStyle);
@@ -301,10 +339,26 @@ internal sealed class TkfmTaskPauseService : IDisposable
         stopButtons.Clear();
     }
 
+    private sealed class ActiveTask
+    {
+        internal readonly string Entry;
+        internal readonly MaaTasker Tasker;
+        internal readonly CancellationTokenSource Queue;
+        internal bool NativeStarted;
+        internal Task<bool>? Stop;
+
+        internal ActiveTask(string entry, MaaTasker tasker, CancellationTokenSource queue)
+        {
+            Entry = entry;
+            Tasker = tasker;
+            Queue = queue;
+        }
+    }
+
     private sealed class PauseState : IDisposable
     {
         internal readonly MaaProcessor Processor;
-        internal readonly TaskQueueViewModel? ViewModel;
+        internal TaskQueueViewModel? ViewModel => Processor.ViewModel;
         internal MaaTasker? Tasker;
         private EventHandler<MaaCallbackEventArgs>? handler;
         private readonly ManualResetEventSlim gate = new ManualResetEventSlim(true);
@@ -314,14 +368,138 @@ internal sealed class TkfmTaskPauseService : IDisposable
         private int pauseMode;
         private readonly object pauseLock = new object();
         private TaskCompletionSource<bool>? failureResume;
-        private bool disposed;
+        private readonly object skipLock = new object();
+        private readonly ConditionalWeakTable<MFATask, object> wrapped = new ConditionalWeakTable<MFATask, object>();
+        private ActiveTask? active;
+        private volatile bool skipInProgress;
+        private volatile bool disposed;
 
         internal PauseState(MaaProcessor processor)
         {
             Processor = processor;
-            ViewModel = processor.ViewModel;
+            processor.TaskQueue.CountChanged += OnQueueCountChanged;
+            WrapQueuedTasks();
         }
 
+        private void OnQueueCountChanged(object? sender, ObservableQueue<MFATask>.CountChangedEventArgs args)
+        {
+            if (!disposed && args.NewValue > args.OldValue) WrapQueuedTasks();
+        }
+
+        private void WrapQueuedTasks()
+        {
+            Processor.TaskQueue.Any(task =>
+            {
+                WrapTask(task);
+                return false;
+            });
+        }
+
+        internal void WrapTask(MFATask task)
+        {
+            // The account coordinator owns a loop of its own. Its daily rows are wrapped when cloned.
+            if (task.RunId <= 0 || task.SourceItem?.InterfaceItem?.Entry is not { Length: > 0 } entry
+                || entry == "AccountSwitchStart" || task.MaaAction is not { } action
+                || !wrapped.TryAdd(task, new object())) return;
+            task.MaaAction = () => RunTrackedAsync(task, entry, action);
+        }
+
+        private async Task<MaaJobStatus> RunTrackedAsync(MFATask task, string entry, Func<Task<MaaJobStatus>> action)
+        {
+            ActiveTask? current = null;
+            lock (skipLock)
+            {
+                // Account rows can also retain the wrapper on the original queued action.
+                if (!disposed && active == null && Processor.MaaTasker is { } tasker
+                    && Processor.CancellationTokenSource is { IsCancellationRequested: false } queue)
+                    active = current = new ActiveTask(entry, tasker, queue);
+            }
+            if (current == null) return await action();
+
+            Task<bool>? stop;
+            bool skipped = false;
+            MaaJobStatus status;
+            try
+            {
+                if (!ReferenceEquals(Tasker, current.Tasker))
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (!disposed && IsSameRun(current)) Attach(current.Tasker);
+                    });
+                status = await action();
+            }
+            finally
+            {
+                lock (skipLock)
+                {
+                    active = null;
+                    stop = current.Stop;
+                }
+                if (stop != null)
+                {
+                    skipped = await stop;
+                    skipInProgress = false;
+                }
+                if (skipped)
+                {
+                    // MFATask reads these after MaaAction returns, including for repeated rows.
+                    task.Count = 0;
+                    task.ContinueOnError = true;
+                }
+            }
+            return skipped ? MaaJobStatus.Failed : status;
+        }
+
+        internal ActiveTask? GetSkippableTask()
+        {
+            lock (skipLock) return active is { } current && CanSkip(current) ? current : null;
+        }
+
+        private bool IsSameRun(ActiveTask current) => !current.Queue.IsCancellationRequested
+            && ReferenceEquals(Processor.CancellationTokenSource, current.Queue)
+            && ReferenceEquals(Processor.MaaTasker, current.Tasker);
+
+        private bool CanSkip(ActiveTask current) => !disposed && !skipInProgress && current.NativeStarted
+            && ViewModel?.IsRunning == true && IsSameRun(current)
+            && current.Tasker is { IsRunning: true, IsStopping: false };
+
+        internal bool Skip(ActiveTask shown)
+        {
+            lock (skipLock)
+            {
+                if (!ReferenceEquals(active, shown) || !CanSkip(shown)) return false;
+                skipInProgress = true;
+                shown.Stop = Task.Run(() => StopCurrentAsync(shown));
+                return true;
+            }
+        }
+
+        private async Task<bool> StopCurrentAsync(ActiveTask current)
+        {
+            try
+            {
+                if (!IsSameRun(current) || current.Tasker.IsStopping) return false;
+                Processor.AddLog("[下个任务] 正在终止当前任务。", changeColor: false);
+                var stop = current.Tasker.Stop();
+                // The stop request must be posted before releasing a paused callback.
+                Resume(false);
+                if (stop.Wait() != MaaJobStatus.Succeeded)
+                {
+                    Processor.AddLog("[下个任务] 未能确认当前任务已终止。", "OrangeRed");
+                    return false;
+                }
+                // Wait() can return just before the native runner becomes idle.
+                while (IsSameRun(current) && current.Tasker.IsStopping) await Task.Delay(10);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Processor.AddLog("[下个任务] " + ex.Message, "OrangeRed");
+                return false;
+            }
+        }
+
+        internal bool IsSkipping => skipInProgress;
         internal bool IsPaused => Volatile.Read(ref pauseMode) != Running;
         internal bool IsFailurePaused => Volatile.Read(ref pauseMode) == FailurePause;
 
@@ -340,7 +518,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
         {
             lock (pauseLock)
             {
-                if (disposed || IsPaused || ViewModel?.IsRunning != true) return;
+                if (disposed || skipInProgress || IsPaused || ViewModel?.IsRunning != true) return;
                 gate.Reset();
                 Volatile.Write(ref pauseMode, ManualPause);
             }
@@ -354,7 +532,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
             var queue = Processor.CancellationTokenSource;
             lock (pauseLock)
             {
-                if (disposed || IsFailurePaused || CannotContinue()) return false;
+                if (disposed || skipInProgress || IsFailurePaused || CannotContinue()) return false;
                 failureResume = resume;
                 gate.Reset();
                 Volatile.Write(ref pauseMode, FailurePause);
@@ -393,6 +571,15 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
         private void OnCallback(object? sender, MaaCallbackEventArgs args)
         {
+            if (args.Message == "Tasker.Task.Starting")
+            {
+                lock (skipLock)
+                {
+                    if (active is { NativeStarted: false } current && IsSameRun(current)
+                        && (string?)JObject.Parse(args.Details)["entry"] == current.Entry)
+                        current.NativeStarted = true;
+                }
+            }
             if (!IsPaused || !IsPauseBoundary(args.Message)) return;
             try
             {
@@ -417,6 +604,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
 
         public void Dispose()
         {
+            Processor.TaskQueue.CountChanged -= OnQueueCountChanged;
             lock (pauseLock)
             {
                 Resume(false);
