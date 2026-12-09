@@ -9,21 +9,21 @@
 
 基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的「天下布魔」日常自动化助手
 
-RShock 维护版本，当前源码版本 **2.6.2**，在原 TKFMaa 项目基础上独立维护。
+RShock 维护版本，当前源码版本 **2.7**，在原 TKFMaa 项目基础上独立维护。
 
 </div>
 
 ## 安装与使用
 
-1. 从 [RShock/TKFMaaR Releases](https://github.com/RShock/TKFMaaR/releases/latest) 下载对应系统的完整压缩包并解压，普通 Windows 电脑选择 `TKFMaaR-win-x86_64-v<版本号>.zip`
+1. 从 [RShock/TKFMaaR Releases](https://github.com/RShock/TKFMaaR/releases/latest) 下载对应架构的 Windows 完整压缩包并解压。x64 电脑选择 `TKFMaaR-win-x86_64-v<版本号>.zip`，ARM64 电脑选择 `TKFMaaR-win-aarch64-v<版本号>.zip`。
 2. 运行 `DependencySetup_依赖库安装_win.bat`
 3. 运行 `MFAAvalonia.exe`
 
-发布包包含 Python 3.12、MaaFramework 5.14.3 与 MFAAvalonia 2.16.2。启动时默认自动检查 `RShock/TKFMaaR` 的新版本，可在设置中关闭；发现更新后由用户确认下载和安装，不使用 Fork 前原项目的发布源。
+发布包包含 Python 3.12、MaaFramework 5.14.3 与 MFAAvalonia 2.16.2。启动时默认自动检查 `RShock/TKFMaaR` 的新版本，可在设置中关闭；发现更新后由用户确认下载和安装。通知中的「不再提示」会关闭自动检测和自动更新，仍可在更新设置中选择「手动更新」。
 
 1.0 的部分版本曾错误关闭并锁定自动检查，无法通过远程发布自动解除；这些用户须手动下载并安装一次 1.1 或更新版本。安装后会恢复检查开关，之后保留用户自己的开关选择。
 
-更新继续使用原安装目录，发布包不包含 `config/`、根 `appsettings.json` 或用户自定义关卡截图；新版启动不迁移、不导入用户配置，也不显示旧版配置迁移窗口。自定义关卡截图保存在 `userdata/resource/image/UserStages/`，由第二资源包直接加载。
+更新继续使用原安装目录，发布包不包含 `config/`、根 `appsettings.json` 或用户自定义关卡截图；启动时会备份并自动迁移同一安装目录的旧版商城、派遣设置和自定义关卡截图。自定义关卡截图保存在 `userdata/resource/image/UserStages/`，由第二资源包直接加载。
 
 ## 注意事项
 
