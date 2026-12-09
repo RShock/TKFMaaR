@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Threading;
 using MaaFramework.Binding;
 using MaaFramework.Binding.Custom;
@@ -57,23 +58,28 @@ internal sealed class TkfmDeviceResolutionGuardService : IDisposable
             if (handlers.ContainsKey(processor)) continue;
             EventHandler<ObservableQueue<MFATask>.CountChangedEventArgs> handler = (_, change) =>
             {
-                if (!disposed && change.NewValue > change.OldValue) WrapBenchmark(processor);
+                // Enqueue raises CountChanged while holding this queue's reentrant lock.
+                if (change.NewValue > change.OldValue) WrapBenchmark(processor);
             };
             handlers.Add(processor, handler);
             processor.TaskQueue.CountChanged += handler;
-            WrapBenchmark(processor);
+            // The worker holding the queue lock may be waiting for the UI thread.
+            // Scan an already queued benchmark off the UI thread without waiting for the scan.
+            _ = Task.Run(() => WrapBenchmark(processor));
         }
     }
 
     private void WrapBenchmark(MaaProcessor processor)
     {
+        if (disposed) return;
+
         // MFA runs the benchmark after connecting and before dispatching any Maa task.
         string benchmarkName = LangKeys.PerformanceBenchmark.ToLocalization();
         processor.TaskQueue.Any(task =>
         {
             if (task.Type != MFATask.MFATaskType.MFA || task.Name != benchmarkName || task.Action is not { } original)
                 return false;
-            if (wrapped.TryAdd(task, new object()))
+            if (!disposed && wrapped.TryAdd(task, new object()))
             {
                 task.Action = () =>
                 {
