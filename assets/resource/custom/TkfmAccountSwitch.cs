@@ -634,7 +634,15 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 continue;
             }
 
-            processor.AddLog($"[切换账号] 第 {attempt}/{MaxSliderAttempts} 次拖动后已出现对勾，点击登录。", changeColor: false);
+            processor.AddLog($"[切换账号] 第 {attempt}/{MaxSliderAttempts} 次拖动后已确认对勾，查找登入按钮。", changeColor: false);
+            if (Cancelled(context, processor)) return false;
+            if (context.RunTask("AccountSwitchSubmitLogin", "{}")?.Status != MaaJobStatus.Succeeded)
+            {
+                if (!Cancelled(context, processor))
+                    processor.AddLog("[切换账号] 安全验证已通过，但登入按钮未能识别或点击，交给登录恢复。", "OrangeRed");
+                return false;
+            }
+
             context.RunTask("AccountSwitchLoginErrorCheck", "{}");
             if (GlobalFaults.TryGetValue(processor.InstanceId, out _)) return false;
             var clock = Stopwatch.StartNew();
@@ -644,21 +652,17 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                     return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady", resetPopupBudget);
                 Task.Delay(500, token).GetAwaiter().GetResult();
             }
+            if (!Cancelled(context, processor))
+                processor.AddLog("[切换账号] 点击登入后未确认已离开会员登录页，交给登录恢复。", "OrangeRed");
+            return false;
         }
         if (!Cancelled(context, processor))
-            processor.AddLog($"[切换账号] 滑块验证连续 {MaxSliderAttempts} 次未确认对勾并进入游戏，停止本账号登录。", "OrangeRed");
+            processor.AddLog($"[切换账号] 滑块验证尝试 {MaxSliderAttempts} 次后仍未确认对勾，停止本次登录。", "OrangeRed");
         return false;
     }
 
-    private static bool DragFirstSlider(IMaaContext context)
-    {
-        var overrides = new JObject
-        {
-            ["AccountSwitchSlideCaptcha"] = new JObject { ["next"] = new JArray(), ["timeout"] = 1200 }
-        };
-        return context.RunTask("AccountSwitchSlideCaptcha", overrides.ToString(Formatting.None))?.Status
-            == MaaJobStatus.Succeeded;
-    }
+    private static bool DragFirstSlider(IMaaContext context) =>
+        context.RunTask("AccountSwitchSlideCaptcha", "{}")?.Status == MaaJobStatus.Succeeded;
 
     private static bool DragRetrySlider(IMaaContext context)
     {

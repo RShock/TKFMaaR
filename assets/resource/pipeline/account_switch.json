@@ -606,7 +606,7 @@
             "target": true,
             "timeout": 1500
         },
-        "next": ["AccountSwitchSliderSolved"]
+        "timeout": 1200
     },
     "AccountSwitchSlideCaptchaRetry": {
         "recognition": {
@@ -666,26 +666,44 @@
             }
         },
         "timeout": 1200,
-        "rate_limit": 50,
-        "next": ["AccountSwitchSubmitLogin"]
+        "rate_limit": 50
     },
     "AccountSwitchSubmitLogin": {
         "recognition": {
-            "type": "FeatureMatch",
+            "type": "Or",
             "param": {
-                "template": [
-                    "AccountSwitch/LoginButton720.png"
-                ],
-                "roi": [
-                    75,
-                    825,
-                    585,
-                    250
-                ],
-                "count": 4,
-                "ratio": 0.7
+                "any_of": [
+                    {
+                        "type": "TemplateMatch",
+                        "param": {
+                            "template": "AccountSwitch/LoginButtonScaled720.png",
+                            "roi": [
+                                260,
+                                955,
+                                215,
+                                130
+                            ],
+                            "threshold": 0.9
+                        }
+                    },
+                    {
+                        "type": "FeatureMatch",
+                        "param": {
+                            "template": "AccountSwitch/LoginButton720.png",
+                            "roi": [
+                                75,
+                                825,
+                                585,
+                                250
+                            ],
+                            "count": 4,
+                            "ratio": 0.7
+                        }
+                    }
+                ]
             }
         },
+        "timeout": 1200,
         "action": {
             "type": "Custom",
             "param": {
