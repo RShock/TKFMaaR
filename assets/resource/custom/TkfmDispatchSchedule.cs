@@ -279,6 +279,7 @@ internal sealed class DispatchClock : IDisposable
     private const string Dispatch = "自动最速派遣";
     private const string DispatchEntry = "DailyDispatchStart";
     private const string Daily = "定时执行所有日常任务";
+    private const string AccountSwitchEntry = "AccountSwitchStart";
     private const string DailyPolicy = "TkfmDailyQueuePolicy";
     private readonly Dictionary<string, DateTime> pendingDaily = new Dictionary<string, DateTime>();
     private readonly Dictionary<string, Action> dailyRuns = new Dictionary<string, Action>();
@@ -686,16 +687,21 @@ internal sealed class DispatchClock : IDisposable
             if (Busy(processor) || SharedBusy(processor, device))
                 throw new InvalidOperationException("设备正在执行其他任务");
             DispatchDevice.RebindSavedDevice(processor, device);
-            var tasks = processor.ViewModel.TaskItemViewModels.Where(task => !task.IsResourceOptionItem
-                && (task.IsChecked || !task.IsCheckedWithNull.HasValue)).ToList();
-            if (tasks.Count == 0) throw new InvalidOperationException("当前配置没有勾选任务");
+            var vm = processor.ViewModel;
+            var controller = vm.GetCurrentControllerName();
+            var tasks = vm.TaskItemViewModels.Where(task => !task.IsResourceOptionItem
+                && task.SupportsResource(vm.CurrentResource) && task.SupportsController(controller)
+                && (task.InterfaceItem?.Entry != AccountSwitchEntry || task.IsChecked)).ToList();
+            if (tasks.Count == 0) throw new InvalidOperationException("当前配置没有可执行的日常任务");
+            bool switchAccounts = tasks.Any(task => task.InterfaceItem?.Entry == AccountSwitchEntry);
             var baseline = tasks.Select(task => task.RunId).ToArray();
             processor.SetTasker();
             SuspendDailyPolicy(processor);
             try
             {
-                processor.AddLog(label + "开始执行当前勾选的日常任务。", changeColor: false);
-                processor.Start(tasks);
+                processor.AddLog(label + (switchAccounts
+                    ? "按切换账号流程执行全部日常任务。" : "按普通流程执行全部日常任务。"), changeColor: false);
+                processor.Start(tasks, ignoreCheckedState: true);
                 dailyRuns[processor.InstanceId] = () =>
                 {
                     dailyRuns.Remove(processor.InstanceId);
