@@ -134,7 +134,7 @@
     },
     "DailyAffairsWarConfig": {
         "attach": {
-            "selected": true
+            "mode": "sweep"
         }
     },
     "__DailyAffairsIntelCategory": {
@@ -224,7 +224,7 @@
     },
     "DailyAffairsIntelConfig": {
         "attach": {
-            "selected": true
+            "mode": "sweep"
         }
     },
     "__DailyAffairsCommerceCategory": {
@@ -314,7 +314,7 @@
     },
     "DailyAffairsCommerceConfig": {
         "attach": {
-            "selected": true
+            "mode": "sweep"
         }
     },
     "__DailyAffairsSettingsTitle": {
@@ -563,6 +563,12 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyAffairsHandoff",
+            "DailyAffairsMarketClick",
+            "DailyAffairsMarketScroll",
+            "DailyAffairsManualReturn",
+            "DailyAffairsManualWait",
+            "DailyAffairsManualSettled",
+            "DailyAffairsManualStart",
             "DailyAffairsResultDone",
             "DailyAffairsSettled",
             "DailyAffairsCloseSweep",
@@ -584,7 +590,7 @@
         ],
         "timeout": 20000,
         "rate_limit": 200,
-        "max_hit": 600
+        "max_hit": 2200
     },
     "DailyAffairsHandoff": {
         "recognition": {
@@ -1106,6 +1112,428 @@
             "DailyAffairsDispatch"
         ],
         "post_delay": 250,
+        "attach": {
+            "recovery_response_wait": true
+        }
+    },
+    "__DailyAffairsMarketSpecial": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketSpecial720.png",
+                "roi": [
+                    495,
+                    96,
+                    153,
+                    70
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketBaal": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketBaal720.png",
+                "roi": [
+                    449,
+                    174,
+                    181,
+                    70
+                ],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__DailyAffairsMarketBaalSelected": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketBaalSelected720.png",
+                "roi": [
+                    449,
+                    174,
+                    181,
+                    70
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketCastle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketCastle720.png",
+                "roi": [
+                    60,
+                    1168,
+                    130,
+                    76
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketWar": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketWar720.png",
+                "roi": [
+                    76,
+                    282,
+                    525,
+                    760
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketIntel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketIntel720.png",
+                "roi": [
+                    76,
+                    282,
+                    525,
+                    760
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketCommerce": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketCommerce720.png",
+                "roi": [
+                    76,
+                    282,
+                    525,
+                    760
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketCardSilver": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketCardSilver720.png",
+                "roi": [
+                    0,
+                    0,
+                    720,
+                    1280
+                ],
+                "threshold": 0.87
+            }
+        }
+    },
+    "__DailyAffairsMarketSilverTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketSilverTitle720.png",
+                "roi": [
+                    75,
+                    377,
+                    80,
+                    115
+                ],
+                "threshold": 0.87
+            }
+        }
+    },
+    "__DailyAffairsMarketModalWar": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketModalWar720.png",
+                "roi": [
+                    478,
+                    739,
+                    50,
+                    101
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketModalIntel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketModalIntel720.png",
+                "roi": [
+                    478,
+                    739,
+                    50,
+                    101
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketModalCommerce": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketModalCommerce720.png",
+                "roi": [
+                    478,
+                    739,
+                    50,
+                    101
+                ],
+                "threshold": 0.89
+            }
+        }
+    },
+    "__DailyAffairsMarketBuy": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketBuy720.png",
+                "roi": [
+                    251,
+                    785,
+                    218,
+                    119
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketPlus": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketPlus720.png",
+                "roi": [
+                    537,
+                    643,
+                    68,
+                    91
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketClose": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketClose720.png",
+                "roi": [
+                    321,
+                    894,
+                    79,
+                    133
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketRewardTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketRewardTitle720.png",
+                "roi": [
+                    286,
+                    484,
+                    148,
+                    56
+                ],
+                "threshold": 0.86
+            }
+        }
+    },
+    "__DailyAffairsMarketRewardCoin": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketRewardCoin720.png",
+                "roi": [
+                    294,
+                    552,
+                    111,
+                    93
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyAffairsMarketRewardConfirm": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyAffairs/MarketRewardConfirm720.png",
+                "roi": [
+                    245,
+                    701,
+                    230,
+                    89
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "DailyAffairsMarketClick": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "market_click"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "market_click"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 350
+    },
+    "DailyAffairsMarketScroll": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "market_scroll"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "market_scroll"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "post_delay": 450
+    },
+    "DailyAffairsManualReturn": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "manual_return"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "manual_return"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 350
+    },
+    "DailyAffairsManualSettled": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "manual_settled"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "manual_settled"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ]
+    },
+    "DailyAffairsManualStart": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "manual_start"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyAffairsAction",
+                "custom_action_param": {
+                    "mode": "manual_start"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "post_delay": 350
+    },
+    "DailyAffairsManualWait": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {
+                    "mode": "manual_wait"
+                }
+            }
+        },
+        "next": [
+            "DailyAffairsDispatch"
+        ],
+        "post_delay": 1000,
         "attach": {
             "recovery_response_wait": true
         }

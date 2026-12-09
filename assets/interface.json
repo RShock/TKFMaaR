@@ -130,7 +130,7 @@
                 "每日政务商业经营"
             ],
             "doc": [
-                "先扫荡已勾选的每日政务项目，每项最多 3 次。门票、体力或扫荡券不足以扫荡一次时跳过，再刷所选关卡。",
+                "每日政务每两天检查各类门票，先扫荡或出征，再统一去巴尔商行卖票，最后刷所选关卡。",
                 "刷限时活动时，连接设备后在“体力消耗关卡”里选择“添加自定义关卡…”，保存活动入口和关卡截图。",
                 "需要普通战斗时，请先在游戏里编好队伍并开启自动战斗（AUTO）。"
             ]
@@ -2066,26 +2066,36 @@
             ]
         },
         "每日政务战争演习": {
-            "type": "switch",
-            "label": "扫荡战争演习",
-            "default_case": "Yes",
+            "type": "select",
+            "label": "战争演习",
+            "default_case": "扫荡",
             "cases": [
                 {
-                    "name": "Yes",
+                    "name": "扫荡",
                     "pipeline_override": {
                         "DailyAffairsWarConfig": {
                             "attach": {
-                                "selected": true
+                                "mode": "sweep"
                             }
                         }
                     }
                 },
                 {
-                    "name": "No",
+                    "name": "出征",
                     "pipeline_override": {
                         "DailyAffairsWarConfig": {
                             "attach": {
-                                "selected": false
+                                "mode": "battle"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "卖出门票",
+                    "pipeline_override": {
+                        "DailyAffairsWarConfig": {
+                            "attach": {
+                                "mode": "sell"
                             }
                         }
                     }
@@ -2093,26 +2103,36 @@
             ]
         },
         "每日政务情报搜集": {
-            "type": "switch",
-            "label": "扫荡情报搜集",
-            "default_case": "Yes",
+            "type": "select",
+            "label": "情报搜集",
+            "default_case": "扫荡",
             "cases": [
                 {
-                    "name": "Yes",
+                    "name": "扫荡",
                     "pipeline_override": {
                         "DailyAffairsIntelConfig": {
                             "attach": {
-                                "selected": true
+                                "mode": "sweep"
                             }
                         }
                     }
                 },
                 {
-                    "name": "No",
+                    "name": "出征",
                     "pipeline_override": {
                         "DailyAffairsIntelConfig": {
                             "attach": {
-                                "selected": false
+                                "mode": "battle"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "卖出门票",
+                    "pipeline_override": {
+                        "DailyAffairsIntelConfig": {
+                            "attach": {
+                                "mode": "sell"
                             }
                         }
                     }
@@ -2120,26 +2140,36 @@
             ]
         },
         "每日政务商业经营": {
-            "type": "switch",
-            "label": "扫荡商业经营",
-            "default_case": "Yes",
+            "type": "select",
+            "label": "商业经营",
+            "default_case": "扫荡",
             "cases": [
                 {
-                    "name": "Yes",
+                    "name": "扫荡",
                     "pipeline_override": {
                         "DailyAffairsCommerceConfig": {
                             "attach": {
-                                "selected": true
+                                "mode": "sweep"
                             }
                         }
                     }
                 },
                 {
-                    "name": "No",
+                    "name": "出征",
                     "pipeline_override": {
                         "DailyAffairsCommerceConfig": {
                             "attach": {
-                                "selected": false
+                                "mode": "battle"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "卖出门票",
+                    "pipeline_override": {
+                        "DailyAffairsCommerceConfig": {
+                            "attach": {
+                                "mode": "sell"
                             }
                         }
                     }

@@ -1,4 +1,4 @@
-"""Recognize daily ticket stages and reconcile one bounded sweep per category.
+"""Route daily tickets and reconcile sweeps, battles, and shop exchanges.
 
 Pipeline owns navigation. This module only selects an observed control and keeps
 the resource ledger shared by recovery attempts on the same controller.
@@ -32,6 +32,7 @@ LABELS = {"War": "战争演习-特IV", "Intel": "情报搜集-高", "Commerce": 
 PREFIX = "__DailyAffairs"
 PAGE_BOX = (0, 0, 720, 1280)
 SWEEP_INTERVAL = timedelta(days=2)
+MODE_LABELS = {"sweep": "扫荡", "battle": "出征", "sell": "卖出门票"}
 CONFIRMED = "已确认门票按预期扣除，扫荡完成"
 CONFIRMED_LINES = {f"[每日政务] {label}：{CONFIRMED}。": kind for kind, label in LABELS.items()}
 LOG_ENTRY = re.compile(r"^\[(?P<day>\d{4}-\d{2}-\d{2}) [^\]]+\]\[INF\] ")
@@ -40,6 +41,7 @@ LOG_ENTRY = re.compile(r"^\[(?P<day>\d{4}-\d{2}-\d{2}) [^\]]+\]\[INF\] ")
 @dataclass
 class AffairsSession:
     selected: tuple[str, ...]
+    modes: dict[str, str]
     history_path: Path | None = None
     account_mode: bool = False
     last_sweeps: dict[str, date] = field(default_factory=dict)
@@ -233,6 +235,143 @@ def _decide(context, image, session):
     return decision
 
 
+def _market_click(command, match, **detail):
+    return _choice("market_click", match.box, command=command, **detail)
+
+
+def _market_card(context, image, kind):
+    icon = _find(context, image, "Market" + kind)
+    if not icon:
+        return None, None
+    x, y, _, height = map(int, icon.box)
+    title_roi = (x + 43, y - 44, 78, 38)
+    if y < 331 or x + 164 >= image.shape[1]:
+        return None, None
+    silver = _find(context, image, "MarketCardSilver", title_roi)
+    if not silver:
+        return None, None
+    # Adjacent digits are a status signal. The ticket icon identifies the card.
+    color_roi = image[y:y + height, x + 122:x + 164, :3]
+    blue, green, red = color_roi.transpose(2, 0, 1)
+    if ((red >= 170) & (green <= 65) & (blue <= 70)).sum() >= 12:
+        return silver, "empty"
+    if ((red >= 215) & (green >= 215) & (blue >= 215)).sum() >= 12:
+        return silver, "available"
+    return silver, None
+
+
+def _market_purchase(context, image, session, kind, purchase):
+    close = _find(context, image, "MarketClose")
+    if session.pending:
+        if time.monotonic() - session.pending["time"] < 20:
+            return _choice("pending_wait")
+        return _market_click("close", close, skip="兑换提交后仍在购买页，停止重复提交") if close else None
+    if session.opened != kind:
+        return _market_click("close", close) if close else None
+
+    y = int(purchase.box[1])
+    unit_icon = _find(context, image, "MarketModal" + kind, (165, y - 55, 53, 52))
+    demand_icon = _find(context, image, "MarketModal" + kind, (477, y - 55, 53, 52))
+    if not unit_icon or not demand_icon or _integer(context, image, (278, y - 48, 34, 32)) != 1:
+        return _market_click("close", close, skip="未确认购买页的同类票券及单价") if close else None
+
+    demand = _integer(context, image, (586, y - 48, 42, 32))
+    plus = _find(context, image, "MarketPlus")
+    if plus:
+        py = int(plus.box[1])
+        maximum = _integer(context, image, (540, py + 50, 61, 30))
+        if maximum is None or demand is None or not 1 <= demand <= maximum <= 3:
+            return _market_click("close", close, skip="未确认本类门票的兑换数量") if close else None
+        if demand < maximum:
+            if session.actions.get((kind, "plus"), 0) >= 4:
+                return _market_click("close", close, skip="兑换数量未能加到上限") if close else None
+            return _market_click("plus", plus)
+    elif y >= 812 or demand != 1:
+        return _market_click("close", close, skip="未确认单份兑换布局及数量") if close else None
+    return _market_click("buy", purchase, count=demand)
+
+
+def _market_observe(context, image, session, kind):
+    if _find(context, image, "MarketRewardTitle"):
+        if not session.pending or not _find(context, image, "MarketRewardCoin"):
+            return None
+        confirm = _find(context, image, "MarketRewardConfirm")
+        return _market_click("confirm", confirm) if confirm else None
+
+    purchase = _find(context, image, "MarketBuy")
+    if purchase:
+        if kind is not None and _find(context, image, "MarketSilverTitle"):
+            return _market_purchase(context, image, session, kind, purchase)
+        close = _find(context, image, "MarketClose")
+        return _market_click("close", close) if close else None
+
+    baal = _find(context, image, "MarketBaalSelected")
+    shop_tab = _find(context, image, "MarketBaal") if not baal else None
+    special = _find(context, image, "MarketSpecial") if not (baal or shop_tab) else None
+    castle = _find(context, image, "MarketCastle")
+    if castle and (baal or shop_tab or special):
+        if kind is None:
+            return _choice("return_home", castle.box)
+        if baal:
+            silver, status = _market_card(context, image, kind)
+            if status == "empty":
+                if session.pending:
+                    count = session.pending["count"]
+                    return _choice("settled", reason=f"门票已清空，兑换{count}张，获得{count * 8000:,}银币")
+                return _choice("skip", reason="巴尔商行显示费用为红色，当前无票", no_tickets=True)
+            if status == "available" and not session.pending:
+                if session.actions.get((kind, "card"), 0) >= 3:
+                    return _choice("skip", reason="未能打开对应门票兑换卡")
+                return _market_click("card", silver)
+            if silver and session.pending and time.monotonic() - session.pending["time"] < 20:
+                return _choice("pending_wait")
+            if silver and session.pending:
+                return _choice("skip", reason="未确认门票清空，保留提交记录")
+            scans = session.actions.get((kind, "market_scroll"), 0)
+            if scans < 10:
+                return _choice("market_scroll", down=scans < 5)
+            return _choice("skip", reason="未找到可确认状态的对应门票卡片")
+        command = "baal" if shop_tab else "special"
+        if session.actions.get((kind, command), 0) >= 3:
+            return _choice("skip", reason="未能进入巴尔商行")
+        return _market_click(command, shop_tab or special)
+
+    home = find_match(context, image, "CommonMainReady")
+    if home:
+        if kind is None:
+            return _choice("handoff")
+        if session.actions.get((kind, "mall"), 0) >= 3:
+            return _choice("skip", reason="未能进入商城")
+        shop = find_match(context, image, "__DailyShopMainButton")
+        return _market_click("mall", shop) if shop else None
+    back_to_main = _find(context, image, "Castle")
+    if back_to_main:
+        return _choice("return_home", back_to_main.box)
+    back = _find(context, image, "Back")
+    return _choice("back", back.box) if back else None
+
+
+def _manual_detail(context, image, session, kind, tickets):
+    if session.pending:
+        before = session.pending["before"]
+        if tickets == before - 1:
+            return _choice("manual_settled", tickets=tickets)
+        if tickets < before or time.monotonic() - session.pending["time"] >= 180:
+            return _choice("skip", reason="出征后门票扣除未确认，停止追加出征")
+        return _choice("pending_wait")
+    if tickets == 0:
+        return _choice("skip", reason="门票为0，正常跳过", no_tickets=True)
+    if session.reserved.get(kind, 0) >= 3:
+        return _choice("skip", reason="已达到本轮出征上限")
+    stamina = _stamina(context, image)
+    if stamina == 0:
+        return _choice("skip", reason="当前体力为0，正常跳过")
+    if stamina is None:
+        return None
+    start = find_match(context, image, "__DailyStaminaTrainingStartButton")
+    return _choice("manual_start", start.box, tickets=tickets) if start else None
+
+
 def _observe(context, image, session):
     kind = next((item for item in session.selected if item not in session.done), None)
     # Do not see navigation through a mask. Returning no business match gives
@@ -245,6 +384,18 @@ def _observe(context, image, session):
         interruption = context.run_recognition(name, image)
         if interruption is None or interruption.hit:
             return None
+    method = session.modes.get(kind)
+    if method == "sell" or (kind is None and _find(context, image, "MarketCastle")):
+        return _market_observe(context, image, session, kind)
+    if method == "battle" and session.pending:
+        if find_match(context, image, "__DailyStaminaBattleResultClear"):
+            button = find_match(context, image, "__DailyStaminaReturnMapButton")
+            if button:
+                return _choice("manual_return", button.box)
+        if time.monotonic() - session.pending["time"] < 180 and find_match(
+            context, image, "DailyStaminaBattleInProgress"
+        ):
+            return _choice("manual_wait")
     result_title = _find(context, image, "ResultTitle")
     if result_title:
         button = _find(context, image, "ResultDone")
@@ -253,7 +404,7 @@ def _observe(context, image, session):
     settings = _find(context, image, "SettingsTitle")
     if settings:
         close = _find(context, image, "SettingsClose")
-        if kind is None or session.leaving_category or session.opened != kind:
+        if method != "sweep" or session.leaving_category or session.opened != kind:
             return _choice("close_sweep", close.box) if close else None
         if session.pending:
             if time.monotonic() - session.pending["time"] >= 20:
@@ -319,6 +470,8 @@ def _observe(context, image, session):
             tickets = _tickets(context, image)
             if tickets is None:
                 return None
+            if method == "battle":
+                return _manual_detail(context, image, session, kind, tickets)
             if session.pending:
                 pending = session.pending
                 expected = pending["snapshot"]["ticket_after"]
@@ -348,7 +501,13 @@ def _observe(context, image, session):
             back = _find(context, image, "Back")
             return _choice("back", back.box, wrong_stage=True) if back else None
         if ticket_icon and castle and _find(context, image, kind + "ListMarker"):
-            if not session.pending and _tickets(context, image) == 0:
+            tickets = _tickets(context, image)
+            if method == "battle" and session.pending and tickets is not None:
+                if tickets == session.pending["before"] - 1:
+                    return _choice("manual_settled", tickets=tickets)
+                if tickets < session.pending["before"] or time.monotonic() - session.pending["time"] >= 180:
+                    return _choice("skip", reason="出征后门票扣除未确认，停止追加出征")
+            if not session.pending and tickets == 0:
                 return _choice("skip", reason="列表显示本类门票0/3，直接跳过", no_tickets=True)
             stage = _highest_row(context, image, kind)
             if stage:
@@ -380,32 +539,46 @@ def _observe(context, image, session):
     return None
 
 
+def _record_date(session, kind):
+    today = date.today()
+    if session.last_sweeps.get(kind) == today:
+        return
+    updated = session.last_sweeps | {kind: today}
+    try:
+        _write_sweep_history(session.history_path, updated)
+        session.last_sweeps = updated
+    except OSError as error:
+        print(f"[每日政务] {LABELS[kind]}的处理日期未能写入。{error}", flush=True)
+
+
 def _finish_category(session, kind, reason, record_date):
     if record_date:
-        session.last_sweeps[kind] = date.today()
-        try:
-            _write_sweep_history(session.history_path, session.last_sweeps)
-        except OSError as error:
-            print(f"[每日政务] {LABELS[kind]}的扫荡日期未能写入。{error}", flush=True)
+        _record_date(session, kind)
     session.done[kind] = reason
     scope = "[每日政务 / 多账号]" if session.account_mode else "[每日政务]"
     print(f"{scope} {LABELS[kind]}：{reason}。", flush=True)
     session.pending = None
     session.opened = None
-    session.leaving_category = kind if any(item not in session.done for item in session.selected) else None
+    next_kind = next((item for item in session.selected if item not in session.done), None)
+    session.leaving_category = kind if next_kind and session.modes[next_kind] != "sell" else None
 
 
 @AgentServer.custom_action("DailyAffairsInitialize")
 class DailyAffairsInitialize(CustomAction):
     def run(self, context, argv):
-        selected = tuple(
-            kind for kind in KINDS
-            if (context.get_node_data("DailyAffairs" + kind + "Config") or {}).get("attach", {}).get("selected", True) is True
+        modes = {}
+        for kind in KINDS:
+            settings = (context.get_node_data("DailyAffairs" + kind + "Config") or {}).get("attach", {})
+            mode = settings.get("mode", "sweep")
+            if mode in MODE_LABELS:
+                modes[kind] = mode
+        # Keep battles and sweeps together before entering the shop once.
+        selected = tuple(kind for kind in modes if modes[kind] != "sell") + tuple(
+            kind for kind in modes if modes[kind] == "sell"
         )
-        session = AffairsSession(selected=selected, handed_off=not selected)
+        session = AffairsSession(selected=selected, modes=modes, handed_off=not selected)
         _SESSIONS[context.tasker.controller.uuid] = session
         if not selected:
-            print("[每日政务] 三项扫荡均已关闭。", flush=True)
             return True
 
         raw = argv.custom_action_param
@@ -434,7 +607,7 @@ class DailyAffairsInitialize(CustomAction):
                 session.last_sweeps = _read_sweep_history(session.history_path, Path(params["logs_dir"]), instance_id, today)
         except (OSError, TypeError, ValueError) as error:
             session.handed_off = True
-            print(f"[每日政务] 无法读取扫荡日期记录，本轮跳过三个前置扫荡。{error}", flush=True)
+            print(f"[每日政务] 无法读取门票处理日期，本轮跳过每日政务。{error}", flush=True)
             return True
 
         scope = "[每日政务 / 多账号]" if account_mode else "[每日政务]"
@@ -450,8 +623,8 @@ class DailyAffairsInitialize(CustomAction):
         session.selected = tuple(eligible)
         session.handed_off = not eligible
         if eligible:
-            names = "、".join(LABELS[kind] for kind in eligible)
-            print(f"{scope} 本轮可扫荡：{names}。每项最多3次。", flush=True)
+            names = "、".join(f"{LABELS[kind]}（{MODE_LABELS[modes[kind]]}）" for kind in eligible)
+            print(f"{scope} 本轮计划：{names}。每类最多处理3张门票。", flush=True)
         return True
 
 
@@ -480,7 +653,16 @@ class DailyAffairsAction(CustomAction):
             session = _session(context)
             mode = param_mode(argv.custom_action_param)
             decision = _decide(context, context.tasker.controller.cached_image, session)
-            if not decision or decision[0] != mode:
+            changed = not decision or decision[0] != mode
+            if not changed and mode == "market_click":
+                observed = getattr(argv.reco_detail.best_result, "detail", None)
+                if isinstance(observed, str):
+                    observed = safe_json_loads(observed, {})
+                command = decision[2]["command"]
+                changed = tuple(argv.box) != decision[1] or (
+                    isinstance(observed, dict) and observed.get("command", command) != command
+                )
+            if changed:
                 # All edges except handoff re-enter the observer. A changed
                 # frame needs another decision, not an immediate system back.
                 now = time.monotonic()
@@ -500,6 +682,23 @@ class DailyAffairsAction(CustomAction):
             if mode in {"settled", "skip"} and kind:
                 _finish_category(session, kind, detail.get("reason", CONFIRMED), mode == "settled" or detail.get("no_tickets"))
                 return True
+            if mode == "manual_settled":
+                _record_date(session, kind)
+                session.pending = None
+                count = session.reserved[kind]
+                if count >= 3 or detail["tickets"] == 0:
+                    _finish_category(session, kind, f"已确认出征{count}次，剩余门票{detail['tickets']}张", True)
+                else:
+                    print(f"[每日政务] {LABELS[kind]}：已确认出征{count}次，剩余门票{detail['tickets']}张。", flush=True)
+                return True
+            command = detail.get("command", mode)
+            if mode == "manual_start":
+                session.reserved[kind] = session.reserved.get(kind, 0) + 1
+                session.pending = {"before": detail["tickets"], "time": time.monotonic()}
+            if command == "buy":
+                session.reserved[kind] = detail["count"]
+                session.pending = {"count": detail["count"], "time": time.monotonic()}
+                print(f"[每日政务] {LABELS[kind]}：提交兑换{detail['count']}张门票。", flush=True)
             if mode == "submit":
                 snapshot = detail["snapshot"]
                 session.reserved[kind] = session.reserved.get(kind, 0) + snapshot["count"]
@@ -512,7 +711,7 @@ class DailyAffairsAction(CustomAction):
             if mode == "result_done" and session.pending:
                 session.pending["result_seen"] = True
             action_kind = session.leaving_category if mode == "system_back" else kind
-            key = (action_kind or "Done", mode)
+            key = (action_kind or "Done", command)
             limit = {"scroll": 6, "system_back": 4}.get(mode, 12)
             if session.actions.get(key, 0) >= limit:
                 return False
@@ -520,6 +719,12 @@ class DailyAffairsAction(CustomAction):
             if mode == "scroll":
                 result = context.run_action_direct(
                     JActionType.Swipe, JSwipe(begin=(360, 1080), end=[(360, 420)], duration=[450])
+                )
+                sent = result is not None and result.success
+            elif mode == "market_scroll":
+                start, end = (900, 560) if detail["down"] else (560, 900)
+                result = context.run_action_direct(
+                    JActionType.Swipe, JSwipe(begin=(665, start), end=[(665, end)], duration=[460])
                 )
                 sent = result is not None and result.success
             elif mode == "system_back":
@@ -539,6 +744,12 @@ class DailyAffairsAction(CustomAction):
             elif mode == "maximize":
                 session.maximized += 1
                 print(f"[每日政务] {LABELS[kind]}：已点击右侧菱形最大次数按钮，重新读取次数及消耗预览。", flush=True)
+            elif command == "card":
+                session.opened = kind
+            elif command == "close":
+                session.opened = None
+                if detail.get("skip"):
+                    _finish_category(session, kind, detail["skip"], False)
             elif mode == "close_sweep":
                 session.opened = None
                 if kind and detail.get("skip"):
