@@ -8,6 +8,7 @@ env:
   MFAA_VERSION: "v2.16.2"
   PYTHON_VERSION: "3.12"
   PYTHON_ABI: "cp312"
+  PYTHON_SITE_PACKAGES: install/python/Lib/site-packages
 
 on:
   push:
@@ -87,48 +88,14 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: win
-            arch: x86_64
+          - arch: x86_64
+            rid: win-x64
             python_platform: win_amd64
-            numpy_platform: win_amd64
             python_target: x86_64-pc-windows-msvc
-            python_site_packages: install/python/Lib/site-packages
-            python_executable: install/python/python.exe
-          - os: win
-            arch: aarch64
+          - arch: aarch64
+            rid: win-arm64
             python_platform: win_arm64
-            numpy_platform: win_arm64
             python_target: aarch64-pc-windows-msvc
-            python_site_packages: install/python/Lib/site-packages
-            python_executable: install/python/python.exe
-          - os: macos
-            arch: x86_64
-            python_platform: macosx_13_0_x86_64
-            numpy_platform: macosx_13_0_x86_64
-            python_target: x86_64-apple-darwin
-            python_site_packages: install/python/lib/python3.12/site-packages
-            python_executable: install/python/bin/python3
-          - os: macos
-            arch: aarch64
-            python_platform: macosx_13_0_arm64
-            numpy_platform: macosx_13_0_arm64
-            python_target: aarch64-apple-darwin
-            python_site_packages: install/python/lib/python3.12/site-packages
-            python_executable: install/python/bin/python3
-          - os: linux
-            arch: x86_64
-            python_platform: manylinux2014_x86_64
-            numpy_platform: manylinux_2_27_x86_64
-            python_target: x86_64-unknown-linux-gnu
-            python_site_packages: install/python/lib/python3.12/site-packages
-            python_executable: install/python/bin/python3
-          - os: linux
-            arch: aarch64
-            python_platform: manylinux2014_aarch64
-            numpy_platform: manylinux_2_27_aarch64
-            python_target: aarch64-unknown-linux-gnu
-            python_site_packages: install/python/lib/python3.12/site-packages
-            python_executable: install/python/bin/python3
 
       fail-fast: false
 
@@ -154,18 +121,17 @@ jobs:
         uses: robinraju/release-downloader@v1
         with:
           repository: MaaXYZ/MaaFramework
-          fileName: "MAA-${{ matrix.os }}-${{ matrix.arch }}*"
+          fileName: "MAA-win-${{ matrix.arch }}*"
           tag: ${{ steps.maafw_pin.outputs.tag }}
           out-file-path: "deps"
           extract: true
 
       - name: Download MFAAvalonia
-        if: matrix.os != 'android'
         id: download_mfa
         uses: robinraju/release-downloader@v1
         with:
           repository: MaaXYZ/MFAAvalonia
-          fileName: "MFAAvalonia-*-${{ (matrix.os == 'win' && 'win') || (matrix.os == 'macos' && 'osx') || (matrix.os == 'linux' && 'linux') }}-${{ (matrix.arch == 'x86_64' && 'x64') || (matrix.arch == 'aarch64' && 'arm64') }}*"
+          fileName: "MFAAvalonia-*-${{ matrix.rid }}*"
           tag: ${{ env.MFAA_VERSION }}
           out-file-path: "MFA"
           extract: true
@@ -175,20 +141,18 @@ jobs:
           DOWNLOADED_MAAFW_TAG: ${{ steps.download_maafw.outputs.tag_name }}
           DOWNLOADED_MFAA_TAG: ${{ steps.download_mfa.outputs.tag_name }}
           PINNED_MAAFW_TAG: ${{ steps.maafw_pin.outputs.tag }}
-          TARGET_OS: ${{ matrix.os }}
         shell: bash
         run: |
           if [[ "$DOWNLOADED_MAAFW_TAG" != "$PINNED_MAAFW_TAG" ]]; then
             echo "MaaFramework release tag differs from the project pin."
             exit 1
           fi
-          if [[ "$TARGET_OS" != "android" && "$DOWNLOADED_MFAA_TAG" != "$MFAA_VERSION" ]]; then
+          if [[ "$DOWNLOADED_MFAA_TAG" != "$MFAA_VERSION" ]]; then
             echo "MFAAvalonia release tag differs from the project pin."
             exit 1
           fi
 
       - name: Download portable Python
-        if: matrix.os != 'android'
         uses: robinraju/release-downloader@v1
         with:
           repository: astral-sh/python-build-standalone
@@ -199,17 +163,14 @@ jobs:
           extract-path: "install"
 
       - name: Set up startup hook SDK
-        if: matrix.os != 'android'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
       - name: Build desktop startup hook
-        if: matrix.os != 'android'
         run: dotnet build tools/startup/TkfmStartup.csproj --configuration Release --output build/startup-hook --nologo
 
       - name: Clean up MFAAvalonia archive
-        if: matrix.os != 'android'
         shell: bash
         run: |
           ARCHIVE_FILE_PATH="${{ fromJson(steps.download_mfa.outputs.downloaded_files)[0] }}"
@@ -217,7 +178,6 @@ jobs:
           echo "Archive cleanup command executed for MFAAvalonia."
 
       - name: Remove built-in runtime in MFA
-        if: matrix.os != 'android'
         shell: bash
         run: |
           rm -rf MFA/runtimes
@@ -225,28 +185,17 @@ jobs:
       - name: Install
         shell: bash
         run: |
-          if [[ "${{ matrix.os }}" != "android" ]]; then
-            if [ -d "MFA" ]; then
-              echo "Copying MFA files to install directory..."
-              mkdir -p install
-              rsync -av --ignore-existing --exclude='config/' --exclude='appsettings.json' --exclude='userdata/' MFA/ install/
-              echo "MFA files copied successfully."
-            else
-              echo "MFA directory not found, skipping copy."
-            fi
-          else
-            echo "Skipping copy MFA for Android."
-          fi
+          mkdir -p install
+          rsync -av --ignore-existing --exclude='config/' --exclude='appsettings.json' --exclude='userdata/' MFA/ install/
 
           cd tools/
           python -m pip install -r ./requirements.txt
           python ./check_environment.py
           python ./configure.py --download
-          python ./install.py ${{ needs.meta.outputs.tag }} ${{ matrix.os }} ${{ matrix.arch }}
+          python ./install.py ${{ needs.meta.outputs.tag }} win ${{ matrix.arch }}
           cd ..
 
       - name: Bundle Python dependencies
-        if: matrix.os != 'android'
         shell: bash
         run: |
           MAAFW_VERSION=$(python3 tools/runtime_versions.py)
@@ -254,7 +203,7 @@ jobs:
           # MaaFw wheels contain another copy of the native runtime. The Agent
           # uses MAAFW_BINARY_PATH to share the runtime already bundled for MFA.
           python -m pip install \
-            --target "${{ matrix.python_site_packages }}" \
+            --target "$PYTHON_SITE_PACKAGES" \
             --no-deps \
             --only-binary=:all: \
             --platform "${{ matrix.python_platform }}" \
@@ -264,40 +213,39 @@ jobs:
             "maafw==${MAAFW_VERSION}"
 
           python -m pip install \
-            --target "${{ matrix.python_site_packages }}" \
+            --target "$PYTHON_SITE_PACKAGES" \
             --no-deps \
             --only-binary=:all: \
-            --platform "${{ matrix.numpy_platform }}" \
+            --platform "${{ matrix.python_platform }}" \
             --python-version "${{ env.PYTHON_VERSION }}" \
             --implementation cp \
             --abi "${{ env.PYTHON_ABI }}" \
             numpy
 
           python -m pip install \
-            --target "${{ matrix.python_site_packages }}" \
+            --target "$PYTHON_SITE_PACKAGES" \
             --no-deps \
             --only-binary=:all: \
             --platform any \
             --python-version "${{ env.PYTHON_VERSION }}" \
             maaagentbinary strenum json-with-comments
 
-          rm -rf "${{ matrix.python_site_packages }}/maa/bin"
+          rm -rf "$PYTHON_SITE_PACKAGES/maa/bin"
 
       - name: Verify packaged runtime
-        if: matrix.os != 'android'
         shell: bash
         run: |
-          test -f "${{ matrix.python_executable }}"
-          test -f "${{ matrix.python_site_packages }}/maa/__init__.py"
-          test -d "${{ matrix.python_site_packages }}/numpy"
-          test -f "${{ matrix.python_site_packages }}/jsonc/__init__.py"
-          test ! -d "${{ matrix.python_site_packages }}/maa/bin"
-          test -d "install/runtimes/${{ (matrix.os == 'win' && 'win') || (matrix.os == 'macos' && 'osx') || 'linux' }}-${{ (matrix.arch == 'x86_64' && 'x64') || 'arm64' }}/native"
+          test -f "install/python/python.exe"
+          test -f "$PYTHON_SITE_PACKAGES/maa/__init__.py"
+          test -d "$PYTHON_SITE_PACKAGES/numpy"
+          test -f "$PYTHON_SITE_PACKAGES/jsonc/__init__.py"
+          test ! -d "$PYTHON_SITE_PACKAGES/maa/bin"
+          test -d "install/runtimes/${{ matrix.rid }}/native"
           grep -Fq '"child_exec": "./python/' install/interface.json
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TKFMaaR-${{ matrix.os }}-${{ matrix.arch }}
+          name: TKFMaaR-win-${{ matrix.arch }}
           path: "install"
 
   update-smoke:
@@ -373,19 +321,30 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: assets
+          name: TKFMaaR-win-x86_64
+          path: assets/TKFMaaR-win-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: TKFMaaR-win-aarch64
+          path: assets/TKFMaaR-win-aarch64
 
-      - run: |
+      - name: Create Windows archives
+        env:
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+        run: |
           cd assets
-          for f in *; do
+          for package in TKFMaaR-win-x86_64 TKFMaaR-win-aarch64; do
             # The artifact must retain the image directory for the second Maa resource bundle.
-            test -f "$f/userdata/resource/image/README.txt"
-            (cd "$f" && zip -9 -r "../$f-${{ needs.meta.outputs.tag }}.zip" .)
+            test -f "$package/userdata/resource/image/README.txt"
+            (cd "$package" && zip -9 -r "../$package-$RELEASE_TAG.zip" .)
           done
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: assets/*.zip
+          files: |
+            assets/TKFMaaR-win-x86_64-${{ needs.meta.outputs.tag }}.zip
+            assets/TKFMaaR-win-aarch64-${{ needs.meta.outputs.tag }}.zip
+          fail_on_unmatched_files: true
           tag_name: ${{ needs.meta.outputs.tag }}
           body: ${{ needs.changelog.outputs.release_body }}
           draft: false
