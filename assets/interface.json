@@ -262,19 +262,6 @@
                             "attach": {
                                 "group": 1
                             }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group1Off720.png",
-                                    "roi": [
-                                        118,
-                                        495,
-                                        56,
-                                        58
-                                    ]
-                                }
-                            }
                         }
                     }
                 },
@@ -285,19 +272,6 @@
                         "DailyTrainingConfigPriority": {
                             "attach": {
                                 "group": 2
-                            }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group2Off720.png",
-                                    "roi": [
-                                        252,
-                                        495,
-                                        56,
-                                        58
-                                    ]
-                                }
                             }
                         }
                     }
@@ -310,19 +284,6 @@
                             "attach": {
                                 "group": 3
                             }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group3Off720.png",
-                                    "roi": [
-                                        385,
-                                        495,
-                                        56,
-                                        58
-                                    ]
-                                }
-                            }
                         }
                     }
                 },
@@ -333,19 +294,6 @@
                         "DailyTrainingConfigPriority": {
                             "attach": {
                                 "group": 4
-                            }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group4Off720.png",
-                                    "roi": [
-                                        519,
-                                        495,
-                                        56,
-                                        58
-                                    ]
-                                }
                             }
                         }
                     }
@@ -358,19 +306,6 @@
                             "attach": {
                                 "group": 5
                             }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group5Off720.png",
-                                    "roi": [
-                                        118,
-                                        576,
-                                        56,
-                                        58
-                                    ]
-                                }
-                            }
                         }
                     }
                 },
@@ -382,19 +317,6 @@
                             "attach": {
                                 "group": 6
                             }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group6Off720.png",
-                                    "roi": [
-                                        252,
-                                        576,
-                                        56,
-                                        58
-                                    ]
-                                }
-                            }
                         }
                     }
                 },
@@ -405,19 +327,6 @@
                         "DailyTrainingConfigPriority": {
                             "attach": {
                                 "group": 7
-                            }
-                        },
-                        "__DailyTrainingRequestedGroupOff": {
-                            "recognition": {
-                                "param": {
-                                    "template": "DailyTraining/Group7Off720.png",
-                                    "roi": [
-                                        385,
-                                        576,
-                                        56,
-                                        58
-                                    ]
-                                }
                             }
                         }
                     }
@@ -541,7 +450,24 @@
                                 "DailyTrainingOpenGroupFilter"
                             ]
                         },
+                        "DailyTrainingFindNotMax": {
+                            "on_error": [
+                                "DailyTrainingCancelGroupFilter"
+                            ]
+                        },
                         "DailyTrainingApplyNotMax": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "__DailyTrainingGroupIsolated",
+                                        "__DailyTrainingProgressAtBottom",
+                                        "__DailyTrainingCanTrainAtBottom",
+                                        "__DailyCharacterUpgradeFilterConfirm"
+                                    ],
+                                    "box_index": 3
+                                }
+                            },
                             "action": {
                                 "type": "Custom",
                                 "param": {
@@ -1292,6 +1218,7 @@
         },
         "调教目标": {
             "type": "select",
+            "description": "调教会保留至少 1 点调教点。选择全部点数时，本轮计划使用初始调教点减 1。",
             "default_case": "指定次数",
             "cases": [
                 {

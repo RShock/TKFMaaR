@@ -27,6 +27,7 @@ ENERGY_ROI = (550, 60, 128, 46)
 PROGRESS_ROI = (600, 372, 95, 32)  # White progress line below the gold bonus.
 SCENE_POINT = (75, 450)  # Observed input outside the purchase/energy modal.
 MAX_BATCH = 10
+ENERGY_RESERVE = 1
 FINISH_OVERFLOW_LIMIT = 3
 INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
@@ -35,13 +36,18 @@ ROOM_FINISH_WAIT = 4.5
 STORY_FOLLOWUP_WAIT = 2.0
 BONUS_FILTER_WAIT = 3.0
 FALLBACK_LIMIT = 5
+GROUP_BUTTON_ROIS = (
+    (118, 495, 56, 58), (252, 495, 56, 58), (385, 495, 56, 58), (519, 495, 56, 58),
+    (118, 576, 56, 58), (252, 576, 56, 58), (385, 576, 56, 58),
+)
 VISIT_HIT_LIMITS = (
     "OpenFromMain", "OpenBonusFilter", "SetBonusOn", "SetBonusOff", "ScrollToBonus",
     "ScrollToProgressBottom", "AdvanceProgress", "ApplyNotMax", "ReopenEmptyBonus", "OpenFilter",
     "CycleProgressFilter", "SwipeFilterToProgress", "EnterNextRoom", "CloseEnergyPrompt", "CloseShortagePopup",
     "ReturnRoomListFromDetailFallback", "ReturnRoomListFromDetail", "ReturnMainFromRoomList", "SelectCommonTab",
     "SelectEventTab", "CloseFilterAfterFailure", "CloseStoryPrompt", "CloseLimitPrompt", "FinishedReturn",
-    "OpenGroupFilter", "SelectGroup", "ReopenEmptyGroup", "OpenGroupCleanup", "ReturnFromEmptyFallback",
+    "OpenGroupFilter", "ResetBeforeGroup", "HideUnmarked", "SelectGroup",
+    "ReopenEmptyGroup", "ResetEmptyGroup", "OpenGroupCleanup", "ResetAfterGroup", "ReturnFromEmptyFallback",
 )
 TIER_VALUES = {3: (500, 600), 2: (200, 240), 1: (100, 120)}
 NUMBER_TOKEN = re.compile(r"(?<![0-9])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9])")
@@ -66,6 +72,7 @@ class TrainingSession:
     pending: dict | None = None
     stop: str = ""
     goal_met: bool = False
+    energy_reserve_reached: bool = False
     room: int = 3
     capacity: tuple[int, int] | None = None
     empty_tabs: set[str] = field(default_factory=set)
@@ -110,7 +117,7 @@ def _use_priority_fallback(session, reason):
     session.limit = FALLBACK_LIMIT
     session.tabs = ("common",)
     session.item_tier = 1
-    _log(session, f"{reason}，改用通用栏最低级素材（100／120分）调教{FALLBACK_LIMIT}次，完成后继续下一项。")
+    _log(session, f"{reason}。本轮计划调整为使用通用栏最低级素材（100／120分）调教{FALLBACK_LIMIT}次。")
 
 
 def _find(context, image, suffix, roi=None):
@@ -416,8 +423,10 @@ def _stop_at_budget(session, energy):
     if session.limit is not None and session.confirmed >= session.limit:
         session.goal_met = True
         session.stop = f"已确认使用{session.confirmed}次，达到本轮{session.limit}次额度"
+    elif energy == ENERGY_RESERVE:
+        session.energy_reserve_reached = True
+        session.stop = f"已保留最后{ENERGY_RESERVE}点调教点，停止消耗"
     elif energy == 0:
-        session.goal_met = session.mode == "all"
         session.stop = "调教点已为0，无可继续使用的点数"
     return bool(session.stop)
 
@@ -485,8 +494,9 @@ def _step(context, image, session):
     if session.stop or session.reenter:
         return
     if session.limit is None:
-        session.limit = snapshot["energy"]
-        _log(session, f"全部点数模式：本轮初始调教点{session.limit}，分批核对，跨房间累计消耗。")
+        energy = snapshot["energy"]
+        session.limit = max(0, energy - ENERGY_RESERVE)
+        _log(session, f"首次读到{energy}点。按保留{ENERGY_RESERVE}点计算，本轮计划调教{session.limit}次。")
     if session.finish_deadline is not None:
         if time.monotonic() >= session.finish_deadline:
             if snapshot["progress"] >= 10000 and not session.story_declined:
@@ -591,7 +601,8 @@ def _step(context, image, session):
     session.selection_tries = 0
     finish_overflow = max(0, item["value"] - remaining)
     room_count = 1 if finish_overflow else remaining // item["value"]
-    count = min(MAX_BATCH, session.limit - session.confirmed, snapshot["energy"], item["count"], room_count)
+    spendable_energy = snapshot["energy"] - ENERGY_RESERVE
+    count = min(MAX_BATCH, session.limit - session.confirmed, spendable_energy, item["count"], room_count)
     # A stable, reconciled partial batch can be retried for the remaining quota.
     max_issued = 3 * session.limit if session.mode == "fallback" else 3 * session.limit + 30
     count = min(count, max_issued - session.issued) if session.mode == "fallback" else count
@@ -677,10 +688,11 @@ class DailyTrainingInitialize(CustomAction):
                 item_tier=3 if prefer_tier_three else None,
             )
             _SESSIONS[context.tasker.controller.uuid] = session
-            goal = "全部点数（按首次读取的现有点数确定额度）" if all_points else f"指定{limit}次"
+            plan = "使用可消耗的点数（次数待首次读取点数后确定）" if all_points else f"调教{limit}次"
             _log(
                 session,
-                f"本轮目标：{goal}；跨房间累计。按画面计算安全连点批次，核对实际消耗后补漏点；"
+                f"本轮计划{plan}，跨房间累计，预留{ENERGY_RESERVE}点调教点。"
+                "按画面计算安全连点批次，核对实际消耗后补漏点。"
                 "禁用桃子与高价值道具，禁止购买及补充能量。"
                 + ("优先使用500／600分三级道具，耗尽后改用200／240分二级道具。" if prefer_tier_three else ""),
             )
@@ -700,7 +712,7 @@ class DailyTrainingPrepareFailureResume(CustomAction):
         if session.stop == RETRYABLE_READ_STOP:
             session.stop = ""
             session.read_failures = 0
-        if session.stop and not session.goal_met:
+        if session.stop and not (session.goal_met or session.energy_reserve_reached):
             _log(session, f"继续任务：安全停止条件仍有效。{session.stop}")
             return False
         _log(session, f"继续任务：保留本轮已确认{session.confirmed}次、已发出{session.issued}次及原目标。")
@@ -714,7 +726,7 @@ class DailyTrainingState(CustomRecognition):
             session = _session(context)
             mode = _param(argv.custom_recognition_param).get("mode", "active")
             stopped = bool(session.stop) and (session.pending is None or session.settlement_abandoned)
-            queue_can_continue = session.goal_met or session.mode == "fallback"
+            queue_can_continue = session.goal_met or session.energy_reserve_reached or session.mode == "fallback"
             if mode == "finished":
                 hit = stopped or session.reenter
             elif mode == "goal_met":
@@ -724,7 +736,8 @@ class DailyTrainingState(CustomRecognition):
             elif mode == "fallback":
                 hit = session.mode == "fallback"
             elif mode == "clear_group":
-                hit = (stopped or session.reenter) and session.group_filter_active
+                # The next room visit resets the filters after reopening the panel.
+                hit = stopped and session.group_filter_active
             elif mode == "reenter":
                 hit = session.reenter
             elif mode == "uncertain":
@@ -817,17 +830,92 @@ class DailyTrainingPriorityFallback(CustomAction):
             _use_priority_fallback(session, "3秒内未找到加成角色菜单")
         elif kind == "empty_after_fallback":
             session.stop = "放宽筛选后仍无可调教角色"
-        elif kind == "report":
-            if session.mode == "fallback":
-                uncertain = "，另有一批消耗待核对" if session.pending else ""
-                _log(
-                    session,
-                    f"最低级素材调教已确认{session.confirmed}/{FALLBACK_LIMIT}次{uncertain}。"
-                    f"{session.stop}，继续下一项。",
-                )
         else:
             return False
         return True
+
+
+@AgentServer.custom_action("DailyTrainingReportResult")
+class DailyTrainingReportResult(CustomAction):
+    def run(self, context, argv):
+        session = _session(context)
+        failed = _param(argv.custom_action_param).get("failed") is True
+        plan = f"计划{session.limit}次" if session.limit is not None else "计划次数未确定"
+        if session.goal_met:
+            result = "已达成" if not failed else "次数已达成，任务流程异常结束"
+        else:
+            result = "未达成" if failed else "提前结束，未达成计划"
+        pending = "，另有一批消耗待核对" if session.pending is not None else ""
+        reason = f" {session.stop}。" if session.stop and not session.goal_met else ""
+        if failed and not session.goal_met and not reason:
+            reason = " 任务流程异常结束。"
+        _log(session, f"本轮调教结束。{plan}，实际确认完成{session.confirmed}次{pending}，{result}。{reason}")
+        return True
+
+
+@AgentServer.custom_action("DailyTrainingResetGroupSelection")
+class DailyTrainingResetGroupSelection(CustomAction):
+    def run(self, context, argv):
+        try:
+            point = _center(argv.box)
+            _click(context, point)
+            time.sleep(0.15)
+            if context.tasker.stopping:
+                return False
+            _click(context, point)
+            return True
+        except Exception as error:
+            print(f"[调教] 双击恢复默认失败：{error}", flush=True)
+            return False
+
+
+@AgentServer.custom_recognition("DailyTrainingGroupFilterState")
+class DailyTrainingGroupFilterState(CustomRecognition):
+    def analyze(self, context, argv):
+        def result(box=None, **detail):
+            return CustomRecognition.AnalyzeResult(box=box, detail=detail)
+
+        def off_box(group):
+            node = PREFIX + "RequestedGroupOff"
+            override = {node: {"recognition": {"param": {
+                "template": f"DailyTraining/Group{group}Off720.png",
+                "roi": list(GROUP_BUTTON_ROIS[group - 1]),
+            }}}}
+            match = context.run_recognition(node, argv.image, override)
+            if match is None:
+                raise RuntimeError(f"第{group}组未选中状态识别未能启动")
+            return match.box if match.hit else None
+
+        try:
+            group = _session(context).group
+            if not 1 <= group <= len(GROUP_BUTTON_ROIS):
+                return result(reason="missing_group")
+            if not find_match(context, argv.image, "__DailyCharacterUpgradeFilterTitle", strict=True):
+                return result(reason="filter_closed")
+            for anchor in ("GroupLabel", "UnmarkedLabel", "ProgressAtBottom"):
+                if not _find(context, argv.image, anchor):
+                    return result(reason="mark_section_not_at_bottom", missing=anchor)
+            if _find(context, argv.image, "UnmarkedChecked"):
+                return result(reason="unmarked_included")
+
+            mode = _param(argv.custom_recognition_param).get("mode")
+            target_off = off_box(group)
+            if mode == "requested_off" and target_off is None:
+                return result(reason="requested_group_already_active", group=group)
+            if mode == "isolated" and target_off is not None:
+                return result(reason="requested_group_off", group=group)
+            # Only the requested group may change. An unexpected selection in
+            # another slot blocks the operation instead of toggling more groups.
+            for other in range(1, len(GROUP_BUTTON_ROIS) + 1):
+                if other != group and off_box(other) is None:
+                    return result(reason="other_group_not_off", group=other)
+            if mode == "requested_off":
+                return result(target_off, group=group)
+            if mode == "isolated":
+                return result(GROUP_BUTTON_ROIS[group - 1], group=group)
+            return result(reason="invalid_group_filter_mode")
+        except Exception as error:
+            return result(reason="group_state_unavailable", error=str(error))
 
 
 @AgentServer.custom_action("DailyTrainingConfirmGroupFilter")

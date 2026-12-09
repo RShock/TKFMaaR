@@ -1442,7 +1442,37 @@
                     "non_retryable_reason": "调教未达到本轮目标，已安全停止。具体原因见调教日志。"
                 }
             }
+        },
+        "next": [
+            "DailyTrainingReportResult"
+        ],
+        "on_error": [
+            "DailyTrainingReportFailure"
+        ]
+    },
+    "DailyTrainingReportResult": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingReportResult",
+                "custom_action_param": {}
+            }
         }
+    },
+    "DailyTrainingReportFailure": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "DailyTrainingReportResult",
+                "custom_action_param": {
+                    "failed": true
+                }
+            }
+        },
+        "next": [
+            "TkfmTaskFailure"
+        ],
+        "timeout": 1
     },
     "DailyTrainingPrepareFailureResume": {
         "action": {
@@ -1776,15 +1806,6 @@
                     "CommonMainReady"
                 ]
             }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "DailyTrainingPriorityFallback",
-                "custom_action_param": {
-                    "kind": "report"
-                }
-            }
         }
     },
     "__DailyTrainingStoppedState": {
@@ -1954,7 +1975,7 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter"
+                "custom_action": "DailyTrainingResetGroupSelection"
             }
         },
         "pre_wait_freezes": {
@@ -1965,11 +1986,16 @@
         "post_delay": 400,
         "next": [
             "DailyTrainingFindGroupControls"
-        ]
+        ],
+        "max_hit": 1,
+        "focus": {
+            "Node.Action.Succeeded": "[调教] 已双击恢复默认，向下查找指定分组。"
+        }
     },
     "DailyTrainingFindGroupControls": {
         "next": [
-            "DailyTrainingHideUnmarked",
+            "[JumpBack]DailyTrainingHideUnmarked",
+            "DailyTrainingSelectGroup",
             "[JumpBack]DailyTrainingScrollToProgressBottom"
         ],
         "timeout": 12000,
@@ -1985,7 +2011,7 @@
                     "__DailyCharacterUpgradeFilterTitle",
                     "__DailyTrainingGroupLabel",
                     "__DailyTrainingUnmarkedLabel",
-                    "__DailyTrainingRequestedGroupOff",
+                    "__DailyTrainingProgressAtBottom",
                     "__DailyTrainingUnmarkedChecked"
                 ],
                 "box_index": 4
@@ -2003,28 +2029,15 @@
             "target": true
         },
         "post_delay": 400,
-        "next": [
-            "DailyTrainingSelectGroup"
-        ],
-        "on_error": [
-            "DailyTrainingCancelGroupFilter"
-        ]
+        "max_hit": 1
     },
     "DailyTrainingSelectGroup": {
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition": "DailyTrainingGroupFilterState",
                 "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingRequestedGroupOff",
-                        "__DailyCharacterUpgradeFilterTitle",
-                        "__DailyTrainingGroupLabel",
-                        "__DailyTrainingUnmarkedLabel"
-                    ],
-                    "absent": [
-                        "__DailyTrainingUnmarkedChecked"
-                    ]
+                    "mode": "requested_off"
                 }
             }
         },
@@ -2041,38 +2054,43 @@
         },
         "post_delay": 400,
         "next": [
-            "DailyTrainingGroupSelected",
-            "DailyTrainingSelectGroup",
-            "DailyTrainingGroupStayedOff"
+            "DailyTrainingGroupIsolated",
+            "DailyTrainingSelectGroup"
         ],
         "on_error": [
             "DailyTrainingCancelGroupFilter"
         ],
         "max_hit": 2
     },
-    "DailyTrainingGroupSelected": {
+    "__DailyTrainingGroupIsolated": {
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition": "DailyTrainingGroupFilterState",
                 "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingGroupLabel",
-                        "__DailyCharacterUpgradeFilterTitle",
-                        "__DailyTrainingUnmarkedLabel"
-                    ],
-                    "absent": [
-                        "__DailyTrainingRequestedGroupOff",
-                        "__DailyTrainingUnmarkedChecked"
-                    ]
+                    "mode": "isolated"
+                }
+            }
+        }
+    },
+    "DailyTrainingGroupIsolated": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingGroupFilterState",
+                "custom_recognition_param": {
+                    "mode": "isolated"
                 }
             }
         },
         "next": [
             "DailyTrainingFindNotMax"
         ],
+        "on_error": [
+            "DailyTrainingCancelGroupFilter"
+        ],
         "focus": {
-            "Node.Recognition.Succeeded": "[调教] 已切换指定分组和未标记角色筛选，开始检查调教进度。"
+            "Node.Recognition.Succeeded": "[调教] 已确认只筛选指定分组，开始检查调教进度。"
         }
     },
     "DailyTrainingReopenEmptyGroup": {
@@ -2134,6 +2152,7 @@
             "target": true
         },
         "post_delay": 400,
+        "max_hit": 1,
         "next": [
             "DailyTrainingFilterPanelTop"
         ],
@@ -2200,6 +2219,7 @@
             "target": true
         },
         "post_delay": 400,
+        "max_hit": 1,
         "next": [
             "DailyTrainingApplyGroupCleanup"
         ],
@@ -2337,31 +2357,6 @@
         "next": [
             "DailyTrainingReturnMainFromRoomList"
         ]
-    },
-    "DailyTrainingGroupStayedOff": {
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingRequestedGroupOff",
-                        "__DailyCharacterUpgradeFilterTitle",
-                        "__DailyTrainingGroupLabel",
-                        "__DailyTrainingUnmarkedLabel"
-                    ],
-                    "absent": [
-                        "__DailyTrainingUnmarkedChecked"
-                    ]
-                }
-            }
-        },
-        "next": [
-            "DailyTrainingResetEmptyGroup"
-        ],
-        "focus": {
-            "Node.Recognition.Succeeded": "[调教] 分组按钮两次点击后仍处于未选中状态，尝试普通筛选。"
-        }
     },
     "__DailyTrainingFreeMode": {
         "recognition": {
