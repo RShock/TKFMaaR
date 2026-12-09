@@ -668,7 +668,7 @@
         "timeout": 1200,
         "rate_limit": 50
     },
-    "AccountSwitchSubmitLogin": {
+    "__AccountSwitchLoginButton": {
         "recognition": {
             "type": "Or",
             "param": {
@@ -702,6 +702,16 @@
                     }
                 ]
             }
+        }
+    },
+    "AccountSwitchSubmitLogin": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "__AccountSwitchLoginButton"
+                ]
+            }
         },
         "timeout": 1200,
         "action": {
@@ -715,6 +725,9 @@
             "target": true,
             "timeout": 1500
         }
+    },
+    "AccountSwitchRetryLoginSubmit": {
+        "action": {"type": "DoNothing"}
     },
     "AccountSwitchLoginErrorCheck": {
         "recognition": {

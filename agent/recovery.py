@@ -12,23 +12,15 @@ from maa.custom_recognition import CustomRecognition
 import numpy as np
 
 from common import param_mode, safe_json_loads
+from interaction import ClickRecognitionCenter
 
 
-POPUP_NODES = (
-    "TkfmRecoveryReturnTitle",
-    "TkfmRecoveryAdvertisement",
-    "TkfmRecoveryAnnouncement",
-    "TkfmRecoveryEventSignIn",
-    "TkfmRecoverySignIn",
-    "GameCloseSignIn",
-    "TkfmRecoveryBackButton",
-    "GameLoginBackFallback",
-    "GameLoginExistingGiftFallback",
-)
+COMMON_RECOVERY_ANCHOR = "TkfmCommonRecoveryState"
+COMMON_RECOVERY_LIMIT = 4
+NO_RECOVERY_TARGET = "unrecognized"
 
 _LOGIN_DEADLINES: dict[str, float] = {}
 _RESTORED_RECRUITMENT_PENDING: dict[str, dict] = {}
-POPUP_RECOVERY_LIMIT = 4
 LOGIN_RECOVERY_LIMIT = 2
 LOGIN_RECOVERY_SECONDS = 90
 LOADING_WAIT_SECONDS = 60
@@ -261,7 +253,6 @@ class TkfmRecoveryPopup(CustomRecognition):
             target = param.get("target") if isinstance(param, dict) else None
             if target not in (
                 "TkfmRecoveryReturnTitleTarget",
-                "TkfmRecoverySessionExpiredTarget",
                 "GameCloseGift",
                 "GameCloseAnnouncement",
                 "GameCloseEventSignIn",
@@ -269,34 +260,63 @@ class TkfmRecoveryPopup(CustomRecognition):
                 "TkfmRecoveryBackButtonTarget",
             ):
                 return self._miss("invalid_popup_target")
-            used = sum(context.get_hit_count(name) for name in POPUP_NODES)
             if target == "TkfmRecoveryMonthlyCardTarget" and (
                 context.get_hit_count("TkfmRecoverySignIn") + context.get_hit_count("GameCloseSignIn") >= 1
             ):
-                return self._miss("monthly_card_already_clicked_once", used)
-            limit = POPUP_RECOVERY_LIMIT
-            if target == "TkfmRecoverySessionExpiredTarget":
-                limit = LOGIN_RECOVERY_LIMIT
-                used = context.get_hit_count("TkfmRecoveryLoginBegin")
-                if used >= limit:
-                    return self._miss("login_recovery_limit_reached", used, limit)
-            elif used >= limit:
-                return self._miss("popup_recovery_limit_reached", used)
-            # GameCloseGift positively requires the advertisement tabs and its
-            # arrow on one frame. A full back plate also appears on real ads,
-            # so it cannot distinguish an ad from an ordinary business page.
+                return self._miss("monthly_card_already_clicked_once")
+
             result = context.run_recognition(target, argv.image)
             if result is None or not result.hit:
-                return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed", used, limit)
-            return CustomRecognition.AnalyzeResult(
-                box=result.box,
-                detail={"popup": target, "attempt": used + 1, "limit": limit},
-            )
+                return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed")
+            return CustomRecognition.AnalyzeResult(box=result.box, detail={"popup": target})
         except Exception as error:
             return CustomRecognition.AnalyzeResult(
                 box=None, detail={"reason": "popup_recognition_error", "error": str(error)}
             )
 
     @staticmethod
-    def _miss(reason, used=0, limit=POPUP_RECOVERY_LIMIT):
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, "used": used, "limit": limit})
+    def _miss(reason):
+        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason})
+
+
+@AgentServer.custom_action("TkfmRecoveryCommonAction")
+class TkfmRecoveryCommonAction(CustomAction):
+    def run(self, context, argv):
+        try:
+            mode = param_mode(argv.custom_action_param)
+            if mode == "reset":
+                return context.set_anchor(COMMON_RECOVERY_ANCHOR, "0:")
+
+            param = argv.custom_action_param
+            if isinstance(param, str):
+                param = safe_json_loads(param, {})
+            target = NO_RECOVERY_TARGET if mode in ("system_back", "unhandled") else param.get("target")
+            if not isinstance(target, str) or not target:
+                return False
+
+            saved = context.get_anchor(COMMON_RECOVERY_ANCHOR) or "0:"
+            used_text, previous = saved.split(":", 1)
+            used = int(used_text)
+            # Record only a selected recovery action or an explicit unmatched fallback.
+            # Candidate probes on the same screenshot never mutate the count.
+            stalled = target == NO_RECOVERY_TARGET or target == previous
+            if stalled and used >= COMMON_RECOVERY_LIMIT:
+                print(f"[异常恢复] {target}：无进展次数已达 {used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
+                return False
+            if stalled:
+                used += 1
+                print(f"[异常恢复] {target}：无进展次数 {used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
+            if not context.set_anchor(COMMON_RECOVERY_ANCHOR, f"{used}:{target}"):
+                return False
+
+            if mode == "unhandled":
+                return True
+            if mode == "system_back":
+                job = context.tasker.controller.post_click_key(4).wait()
+                return job.succeeded
+            if mode == "click":
+                return ClickRecognitionCenter().run(context, argv)
+            return False
+        except Exception as error:
+            print(f"[异常恢复] {argv.node_name}：记录或执行恢复失败：{error}", flush=True)
+            return False

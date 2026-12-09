@@ -46,6 +46,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private const int SliderSwipeDurationMs = 800;
     private const int SliderMoveDurationMs = 700;
     private const int MaxSliderAttempts = 50;
+
+    private enum AccountRecoveryResult { Unconfirmed, BlankForm, LoginSucceeded, LoginFailed }
     // The left puzzle piece and handle are static. These are their centers in the 720x1280 baseline.
     // The target coordinates use the square body's bottom-right corner, not the handle center.
     private const int SliderHandleCenterX = 268;
@@ -447,9 +449,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         if (!ReachBlankForm(context, processor, launchIfNeeded: true))
         {
             if (CannotRecover(context, processor)) return false;
-            bool recovered = RecoverAccountForm(context, processor, "进入会员登录页", restartNavigation);
+            var recovered = RecoverAccountForm(context, processor, "进入会员登录页", restartNavigation);
             if (CannotRecover(context, processor)) return false;
-            if (!recovered)
+            if (recovered != AccountRecoveryResult.BlankForm)
             {
                 processor.AddLog("[切换账号] 恢复未确认登录表单，重新识别并尝试当前步骤一次。", changeColor: false);
                 if (!ReachBlankForm(context, processor))
@@ -463,13 +465,14 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         // Form navigation and login submission are separate steps. Only reaching the
         // blank form or the unobstructed home page advances the corresponding step.
         bool restartLogin = RestartAllowed(processor);
-        if (CompleteMemberLogin(context, processor, profile, resetPopupBudget: true)) return true;
+        if (CompleteMemberLogin(context, processor, profile, out bool verifiedForm, resetPopupBudget: true)) return true;
         if (CannotRecover(context, processor)) return false;
-        bool blankForm = RecoverAccountForm(context, processor, "会员登录并进入主页", restartLogin);
-        if (CannotRecover(context, processor)) return false;
+        var recoveredLogin = RecoverAccountForm(context, processor, "会员登录并进入主页", restartLogin, verifiedForm);
+        if (recoveredLogin == AccountRecoveryResult.LoginSucceeded) return true;
+        if (recoveredLogin == AccountRecoveryResult.LoginFailed || CannotRecover(context, processor)) return false;
         processor.AddLog("[切换账号] 重新尝试当前账号登录一次。", changeColor: false);
-        return (blankForm || ReachBlankForm(context, processor))
-            && CompleteMemberLogin(context, processor, profile, resetPopupBudget: true);
+        return (recoveredLogin == AccountRecoveryResult.BlankForm || ReachBlankForm(context, processor))
+            && CompleteMemberLogin(context, processor, profile, out _, resetPopupBudget: true);
     }
 
     private static bool RestartAllowed(MaaProcessor processor) =>
@@ -490,15 +493,32 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return launchIfNeeded && LaunchToBlankForm(context, processor, "AccountSwitchLaunch");
     }
 
-    private static bool RecoverAccountForm(IMaaContext context, MaaProcessor processor, string step, bool restartAllowed)
+    private static AccountRecoveryResult RecoverAccountForm(IMaaContext context, MaaProcessor processor, string step,
+        bool restartAllowed, bool verifiedForm = false)
     {
-        processor.AddLog("[切换账号] " + step + (restartAllowed
-            ? "失败，重启工口服恢复当前步骤（仅一次）。" : "失败，按当前画面进行普通恢复。"), changeColor: false);
-        if (restartAllowed) return LaunchToBlankForm(context, processor, "AccountSwitchRestart");
+        bool? resumed = null;
+        if (verifiedForm)
+        {
+            processor.AddLog("[切换账号] " + step + "失败，按当前画面尝试通用故障恢复。", changeColor: false);
+            resumed = TryResumeVerifiedLogin(context, processor, resetPopupBudget: true);
+            if (resumed == true) return AccountRecoveryResult.LoginSucceeded;
+        }
+        if (CannotRecover(context, processor)) return AccountRecoveryResult.Unconfirmed;
+        if (restartAllowed)
+        {
+            processor.AddLog("[切换账号] " + step + "未完成，重启工口服恢复当前步骤（仅一次）。", changeColor: false);
+            return LaunchToBlankForm(context, processor, "AccountSwitchRestart")
+                ? AccountRecoveryResult.BlankForm : AccountRecoveryResult.Unconfirmed;
+        }
+        if (resumed == false) return AccountRecoveryResult.LoginFailed;
+        processor.AddLog("[切换账号] " + step + "失败，尝试恢复空白会员表单。", changeColor: false);
+
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         if (Foreground(processor, token) == WebLoginActivity
-            && RunTo(context, processor, "AccountSwitchRecoverFilledForm", "AccountSwitchBlankForm", resetPopupBudget: true)) return true;
-        return !CannotRecover(context, processor) && ReachBlankForm(context, processor);
+            && RunTo(context, processor, "AccountSwitchRecoverFilledForm", "AccountSwitchBlankForm", resetPopupBudget: true))
+            return AccountRecoveryResult.BlankForm;
+        return !CannotRecover(context, processor) && ReachBlankForm(context, processor)
+            ? AccountRecoveryResult.BlankForm : AccountRecoveryResult.Unconfirmed;
     }
 
     private static bool LaunchToBlankForm(IMaaContext context, MaaProcessor processor, string entry) =>
@@ -590,12 +610,14 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             processor.AddLog("[异常恢复] 未确认空白会员登录表单。", "OrangeRed");
             return false;
         }
-        return CompleteMemberLogin(context, processor, profile);
+        if (CompleteMemberLogin(context, processor, profile, out bool verifiedForm)) return true;
+        return verifiedForm && TryResumeVerifiedLogin(context, processor) == true;
     }
 
     private static bool CompleteMemberLogin(IMaaContext context, MaaProcessor processor, AccountProfile profile,
-        bool resetPopupBudget = false)
+        out bool verifiedForm, bool resetPopupBudget = false)
     {
+        verifiedForm = false;
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         if (Cancelled(context, processor) || Foreground(processor, token) != WebLoginActivity) return false;
 
@@ -635,29 +657,54 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             }
 
             processor.AddLog($"[切换账号] 第 {attempt}/{MaxSliderAttempts} 次拖动后已确认对勾，查找登入按钮。", changeColor: false);
-            if (Cancelled(context, processor)) return false;
+            verifiedForm = true;
+            if (CannotRecover(context, processor)) return false;
             if (context.RunTask("AccountSwitchSubmitLogin", "{}")?.Status != MaaJobStatus.Succeeded)
             {
-                if (!Cancelled(context, processor))
-                    processor.AddLog("[切换账号] 安全验证已通过，但登入按钮未能识别或点击，交给登录恢复。", "OrangeRed");
+                processor.AddLog("[切换账号] 未能点击登入按钮。", "OrangeRed");
                 return false;
             }
-
-            context.RunTask("AccountSwitchLoginErrorCheck", "{}");
-            if (GlobalFaults.TryGetValue(processor.InstanceId, out _)) return false;
-            var clock = Stopwatch.StartNew();
-            while (!Cancelled(context, processor) && clock.Elapsed < TimeSpan.FromSeconds(12))
-            {
-                if (Foreground(processor, token) == UnityActivity)
-                    return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady", resetPopupBudget);
-                Task.Delay(500, token).GetAwaiter().GetResult();
-            }
-            if (!Cancelled(context, processor))
-                processor.AddLog("[切换账号] 点击登入后未确认已离开会员登录页，交给登录恢复。", "OrangeRed");
-            return false;
+            return WaitForSubmittedLogin(context, processor, token, resetPopupBudget);
         }
         if (!Cancelled(context, processor))
             processor.AddLog($"[切换账号] 滑块验证尝试 {MaxSliderAttempts} 次后仍未确认对勾，停止本次登录。", "OrangeRed");
+        return false;
+    }
+
+    // Null means this recovery action did not apply. Once it submits the login,
+    // its result consumes the retry already allocated to the current login step.
+    private static bool? TryResumeVerifiedLogin(IMaaContext context, MaaProcessor processor, bool resetPopupBudget = false)
+    {
+        if (CannotRecover(context, processor)) return false;
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        string activity = Foreground(processor, token);
+        if (activity == UnityActivity)
+            return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady", resetPopupBudget);
+        if (activity != WebLoginActivity) return null;
+
+        const string submit = "TkfmRecoveryVerifiedLoginSubmit";
+        context.GetHitCount(submit, out var before);
+        if (RunTo(context, processor, "AccountSwitchRetryLoginSubmit", "GameMainReady", resetPopupBudget))
+            return true;
+        if (CannotRecover(context, processor)) return false;
+        return context.GetHitCount(submit, out var after) && after > before ? false : (bool?)null;
+    }
+
+    private static bool WaitForSubmittedLogin(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        bool resetPopupBudget)
+    {
+        if (CannotRecover(context, processor)) return false;
+        context.RunTask("AccountSwitchLoginErrorCheck", "{}");
+        if (CannotRecover(context, processor)) return false;
+        var clock = Stopwatch.StartNew();
+        while (!Cancelled(context, processor) && clock.Elapsed < TimeSpan.FromSeconds(12))
+        {
+            if (Foreground(processor, token) == UnityActivity)
+                return RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady", resetPopupBudget);
+            Task.Delay(500, token).GetAwaiter().GetResult();
+        }
+        if (!CannotRecover(context, processor))
+            processor.AddLog("[切换账号] 点击登入后未确认游戏回到前台。", "OrangeRed");
         return false;
     }
 

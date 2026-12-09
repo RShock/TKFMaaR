@@ -112,13 +112,12 @@
         },
         "action": {
             "type": "Custom",
-            "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}
+            "param": {"custom_action": "TkfmRecoveryCommonAction", "custom_action_param": {"mode": "click", "target": "TkfmRecoveryReturnTitleTarget"}}
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "post_delay": 500,
-        "max_hit": 2,
         "focus": {
-            "Node.Action.Starting": "异常恢复：同帧识别到“是否要回到标题画面？”和“取消”图片，点击取消按钮中心，保留当前游戏页面后继续原任务；不点击确定，不发送系统返回（共享最多四次）。"
+            "Node.Action.Starting": "异常恢复：同帧识别到“是否要回到标题画面？”和“取消”图片，点击取消按钮中心，保留当前游戏页面后继续原任务；不点击确定，不发送系统返回。"
         }
     },
     "TkfmRecoveryWebPageUnavailableText": {
@@ -411,8 +410,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "GameCloseGift"}
             }
         },
         "pre_wait_freezes": {
@@ -424,7 +423,7 @@
         "timeout": 10000,
         "next": [],
         "focus": {
-            "Node.Action.Starting": "异常恢复：同帧检测到精选、月卡广告页签及返回箭头，点击箭头中心；普通页面返回不作为广告（共享最多四次）。"
+            "Node.Action.Starting": "异常恢复：同帧检测到精选、月卡广告页签及返回箭头，点击箭头中心；普通页面返回不作为广告。"
         }
     },
     "TkfmRecoveryAnnouncement": {
@@ -440,8 +439,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "GameCloseAnnouncement"}
             }
         },
         "pre_wait_freezes": {
@@ -456,7 +455,7 @@
             "TkfmRecoveryAnnouncement"
         ],
         "focus": {
-            "Node.Action.Starting": "异常恢复：已确认王城公布栏，点击底部叉号中心，再继续识别登录页面（共享最多四次恢复）。"
+            "Node.Action.Starting": "异常恢复：已确认王城公布栏，点击底部叉号中心，再继续识别登录页面。"
         }
     },
     "TkfmRecoveryEventSignIn": {
@@ -472,8 +471,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "GameCloseEventSignIn"}
             }
         },
         "pre_wait_freezes": {
@@ -487,7 +486,7 @@
             "GameLoginEnsureReady"
         ],
         "focus": {
-            "Node.Action.Starting": "异常恢复：检测到活动签到页的“结束时间”，点击文字中心；随后继续处理月度签到等登录页面，确认出征后再返回原步骤（共享最多四次恢复）。"
+            "Node.Action.Starting": "异常恢复：检测到活动签到页的“结束时间”，点击文字中心；随后继续处理月度签到等登录页面，确认出征后再返回原步骤。"
         }
     },
     "TkfmRecoveryBackButtonTarget": {
@@ -545,8 +544,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryMonthlyCardTarget"}
             }
         },
         "pre_wait_freezes": {
@@ -576,8 +575,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryBackButtonTarget"}
             }
         },
         "pre_wait_freezes": {
@@ -586,9 +585,8 @@
             "timeout": 1500
         },
         "post_delay": 800,
-        "max_hit": 2,
         "focus": {
-            "Node.Action.Starting": "异常恢复：识别到左上角返回按钮，点击按钮中心，再回到原步骤按当前画面继续；不把返回视为任务完成（共享最多四次）。"
+            "Node.Action.Starting": "异常恢复：识别到左上角返回按钮，点击按钮中心，再回到原步骤按当前画面继续；不把返回视为任务完成。"
         }
     },
     "__TkfmRecoveryReturnMapButton": {
@@ -621,8 +619,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "__TkfmRecoveryReturnMapButton"}
             }
         },
         "pre_wait_freezes": {
@@ -631,7 +629,6 @@
             "timeout": 1500
         },
         "post_delay": 800,
-        "max_hit": 2,
         "focus": {
             "Node.Action.Starting": "异常恢复：已确认战斗结算页，点击「返回地图」。"
         }
@@ -682,11 +679,10 @@
             }
         },
         "action": {
-            "type": "ClickKey",
+            "type": "Custom",
             "param": {
-                "key": [
-                    4
-                ]
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "system_back"}
             }
         },
         "post_delay": 1000,
@@ -746,9 +742,46 @@
             "param": {"all_of": ["CommonMainReady"]}
         }
     },
+    "TkfmRecoveryResetCommon": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "reset"}
+            }
+        }
+    },
+    "TkfmRecoveryVerifiedLoginSubmit": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["AccountSwitchFormReady", "AccountSwitchSliderSolved", "__AccountSwitchLoginButton"],
+                "box_index": 2
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryVerifiedLoginSubmit"}
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "post_delay": 2400,
+        "focus": {
+            "Node.Action.Starting": "异常恢复：确认会员表单、验证对勾和登入按钮，重新点击登入。"
+        }
+    },
     "TkfmRecoveryUnhandled": {
         "recognition": {
             "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "unhandled"}
+            }
         },
         "next": [
             "TkfmTaskFailure"

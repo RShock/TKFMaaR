@@ -33,11 +33,13 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     private const string LoadingRoute = "[JumpBack]TkfmRecoveryWaitLoading";
     private const string WebPageUnavailable = "TkfmRecoveryWebPageUnavailable";
     private const string WebPageUnavailablePriority = "TkfmRecoveryWebPageUnavailablePriority";
+    private const string VerifiedLoginWait = "AccountSwitchRetryLoginSubmit";
+    private const string VerifiedLoginSubmit = "TkfmRecoveryVerifiedLoginSubmit";
     private const string PopupAdvertisement = "TkfmRecoveryAdvertisement";
     private static readonly string[] PopupActions = {
-        "TkfmRecoveryAnnouncement", "TkfmRecoveryEventSignIn", "TkfmRecoverySignIn", PopupAdvertisement
+        "TkfmRecoveryReturnTitle", "TkfmRecoveryAnnouncement", "TkfmRecoveryEventSignIn",
+        "TkfmRecoverySignIn", PopupAdvertisement
     };
-    private static readonly string[] PopupObservations = PopupActions.Select(name => name + "Observed").ToArray();
     private static readonly ConcurrentDictionary<IMaaTasker, byte> Running =
         new ConcurrentDictionary<IMaaTasker, byte>();
 
@@ -96,6 +98,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 throw new InvalidOperationException("任务主体不存在或指向恢复入口自身：" + entry);
 
             processor.AddLog("[异常恢复] " + label + "：开始执行。", changeColor: false);
+            if (context.RunTask("TkfmRecoveryResetCommon", "{}")?.Status != MaaJobStatus.Succeeded)
+                throw new InvalidOperationException("无法初始化通用故障恢复计数");
             // Install error branches on this module's context, before preparation and retries.
             // JumpBack retains the existing pipeline stack and business bookkeeping.
             foreach (string popup in new[] { "TkfmRecoveryWebPageUnavailable", "TkfmRecoveryWebPageUnavailablePriority",
@@ -549,8 +553,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         var overrides = MemberLoginOverride(processor);
         var observed = new[] {
             WebPageUnavailablePriority, "TkfmRecoverySessionExpiredPriority",
-            "TkfmRecoveryLoginObserved", "TkfmRecoveryReturnTitleObserved"
-        }.Concat(PopupObservations).ToArray();
+            "TkfmRecoveryLoginObserved"
+        }.Concat(PopupActions).ToArray();
         var nodes = new Dictionary<string, JObject>();
         foreach (string name in context.Tasker.Resource.NodeList)
         {
@@ -579,9 +583,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             // GameCloseGift additionally requires the advertisement tabs; generic
             // back navigation is only an unmatched-timeout fallback.
             var errors = new JArray("[JumpBack]" + MemberLoginObserved, WebPageUnavailable,
-                "[JumpBack]TkfmRecoverySessionExpired", "[JumpBack]TkfmRecoveryLoginObserved",
-                "[JumpBack]TkfmRecoveryReturnTitle");
-            foreach (string popup in PopupActions.Where(name => name != PopupAdvertisement))
+                "[JumpBack]TkfmRecoverySessionExpired", "[JumpBack]TkfmRecoveryLoginObserved");
+            foreach (string popup in PopupActions)
                 errors.Add("[JumpBack]" + popup);
             bool retryFromHome = !string.IsNullOrWhiteSpace(homeRetryPrefix)
                 && name.StartsWith(homeRetryPrefix, StringComparison.Ordinal);
@@ -589,7 +592,6 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 errors.Add(route.DeepClone());
             errors.Add("[JumpBack]TkfmRecoveryReturnMap");
             if (!retryFromHome) errors.Add("[JumpBack]TkfmRecoveryBackButton");
-            errors.Add("[JumpBack]" + PopupAdvertisement);
             if (!retryFromHome) errors.Add("[JumpBack]TkfmRecoverySystemBack");
             foreach (var route in original.Where(route => RouteName(route) != continueQueueFailureHit))
                 errors.Add(route.DeepClone());
@@ -631,6 +633,9 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             }
             overrides[name] = patch;
         }
+        // A dismissal returns to the caller's candidate list after one click.
+        foreach (string popup in PopupActions)
+            overrides[popup] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray() };
         // Recovery may finish a login subflow, but must never stop its parent task.
         // Only the recognized home page completes a login subflow; no advertisement is required.
         overrides["GameMainReady"] = new JObject
@@ -644,14 +649,29 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     {
         // Opening the app leads to the same account-navigation wait as an already running app.
         string wait = entry is "AccountSwitchLaunch" or "AccountSwitchRestart" ? "AccountSwitchNavigate" : entry;
-        if (!context.GetNodeData(wait, out var raw))
+        bool verifiedLogin = wait == VerifiedLoginWait;
+        string template = verifiedLogin ? "AccountSwitchAfterLogin" : wait;
+        if (!context.GetNodeData(template, out var raw))
             throw new InvalidOperationException("无法安装切号弹窗恢复分支：" + wait);
+
+        if (resetPopupBudget && context.RunTask("TkfmRecoveryResetCommon", "{}")?.Status != MaaJobStatus.Succeeded)
+            throw new InvalidOperationException("无法初始化切号通用故障恢复计数");
 
         var node = JObject.Parse(raw);
         var next = new JArray(WebPageUnavailablePriority, LoadingRoute);
         var errors = new JArray(WebPageUnavailable);
-        foreach (string popup in PopupObservations) next.Add("[JumpBack]" + popup);
-        foreach (string popup in PopupActions) errors.Add("[JumpBack]" + popup);
+        if (verifiedLogin)
+        {
+            next.Add("AccountSwitchLoginErrorCheck");
+            errors.Add("AccountSwitchLoginErrorCheck");
+        }
+        foreach (string popup in PopupActions)
+        {
+            next.Add("[JumpBack]" + popup);
+            errors.Add("[JumpBack]" + popup);
+        }
+        // Only an already verified member login step may submit credentials.
+        if (verifiedLogin) next.Add("[JumpBack]" + VerifiedLoginSubmit);
         // Only fall back to the full back button in game navigation, after known popups.
         if (wait == "AccountSwitchNavigate") errors.Add("[JumpBack]TkfmRecoveryBackButton");
         foreach (var route in NodeList(node["next"])) next.Add(route.DeepClone());
@@ -662,13 +682,20 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         {
             [wait] = new JObject { ["next"] = next, ["on_error"] = errors }
         };
+        if (verifiedLogin)
+        {
+            overrides[wait]["timeout"] = node["timeout"]?.DeepClone() ?? new JValue(10000);
+            overrides[wait]["rate_limit"] = node["rate_limit"]?.DeepClone() ?? new JValue(400);
+        }
         // Each dismissal returns to the account wait via JumpBack. The common login
         // continuation would otherwise leave the sign-out/form flow or log in another account.
         foreach (string popup in PopupActions)
-        {
-            if (resetPopupBudget && HitCount(context, popup) > 0 && !context.ClearHitCount(popup))
-                throw new InvalidOperationException("无法初始化切号弹窗恢复额度：" + popup);
             overrides[popup] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray() };
+        if (resetPopupBudget)
+        {
+            foreach (string monthlyCard in new[] { "TkfmRecoverySignIn", "GameCloseSignIn" })
+                if (HitCount(context, monthlyCard) > 0 && !context.ClearHitCount(monthlyCard))
+                    throw new InvalidOperationException("无法初始化切号月卡关闭次数：" + monthlyCard);
         }
         return overrides;
     }
