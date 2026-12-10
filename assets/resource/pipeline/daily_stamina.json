@@ -910,6 +910,7 @@
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]CommonCloseMainGift",
             "DailyStaminaBattleReturnMapWhenLow",
+            "[JumpBack]CommonReturnMainByTopCastle",
             "CommonStopOnMainObserve",
             "DailyStaminaBattleReturnByBackButton"
         ],
@@ -1112,6 +1113,8 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]DailyStaminaCloseStaminaPurchasePopup",
+            "[JumpBack]CommonCloseMainGift",
+            "[JumpBack]CommonReturnMainByTopCastle",
             "DailyStaminaReturnMainFromStageDetail",
             "DailyStaminaReturnMainFromStageList",
             "CommonStopOnMainWithRetries"

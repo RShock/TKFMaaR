@@ -448,6 +448,7 @@
     "CustomStageActivityRouter": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "[JumpBack]CommonCloseMainGift",
             "CustomStageOpenExpedition",
             "CustomStageAttackEntry",
             "CustomStageOpenEntry",
