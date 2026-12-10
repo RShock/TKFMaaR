@@ -28,6 +28,7 @@
                 "TkfmRecoverySignIn",
                 "GameCloseSignIn",
                 "TkfmRecoveryBackButton",
+                "TkfmRecoveryReturnCastle",
                 "TkfmRecoveryReturnMap",
                 "TkfmRecoverySystemBack",
                 "TkfmRecoveryReturnHomeRequested",
@@ -633,6 +634,50 @@
             "Node.Action.Starting": "异常恢复：已确认战斗结算页，点击「返回地图」。"
         }
     },
+    "TkfmRecoveryCastleButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "GameLogin/CastleButton720.png",
+                "roi": [50, 1150, 145, 110],
+                "threshold": 0.94
+            }
+        }
+    },
+    "TkfmRecoveryReturnCastle": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["TkfmRecoveryCastleButton", "__AccountSwitchMenuLabel"],
+                    "absent": [
+                        "__CommonMainExpeditionButton",
+                        "TkfmRecoveryReturnTitleTarget",
+                        "TkfmRecoverySessionExpiredTarget",
+                        "TkfmRecoveryExitGameTarget",
+                        "GameCloseGift",
+                        "GameCloseAnnouncement",
+                        "GameCloseEventSignIn",
+                        "TkfmRecoveryMonthlyCardTarget"
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryCastleButton"}
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "post_delay": 1200,
+        "max_hit": 2,
+        "focus": {
+            "Node.Action.Starting": "异常恢复：识别到子页面底栏的城堡按钮，点击后继续检查当前步骤。"
+        }
+    },
     "TkfmRecoveryAnnouncementClosed": {
         "recognition": {
             "type": "And",
@@ -692,6 +737,13 @@
         }
     },
     "TkfmRecoveryReturnHomeRequested": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "unhandled"}
+            }
+        },
         "next": ["TkfmTaskFailure"],
         "timeout": 1,
         "max_hit": 1
@@ -731,8 +783,10 @@
             "TkfmRecoveryWebPageUnavailable",
             "[JumpBack]TkfmRecoveryReturnTitle",
             "[JumpBack]TkfmRecoveryReturnMap",
+            "[JumpBack]TkfmRecoveryReturnCastle",
             "[JumpBack]TkfmRecoverySystemBack"
         ],
+        "on_error": ["TkfmRecoveryUnhandled"],
         "rate_limit": 500,
         "timeout": 10000
     },
@@ -753,23 +807,32 @@
     },
     "TkfmRecoveryVerifiedLoginSubmit": {
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": ["AccountSwitchFormReady", "AccountSwitchSliderSolved", "__AccountSwitchLoginButton"],
-                "box_index": 2
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["__AccountSwitchLoginButton", "AccountSwitchFormReady", "AccountSwitchSliderSolved"],
+                    "absent": []
+                }
             }
         },
         "action": {
             "type": "Custom",
             "param": {
                 "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryVerifiedLoginSubmit"}
+                "custom_action_param": {
+                    "mode": "click",
+                    "target": "TkfmRecoveryVerifiedLoginSubmit",
+                    "recheck_roi": [75, 825, 585, 260],
+                    "hold_ms": 100,
+                    "log_input": true
+                }
             }
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "post_delay": 2400,
         "focus": {
-            "Node.Action.Starting": "异常恢复：确认会员表单、验证对勾和登入按钮，重新点击登入。"
+            "Node.Action.Starting": "异常恢复：已识别会员表单和验证对勾，复核登入按钮位置。"
         }
     },
     "TkfmRecoveryUnhandled": {
@@ -1009,13 +1072,14 @@
             "TkfmRecoveryLoginTapTitle",
             "TkfmRecoveryReturnMap",
             "TkfmRecoveryBackButton",
+            "TkfmRecoveryReturnCastle",
             "TkfmRecoveryLoginSucceeded",
             "GameLoginWaitTapScreen"
         ],
         "timeout": 10000,
         "max_hit": 200,
         "on_error": [
-            "TkfmTaskFailure"
+            "TkfmRecoveryUnhandled"
         ]
     },
     "TkfmRecoveryLoginExpired": {

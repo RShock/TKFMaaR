@@ -28,12 +28,8 @@
             "[JumpBack]AccountSwitchOpenMenu",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]GameSkipStartupAnimation"
-        ],
-        "on_error": [
-            "AccountSwitchNavigationMiss"
         ]
     },
-    "AccountSwitchNavigationMiss": {},
     "AccountSwitchRestart": {
         "action": {
             "type": "StopApp",
@@ -572,6 +568,11 @@
             }
         }
     },
+    "AccountSwitchWaitSlider": {
+        "next": ["AccountSwitchSlideCaptcha"],
+        "timeout": 2400,
+        "rate_limit": 100
+    },
     "AccountSwitchSlideCaptcha": {
         "recognition": {
             "type": "TemplateMatch",
@@ -621,6 +622,11 @@
                 }
             }
         }
+    },
+    "AccountSwitchWaitSliderResult": {
+        "next": ["AccountSwitchSliderRetryPrompt", "AccountSwitchSliderSolved"],
+        "timeout": 2400,
+        "rate_limit": 100
     },
     "AccountSwitchSliderRetryPrompt": {
         "recognition": {
@@ -672,62 +678,30 @@
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": [
-                    {
-                        "type": "TemplateMatch",
-                        "param": {
-                            "template": "AccountSwitch/LoginButtonScaled720.png",
-                            "roi": [
-                                260,
-                                955,
-                                215,
-                                130
-                            ],
-                            "threshold": 0.9
-                        }
-                    },
-                    {
-                        "type": "FeatureMatch",
-                        "param": {
-                            "template": "AccountSwitch/LoginButton720.png",
-                            "roi": [
-                                75,
-                                825,
-                                585,
-                                250
-                            ],
-                            "count": 4,
-                            "ratio": 0.7
-                        }
-                    }
-                ]
+                "any_of": ["__AccountSwitchLoginButtonScaled", "__AccountSwitchLoginButtonFeature"]
             }
         }
     },
-    "AccountSwitchSubmitLogin": {
+    "__AccountSwitchLoginButtonScaled": {
         "recognition": {
-            "type": "Or",
+            "type": "TemplateMatch",
             "param": {
-                "any_of": [
-                    "__AccountSwitchLoginButton"
-                ]
+                "template": "AccountSwitch/LoginButtonScaled720.png",
+                "roi": [260, 955, 215, 130],
+                "threshold": 0.9
             }
-        },
-        "timeout": 1200,
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter"
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
         }
     },
-    "AccountSwitchRetryLoginSubmit": {
-        "action": {"type": "DoNothing"}
+    "__AccountSwitchLoginButtonFeature": {
+        "recognition": {
+            "type": "FeatureMatch",
+            "param": {
+                "template": "AccountSwitch/LoginButton720.png",
+                "roi": [75, 825, 585, 250],
+                "count": 4,
+                "ratio": 0.7
+            }
+        }
     },
     "AccountSwitchLoginErrorCheck": {
         "recognition": {
@@ -771,13 +745,31 @@
         "timeout": 10000,
         "rate_limit": 400,
         "next": [
+            "AccountSwitchLoginErrorCheck",
             "[JumpBack]AccountSwitchConfirmRollover",
             "TkfmRecoverySessionStillBlocked",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]AccountSwitchAuthenticatedTitle",
-            "GameMainReady"
+            "GameMainReady",
+            "[JumpBack]AccountSwitchSubmitVerifiedLogin"
         ]
+    },
+    "AccountSwitchSubmitVerifiedLogin": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryVerifiedLoginSubmit"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {"recheck_roi": [75, 825, 585, 260], "hold_ms": 100, "log_input": true}
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "post_delay": 2400,
+        "max_hit": 1
     },
     "AccountSwitchAuthenticatedTitle": {
         "recognition": {

@@ -62,7 +62,7 @@
             "GameMainReady",
             "[JumpBack]GameLoginWaitTapScreen",
             "GameLoginBackFallback",
-            "GameLoginCastleFallback"
+            "[JumpBack]TkfmRecoveryReturnCastle"
         ],
         "on_error": [
             "GameLoginStopAfterTimeout"
@@ -157,7 +157,11 @@
             "type": "DirectHit"
         },
         "action": {
-            "type": "DoNothing"
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "unhandled"}
+            }
         },
         "next": [
             "__GameLoginCannotComplete"
@@ -601,51 +605,13 @@
             "GameLoginBackFallback",
             "[JumpBack]GameCloseSignIn",
             "[JumpBack]GameTapTitleScreen",
-            "GameLoginCastleFallback",
+            "[JumpBack]TkfmRecoveryReturnCastle",
             "GameMainReady",
             "[JumpBack]GameLoginWaitTapScreen"
         ],
         "on_error": [
             "GameLoginStopAfterTimeout"
         ]
-    },
-    "GameLoginCastleFallback": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "GameLogin/CastleButton720.png"
-                ],
-                "roi": [
-                    50,
-                    1150,
-                    145,
-                    110
-                ],
-                "threshold": 0.94
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 1200,
-        "max_hit": 2,
-        "next": [
-            "GameLoginExistingReturnDispatch"
-        ],
-        "focus": {
-            "Node.Recognition.Succeeded": "已有游戏进程停在商城等子页面，识别到城堡按钮。",
-            "Node.Action.Succeeded": "已点击城堡按钮回到游戏主页面，继续确认出征。"
-        }
     },
     "GameLoginBackFallback": {
         "recognition": {
@@ -700,7 +666,7 @@
             "GameLoginBackFallback",
             "[JumpBack]GameCloseSignIn",
             "[JumpBack]GameTapTitleScreen",
-            "GameLoginCastleFallback",
+            "[JumpBack]TkfmRecoveryReturnCastle",
             "GameMainReady"
         ],
         "on_error": [
