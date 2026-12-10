@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -32,6 +33,7 @@ using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Other;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Pages;
+using MFAAvalonia.Views.UserControls.Settings;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -281,7 +283,12 @@ internal sealed class DispatchClock : IDisposable
     private const string Daily = "定时执行所有日常任务";
     private const string AccountSwitchEntry = "AccountSwitchStart";
     private const string DailyPolicy = "TkfmDailyQueuePolicy";
-    private readonly Dictionary<string, DateTime> pendingDaily = new Dictionary<string, DateTime>();
+    private const string LastDailyMinute = "TkfmLastDailyMinute";
+    private readonly Dictionary<string, (DateTime Date, bool NativeTimer)> pendingDaily = new();
+    private readonly Dictionary<DockPanel, IDisposable> hiddenTimerRows = new();
+    private DispatcherTimer nativeTimer;
+    private EventHandler nativeTimerHandler;
+    private Action<TimerModel.TimerProperties, DateTime> triggerNativeTimer;
     private readonly Dictionary<string, Action> dailyRuns = new Dictionary<string, Action>();
     private readonly HashSet<string> migratedTimers = new HashSet<string>();
     private readonly HashSet<string> invalidTimes = new HashSet<string>();
@@ -370,7 +377,13 @@ internal sealed class DispatchClock : IDisposable
         AppDomain.CurrentDomain.SetData(AutoStartForQueueKey, autoStartForQueue);
         AppDomain.CurrentDomain.SetData("TKFMaa.Dispatch.Schedule.IsBusy",
             (Func<bool>)(() => !disposed && (working.Count > 0 || dailyRuns.Count > 0)));
-        Dispatcher.UIThread.Post(() => { if (!disposed) { timer.Tick += Tick; timer.Start(); } });
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed) return;
+            AttachNativeTimer();
+            timer.Tick += Tick;
+            timer.Start();
+        });
     }
 
     internal JObject Read(MaaProcessor processor)
@@ -554,6 +567,7 @@ internal sealed class DispatchClock : IDisposable
             catch (Exception ex) { LoggerHelper.Error("TKFMaa 派遣调度：" + ex.Message); }
         }
         RefreshControllerLabels();
+        HideNativeConfigChoice();
         if (TaskListBusy()) return;
         RefreshDispatchUi();
         InstallLaunchTest();
@@ -628,7 +642,7 @@ internal sealed class DispatchClock : IDisposable
                 }
             };
             var last = timers.Where(timer => timer.LastTriggered.HasValue).Select(timer => timer.LastTriggered.Value).DefaultIfEmpty().Max();
-            processor.InstanceConfiguration.SetValue("TkfmLastDailyMinute", last.ToString("yyyyMMddHHmm"));
+            processor.InstanceConfiguration.SetValue(LastDailyMinute, last.ToString("yyyyMMddHHmm"));
             processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems,
                 processor.ViewModel.TaskItemViewModels.Where(t => !t.IsResourceOptionItem).Select(t => t.InterfaceItem).ToList());
             foreach (var timer in timers) timer.IsOn = false;
@@ -636,33 +650,146 @@ internal sealed class DispatchClock : IDisposable
         processor.InstanceConfiguration.SetValue(key, true);
     }
 
+    private void AttachNativeTimer()
+    {
+        // MFA 2.16.2 uses the same Tick for starting and stopping. Keep the native stop action,
+        // and send scheduled starts to the same queue builder as the daily panel.
+        try
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var model = TimerModel.Instance;
+            var dispatcher = (DispatcherTimer)typeof(TimerModel).GetField("_dispatcherTimer", flags).GetValue(model);
+            var onTick = (EventHandler)typeof(TimerModel).GetMethod("CheckTimerElapsed", flags)
+                .CreateDelegate(typeof(EventHandler), model);
+            var trigger = (Action<TimerModel.TimerProperties, DateTime>)typeof(TimerModel).GetMethod("TriggerTimer", flags)
+                .CreateDelegate(typeof(Action<TimerModel.TimerProperties, DateTime>), model);
+            model.CustomConfig = false;
+            triggerNativeTimer = trigger;
+            dispatcher.Tick -= onTick;
+            dispatcher.Tick += NativeTimerTick;
+            nativeTimer = dispatcher;
+            nativeTimerHandler = onTick;
+        }
+        catch (Exception ex) { LoggerHelper.Error("TKFMaa 定时入口：" + ex.GetBaseException().Message); }
+    }
+
+    private void NativeTimerTick(object sender, EventArgs args)
+    {
+        if (disposed) return;
+        var now = DateTime.Now;
+        var model = TimerModel.Instance;
+        foreach (var item in model.Timers.ToArray())
+        {
+            if (!item.IsOn || item.Time.Hours != now.Hour || item.Time.Minutes != now.Minute
+                || !item.ScheduleConfig.ShouldTrigger(now)
+                || (item.LastTriggered is DateTime last && last.Date == now.Date
+                    && last.Hour == now.Hour && last.Minute == now.Minute)) continue;
+            try
+            {
+                if (item.TimerAction == TimerActionType.StopTask)
+                {
+                    triggerNativeTimer(item, now);
+                    continue;
+                }
+                item.LastTriggered = now;
+                var manager = MaaProcessorManager.Instance;
+                if (GlobalConfiguration.GetValue(ConfigurationKeys.GlobalStartEnabled, bool.FalseString) == bool.TrueString)
+                {
+                    foreach (var instance in manager.GetAllInstanceIdsAndNames())
+                    {
+                        manager.EnsureInstanceLoaded(instance.Id);
+                        var processor = manager.GetViewModel(instance.Id)?.Processor;
+                        if (processor?.InstanceConfiguration.GetValue(ConfigurationKeys.IncludeInGlobalStart, true) == true)
+                            QueueDaily(processor, now, fromNativeTimer: true);
+                    }
+                    _ = StartNativeExtraPrograms();
+                }
+                else if (manager.Current is MaaProcessor current && QueueDaily(current, now, fromNativeTimer: true)
+                    && model.ForceScheduledStart && current.ViewModel?.IsRunning == true)
+                {
+                    current.ViewModel.StopTask();
+                }
+            }
+            catch (Exception ex) { LoggerHelper.Error("TKFMaa 定时入口：" + ex.GetBaseException().Message); }
+        }
+    }
+
+    private static async Task StartNativeExtraPrograms()
+    {
+        // Reuse the extra startup actions of the native global-start setting.
+        try
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var manager = typeof(MaaProcessor).Assembly.GetType("MFAAvalonia.Extensions.GlobalStartManager", true);
+            var items = (System.Collections.IEnumerable)manager.GetMethod("DiscoverExtraLaunchItems", flags).Invoke(null, null);
+            var launch = manager.GetMethod("StartExtraLaunchItem", flags);
+            await Task.WhenAll(items.Cast<object>().Select(item => (Task)launch.Invoke(null, new[] { item })));
+        }
+        catch (Exception ex) { LoggerHelper.Error("TKFMaa 定时额外启动：" + ex.GetBaseException().Message); }
+    }
+
+    private void HideNativeConfigChoice()
+    {
+        if (nativeTimer == null) return;
+        string title = LanguageHelper.GetLocalizedString(LangKeys.TimerCustomConfig);
+        var rows = Instances.TopLevel?.GetVisualDescendants().OfType<TimerSettingsUserControl>()
+            .SelectMany(view => view.GetVisualDescendants().OfType<TextBlock>()).Where(text => text.Text == title)
+            .Select(text => text.GetVisualAncestors().OfType<DockPanel>().FirstOrDefault())
+            .Where(row => row != null).ToHashSet() ?? new HashSet<DockPanel>();
+        foreach (var row in hiddenTimerRows.Keys.Where(row => !rows.Contains(row)).ToArray())
+        {
+            hiddenTimerRows[row].Dispose();
+            hiddenTimerRows.Remove(row);
+        }
+        foreach (var row in rows)
+            if (!hiddenTimerRows.ContainsKey(row))
+                hiddenTimerRows[row] = row.SetValue(Visual.IsVisibleProperty, false, BindingPriority.Animation);
+    }
+
+    private bool QueueDaily(MaaProcessor processor, DateTime now, bool fromNativeTimer = false)
+    {
+        if (processor.IsClosed) return false;
+        string minute = now.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+        if (processor.InstanceConfiguration.GetValue(LastDailyMinute, "") == minute)
+        {
+            if (fromNativeTimer && pendingDaily.TryGetValue(processor.InstanceId, out var pending) && pending.Date == now.Date)
+                pendingDaily[processor.InstanceId] = (now.Date, true);
+            return false;
+        }
+        processor.InstanceConfiguration.SetValue(LastDailyMinute, minute);
+        bool hasNativeRequest = pendingDaily.TryGetValue(processor.InstanceId, out var previous)
+            && previous.Date == now.Date && previous.NativeTimer;
+        pendingDaily[processor.InstanceId] = (now.Date, fromNativeTimer || hasNativeRequest);
+        return true;
+    }
+
     private void MaybeSchedule(MaaProcessor processor)
     {
         var now = DateTime.Now;
-        string minute = now.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
-        string hhmm = now.ToString("HH:mm", CultureInfo.InvariantCulture);
         string id = processor.InstanceId;
-        if (!Enabled(processor, Daily))
+        bool dailyEnabled = Enabled(processor, Daily);
+        if (dailyEnabled)
+        {
+            string hhmm = now.ToString("HH:mm", CultureInfo.InvariantCulture);
+            string[] times = ReadTime(processor, Daily, "17:30")
+                .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries).Select(time => time.Trim()).ToArray();
+            if (times.Length == 0 || times.Any(time => !DateTime.TryParseExact(time, "HH:mm",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
+            {
+                if (invalidTimes.Add(id)) processor.AddLog("[定时日常] 执行时间格式须为 HH:mm。", "OrangeRed");
+            }
+            else
+            {
+                invalidTimes.Remove(id);
+                if (times.Contains(hhmm)) QueueDaily(processor, now);
+            }
+        }
+        if (!pendingDaily.TryGetValue(id, out var triggered)) return;
+        if (triggered.Date != now.Date || (!triggered.NativeTimer && !dailyEnabled))
         {
             pendingDaily.Remove(id);
             return;
         }
-        string[] times = ReadTime(processor, Daily, "17:30").Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(time => time.Trim()).ToArray();
-        if (times.Length == 0 || times.Any(time => !DateTime.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
-        {
-            if (invalidTimes.Add(processor.InstanceId)) processor.AddLog("[定时日常] 执行时间格式须为 HH:mm。", "OrangeRed");
-            return;
-        }
-        invalidTimes.Remove(processor.InstanceId);
-        const string dailyKey = "TkfmLastDailyMinute";
-        if (times.Contains(hhmm) && processor.InstanceConfiguration.GetValue(dailyKey, "") != minute)
-        {
-            processor.InstanceConfiguration.SetValue(dailyKey, minute);
-            pendingDaily[id] = now.Date;
-        }
-        if (!pendingDaily.TryGetValue(id, out DateTime triggered)) return;
-        if (triggered != now.Date) { pendingDaily.Remove(id); return; }
         if (working.Contains(id) || Busy(processor) || processor.IsConnecting) return;
         var dispatch = Read(processor);
         if ((string)dispatch?["state"] == "pending" && AutoDispatchEnabled(processor)
@@ -671,10 +798,10 @@ internal sealed class DispatchClock : IDisposable
         var device = DispatchDevice.Snapshot(processor);
         if (SharedBusy(processor, device)) { pendingDaily[id] = triggered; return; }
         working.Add(id);
-        _ = LaunchDaily(processor, device);
+        _ = LaunchDaily(processor, device, triggered.NativeTimer);
     }
 
-    private async Task LaunchDaily(MaaProcessor processor, JObject device)
+    private async Task LaunchDaily(MaaProcessor processor, JObject device, bool fromNativeTimer)
     {
         const string label = "[定时日常] ";
         using var cancellation = new CancellationTokenSource();
@@ -683,7 +810,7 @@ internal sealed class DispatchClock : IDisposable
         try
         {
             await PrepareDevice(processor, device, cancellation.Token, label);
-            if (disposed || processor.IsClosed || !Enabled(processor, Daily)) return;
+            if (disposed || processor.IsClosed || (!fromNativeTimer && !Enabled(processor, Daily))) return;
             if (Busy(processor) || SharedBusy(processor, device))
                 throw new InvalidOperationException("设备正在执行其他任务");
             DispatchDevice.RebindSavedDevice(processor, device);
@@ -706,8 +833,8 @@ internal sealed class DispatchClock : IDisposable
                 {
                     dailyRuns.Remove(processor.InstanceId);
                     RestoreDailyPolicy(processor);
-                    bool succeeded = tasks.Select((task, index) => task.RunId != baseline[index]
-                        && task.RunState.ToString() == "Succeeded").All(value => value);
+                    bool succeeded = !tasks.Where((task, index) => task.RunId == baseline[index]
+                        || (task.RunState != TaskRunState.Succeeded && !IsGuildWeekendSkip(task))).Any();
                     _ = FinishDaily(processor, device, succeeded);
                 };
                 queued = true;
@@ -721,6 +848,11 @@ internal sealed class DispatchClock : IDisposable
             if (!queued) working.Remove(processor.InstanceId);
         }
     }
+
+    private static bool IsGuildWeekendSkip(DragItemViewModel task) =>
+        task.RunState == TaskRunState.Skipped && task.InterfaceItem?.Entry == "DailyGuildRewardStart"
+        && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+        && task.InterfaceItem.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1;
 
     private async Task FinishDaily(MaaProcessor processor, JObject device, bool succeeded)
     {
@@ -1404,6 +1536,13 @@ internal sealed class DispatchClock : IDisposable
         Dispatcher.UIThread.Post(() =>
         {
             timer.Stop(); timer.Tick -= Tick;
+            if (nativeTimer != null)
+            {
+                nativeTimer.Tick -= NativeTimerTick;
+                nativeTimer.Tick += nativeTimerHandler;
+            }
+            foreach (var row in hiddenTimerRows.Values) row.Dispose();
+            hiddenTimerRows.Clear();
             foreach (var task in startupTasks) task.PropertyChanged -= KeepStartupChecked;
             startupTasks.Clear();
             foreach (var box in startupCheckboxes.Keys.ToArray()) ReleaseStartupCheckbox(box);
