@@ -1124,10 +1124,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         var reset = new[] { "AccountSwitchFormReady", "AccountSwitchBackFromFilledForm", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
             "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut", "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover",
             "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
-            "GameSkipStartupAnimation", "GameWaitResourceCheck", "AccountSwitchAuthenticatedTitle", "AccountSwitchSubmitVerifiedLogin",
-            "TkfmRecoverySessionStillBlocked", "GameMainReady" };
+            "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseEventSignIn",
+            "AccountSwitchAuthenticatedTitle", "AccountSwitchSubmitVerifiedLogin", "TkfmRecoverySessionStillBlocked", "GameMainReady" };
         // Startup actions retain their own recognition and return to the current account wait.
-        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck" })
+        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseEventSignIn" })
             overrides[name] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray("TkfmTaskFailure") };
         if (entry is not ("AccountSwitchWaitSlider" or "AccountSwitchWaitSliderResult"))
             foreach (string name in reset)

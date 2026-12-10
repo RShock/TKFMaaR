@@ -750,6 +750,8 @@
             "TkfmRecoverySessionStillBlocked",
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]GameSkipStartupAnimation",
+            "[JumpBack]GameCloseAnnouncement",
+            "[JumpBack]GameCloseEventSignIn",
             "[JumpBack]AccountSwitchAuthenticatedTitle",
             "GameMainReady",
             "[JumpBack]AccountSwitchSubmitVerifiedLogin"
