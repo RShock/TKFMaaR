@@ -424,7 +424,7 @@
         "timeout": 10000,
         "next": [],
         "focus": {
-            "Node.Action.Starting": "异常恢复：同帧检测到精选、月卡广告页签及返回箭头，点击箭头中心；普通页面返回不作为广告。"
+            "Node.Action.Starting": "异常恢复：已同帧确认礼包广告和返回按钮，点击返回按钮中心后继续当前步骤。"
         }
     },
     "TkfmRecoveryAnnouncement": {
@@ -644,13 +644,25 @@
             }
         }
     },
+    "__TkfmRecoveryBottomCastleTarget": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryCastleButton", "__AccountSwitchMenuLabel"]}
+        }
+    },
+    "__TkfmRecoveryCastleTarget": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["CommonReturnMainByTopCastle", "__TkfmRecoveryBottomCastleTarget"]}
+        }
+    },
     "TkfmRecoveryReturnCastle": {
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["TkfmRecoveryCastleButton", "__AccountSwitchMenuLabel"],
+                    "required": ["__TkfmRecoveryCastleTarget"],
                     "absent": [
                         "__CommonMainExpeditionButton",
                         "TkfmRecoveryReturnTitleTarget",
@@ -668,14 +680,14 @@
             "type": "Custom",
             "param": {
                 "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryCastleButton"}
+                "custom_action_param": {"mode": "click", "target": "__TkfmRecoveryCastleTarget"}
             }
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "post_delay": 1200,
         "max_hit": 2,
         "focus": {
-            "Node.Action.Starting": "异常恢复：识别到子页面底栏的城堡按钮，点击后继续检查当前步骤。"
+            "Node.Action.Starting": "异常恢复：已确认页面和城堡按钮，点击后重新识别当前步骤。"
         }
     },
     "TkfmRecoveryAnnouncementClosed": {
@@ -1071,8 +1083,8 @@
             "TkfmRecoveryLoginMonthlyCard",
             "TkfmRecoveryLoginTapTitle",
             "TkfmRecoveryReturnMap",
-            "TkfmRecoveryBackButton",
             "TkfmRecoveryReturnCastle",
+            "TkfmRecoveryBackButton",
             "TkfmRecoveryLoginSucceeded",
             "GameLoginWaitTapScreen"
         ],
@@ -1273,7 +1285,7 @@
         ],
         "max_hit": 4,
         "focus": {
-            "Node.Action.Starting": "异常恢复：已确认广告页签和箭头，点击箭头中心后继续登录。"
+            "Node.Action.Starting": "异常恢复：已确认广告页签和返回按钮，点击返回按钮中心后继续登录。"
         }
     },
     "TkfmRecoveryLoginAnnouncement": {

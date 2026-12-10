@@ -5,6 +5,7 @@
             "[JumpBack]CommonCloseMainGift",
             "[JumpBack]CommonCloseReward",
             "CommonMainReady",
+            "[JumpBack]CommonReturnMainByTopCastle",
             "CommonReturnMainFromShop",
             "CommonReturnMainFromTaskPage",
             "CommonReturnMainFromProfile",
@@ -20,6 +21,61 @@
             "CommonReturnMainByBackButton"
         ],
         "timeout": 8000
+    },
+    "CommonReturnMainByTopCastle": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["__CommonTopCastlePage", "__CommonTopCastleButton"],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {"target": true}
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "post_delay": 500,
+        "max_hit": 3,
+        "focus": {
+            "Node.Action.Starting": "已确认活动首页或体力关卡详情页，点击左上城堡后继续确认主页。"
+        }
+    },
+    "__CommonTopCastlePage": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["__CommonChristmasHubHouse", "__CommonStaminaStageEnemies"]}
+        }
+    },
+    "__CommonStaminaStageEnemies": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyStamina/StageEnemiesLabel720.png",
+                "roi": [75, 176, 270, 80],
+                "threshold": 0.9
+            }
+        }
+    },
+    "__CommonChristmasHubHouse": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyStamina/ChristmasHouse720.png",
+                "roi": [390, 850, 210, 250],
+                "threshold": 0.8
+            }
+        }
+    },
+    "__CommonTopCastleButton": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyStamina/ChristmasHubCastle720.png",
+                "roi": [125, 45, 85, 60],
+                "threshold": 0.9
+            }
+        }
     },
     "CommonReturnMainByBackButton": {
         "recognition": {

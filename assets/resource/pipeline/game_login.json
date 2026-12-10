@@ -61,8 +61,8 @@
             "[JumpBack]CommonReturnMainFromStaminaStageList",
             "GameMainReady",
             "[JumpBack]GameLoginWaitTapScreen",
-            "GameLoginBackFallback",
-            "[JumpBack]TkfmRecoveryReturnCastle"
+            "[JumpBack]TkfmRecoveryReturnCastle",
+            "GameLoginBackFallback"
         ],
         "on_error": [
             "GameLoginStopAfterTimeout"
@@ -401,14 +401,12 @@
     },
     "GameCloseGift": {
         "recognition": {
-            "type": "And",
+            "type": "Or",
             "param": {
-                "all_of": [
-                    "__GameAdvertisementReturnArrow",
-                    "__GameAdvertisementFeaturedTab",
-                    "__GameAdvertisementMonthlyTab"
-                ],
-                "box_index": 0
+                "any_of": [
+                    "__GameStepAdvertisement",
+                    "__GameFeaturedAdvertisement"
+                ]
             }
         },
         "action": {
@@ -429,7 +427,7 @@
             "GameLoginDispatch"
         ],
         "focus": {
-            "Node.Recognition.Succeeded": "已同帧识别广告的精选、月卡页签及返回箭头，准备点击箭头图片中心。",
+            "Node.Recognition.Succeeded": "已同帧确认礼包广告和返回按钮，准备点击返回按钮中心。",
             "Node.Action.Succeeded": "已点击返回箭头，继续按当前画面识别；不等待新的广告出现。"
         }
     },
@@ -602,10 +600,10 @@
             "[JumpBack]TkfmRecoveryReturnMap",
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginExistingGiftFallback",
-            "GameLoginBackFallback",
             "[JumpBack]GameCloseSignIn",
             "[JumpBack]GameTapTitleScreen",
             "[JumpBack]TkfmRecoveryReturnCastle",
+            "GameLoginBackFallback",
             "GameMainReady",
             "[JumpBack]GameLoginWaitTapScreen"
         ],
@@ -663,10 +661,10 @@
             "[JumpBack]TkfmRecoveryReturnMap",
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginExistingGiftFallback",
-            "GameLoginBackFallback",
             "[JumpBack]GameCloseSignIn",
             "[JumpBack]GameTapTitleScreen",
             "[JumpBack]TkfmRecoveryReturnCastle",
+            "GameLoginBackFallback",
             "GameMainReady"
         ],
         "on_error": [
@@ -718,6 +716,38 @@
         "next": [
             "GameLoginDispatch"
         ]
+    },
+    "__GameStepAdvertisement": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["__GameStepAdvertisementTab", "TkfmRecoveryBackButtonTarget"],
+                "box_index": 1
+            }
+        }
+    },
+    "__GameStepAdvertisementTab": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["GameLogin/AdvertisementStepTab720.png", "GameLogin/AdvertisementStepTabIdle720.png"],
+                "roi": [80, 100, 120, 65],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__GameFeaturedAdvertisement": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "__GameAdvertisementReturnArrow",
+                    "__GameAdvertisementFeaturedTab",
+                    "__GameAdvertisementMonthlyTab"
+                ],
+                "box_index": 0
+            }
+        }
     },
     "__GameAdvertisementReturnArrow": {
         "recognition": {

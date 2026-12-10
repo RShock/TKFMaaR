@@ -691,8 +691,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             errors.Add("[JumpBack]TkfmRecoveryReturnMap");
             if (!retryFromHome)
             {
-                errors.Add("[JumpBack]TkfmRecoveryBackButton");
                 errors.Add("[JumpBack]" + CastleRecovery);
+                errors.Add("[JumpBack]TkfmRecoveryBackButton");
                 // Account navigation only uses positively identified game controls.
                 if (!accountWait) errors.Add("[JumpBack]TkfmRecoverySystemBack");
             }
