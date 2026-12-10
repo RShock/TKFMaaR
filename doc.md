@@ -153,7 +153,7 @@
 
 ## 发布构建
 
-- 对外名称为 `TKFMaaR`，当前版本为 `2.4.1`，正式发布标签为 `v2.4.1`。软件仓库、更新源、问题反馈与发布说明统一使用 `RShock/TKFMaaR`；上游仅保留来源署名。
+- 对外名称为 `TKFMaaR`，当前版本为 `2.7.2`，正式发布标签为 `v2.7.2`。软件仓库、更新源、问题反馈与发布说明统一使用 `RShock/TKFMaaR`；上游仅保留来源署名。
 - GitHub Actions 从干净检出组装 MaaFramework 5.14.3、MFAAvalonia 2.16.2 与 Python 3.12。MaaFramework 从 `tools/requirements.txt` 取同一版本用于 Python、原生包、Schema 和校验工具，前端版本由构建工作流固定。包名以 `TKFMaaR-` 开头，普通分支生成 Artifact，`v*` 标签生成 Release。正式版标签兼容两段及三段版本号，只有发布 job 获得 contents 写入权限。
 - 发布包写入关闭自动检查、资源自动更新和前端自动更新的全局默认配置；不得从维护者 install 目录打包配置、日志、备份或私人关卡截图。构建成功只代表包已生成，不代表实机流程通过。
 - 第二资源包依赖 `userdata/resource/image/`。发布流水线默认过滤隐藏文件，因此用可见的 `README.txt` 保留该目录，并在下载构建产物后、生成发布 ZIP 前检查占位文件。
