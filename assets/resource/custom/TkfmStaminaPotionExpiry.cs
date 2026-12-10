@@ -27,6 +27,8 @@ public sealed class TkfmStaminaPotionExpiry : IMaaCustomAction
             AppDomain.CurrentDomain.SetData(key, new TkfmStaminaPotionExpiryService());
             AppDomain.CurrentDomain.SetData("TKFMaa.TrackActiveStaminaTask",
                 (Func<MaaProcessor, MFATask, Action?>)TkfmStaminaQueueFailure.Track);
+            AppDomain.CurrentDomain.SetData("TKFMaa.ActiveStaminaItem",
+                (Func<MaaProcessor, DragItemViewModel?>)TkfmStaminaQueueFailure.ActiveItem);
             AppDomain.CurrentDomain.SetData("TKFMaa.ContinueQueueFailure",
                 (Func<MaaProcessor, bool>)TkfmStaminaQueueFailure.ContinueAfterFailure);
         });
@@ -46,6 +48,9 @@ internal static class TkfmStaminaQueueFailure
         if (!Active.TryAdd(processor, task)) return null;
         return () => Active.TryRemove(processor, out _);
     }
+
+    internal static DragItemViewModel? ActiveItem(MaaProcessor processor) =>
+        Active.TryGetValue(processor, out var task) ? task.SourceItem : null;
 
     internal static bool ContinueAfterFailure(MaaProcessor processor)
     {

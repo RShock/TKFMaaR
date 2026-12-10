@@ -92,8 +92,15 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             if (!context.GetNodeData("CustomStageConfig", out var raw))
                 throw new InvalidOperationException("缺少自定义关卡配置节点");
             var node = JObject.Parse(raw);
-            string requestedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
+            string mergedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
             string requested = ((string)node["attach"]?["profile_name"] ?? "").Trim();
+            var activeItem = (AppDomain.CurrentDomain.GetData("TKFMaa.ActiveStaminaItem")
+                as Func<MaaProcessor, DragItemViewModel?>)?.Invoke(processor);
+            string selectedId = activeItem == null ? "" : CustomStageUI.SelectedId(activeItem);
+            string requestedId = selectedId.Length > 0 ? selectedId : mergedId;
+            if (selectedId.Length > 0 && mergedId.Length > 0 && selectedId != mergedId)
+                processor.AddLog($"[自定义关卡] 任务选择ID={selectedId} 与 Pipeline 合并ID={mergedId} 不一致，按当前任务选择继续。",
+                    "Orange");
             if (requestedId.Length == 0 && requested.Length == 0)
                 throw new InvalidOperationException("当前消耗体力步骤没有指定自定义关卡，请重新选择");
             var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
@@ -209,7 +216,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             string searchMode = randomStage
                 ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
                 : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
-            processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”。{selection}，{searchMode}。",
+            processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={entry}" +
+                $"，中间入口={(string.IsNullOrWhiteSpace((string)profile["intermediate"]) ? "无" : (string)profile["intermediate"])}" +
+                $"，关卡={(string.IsNullOrWhiteSpace(stage) ? "随机搜索" : stage)}。{selection}，{searchMode}。",
                 changeColor: false);
             var result = context.RunTask("CustomStageWithRecovery", overrides.ToString(Formatting.None));
             return !context.IsCancellationRequested && result?.Status == MaaJobStatus.Succeeded;
@@ -578,6 +587,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 ["stage"] = ChristmasStage,
                 ["page"] = ChristmasList
             });
+            // Persist the migration immediately. A transient seeded profile makes task IDs
+            // resolve differently between the selector, runtime and the next application start.
+            processor.InstanceConfiguration.SetValue(ConfigKey, (JObject)config.DeepClone());
         }
         return config;
     }
@@ -679,17 +691,26 @@ internal sealed class CustomStageUI : IDisposable
     private const string ProfileInputLabel = "自定义关卡编号（自动）";
     private const string UnresolvedStaminaCase = "__TKFM_STAMINA_RESELECT__";
 
-    private static string SelectedId(DragItemViewModel task)
+    internal static string SelectedId(DragItemViewModel task)
     {
         var option = StageOption(task);
-        var subOption = option?.SubOptions?.FirstOrDefault(o => o.Name == ProfileOptionName);
-        if (subOption?.Data != null && subOption.Data.TryGetValue(ProfileInputKey, out var child)
-            && !string.IsNullOrWhiteSpace(child)) return child.Trim();
+        // The task option Data is written atomically by the selector and editor. The generated
+        // child input is only a transport copy and can be recreated late by the native UI.
         if (option?.Data != null && option.Data.TryGetValue(ProfileDataKey, out var saved)
             && !string.IsNullOrWhiteSpace(saved)) return saved.Trim();
+        string child = ProfileChildId(task);
+        if (child.Length > 0) return child;
         if (task.InterfaceItem?.PipelineOverride == null
             || !task.InterfaceItem.PipelineOverride.TryGetValue("CustomStageConfig", out var config)) return "";
         return ((string)config["attach"]?["profile_id"] ?? "").Trim();
+    }
+
+    private static string ProfileChildId(DragItemViewModel task)
+    {
+        var option = StageOption(task);
+        var subOption = option?.SubOptions?.FirstOrDefault(o => o.Name == ProfileOptionName);
+        return subOption?.Data != null && subOption.Data.TryGetValue(ProfileInputKey, out var child)
+            ? (child ?? "").Trim() : "";
     }
 
     private static bool SetProfileSubOption(MaaInterface.MaaInterfaceSelectOption option, string profileId)
@@ -738,10 +759,11 @@ internal sealed class CustomStageUI : IDisposable
         if (string.IsNullOrEmpty(choice.ProfileId)) option.Data.Remove(ProfileDataKey);
         else option.Data[ProfileDataKey] = choice.ProfileId;
         SetProfileSubOption(option, choice.ProfileId);
-        // The frontend may rebuild task-level overrides. The active Case's sub-option
-        // is merged on every run and is the only runtime source for the selected ID.
+        // The task option Data is authoritative. The child input remains the Pipeline transport,
+        // but runtime first re-reads this active task row so a rebuilt stale child cannot win.
         RemoveTaskProfileOverride(task);
         Persist(processor);
+        processor.AddLog($"[自定义关卡] 已选择“{choice.Label}”，ID={choice.ProfileId}。", changeColor: false);
     }
 
     private static void Migrate(MaaProcessor processor, int customIndex)
@@ -829,12 +851,19 @@ internal sealed class CustomStageUI : IDisposable
             changed |= SetStaminaChoice(task, option, caseName, index);
             if (caseName == CaseName)
             {
+                string childId = ProfileChildId(task);
                 if (profileId.Length > 0)
                 {
                     option.Data ??= new Dictionary<string, string>();
                     if (!option.Data.TryGetValue(ProfileDataKey, out var savedId) || savedId != profileId)
                     {
                         option.Data[ProfileDataKey] = profileId;
+                        changed = true;
+                    }
+                    if (childId.Length > 0 && childId != profileId)
+                    {
+                        processor.AddLog($"[自定义关卡] 已忽略过期的子选项 ID={childId}，恢复为任务选择 ID={profileId}。",
+                            "Orange");
                         changed = true;
                     }
                 }
@@ -1217,9 +1246,21 @@ internal sealed class CustomStageEditor : Window
             SetPreview(intermediatePreview, null);
             SetPreview(stagePreview, null);
         };
-        current = drafts.FirstOrDefault(d => (string)d.Data["id"] == selectedId)
-            ?? drafts.FirstOrDefault(d => (string)d.Data["id"] == (string)config["selected"]) ?? drafts.FirstOrDefault();
-        if (add || current == null) Add(false); else RefreshChoices();
+        string explicitId = (selectedId ?? "").Trim();
+        // Opening from a task must never fall back to another profile. That made the editor
+        // display an unrelated screenshot while the task still carried the missing ID.
+        current = explicitId.Length > 0
+            ? drafts.FirstOrDefault(d => (string)d.Data["id"] == explicitId)
+            : null;
+        if (add) Add(false);
+        else
+        {
+            RefreshChoices();
+            if (current == null)
+                status.Text = explicitId.Length > 0
+                    ? "当前任务选择的关卡已删除或未配置，请从列表重新选择，不能沿用其他配置的截图。"
+                    : "当前任务尚未选择自定义关卡，请先选择或新增配置。";
+        }
     }
 
     private static Button Button(string text, Action action)
