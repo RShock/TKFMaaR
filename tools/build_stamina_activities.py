@@ -508,6 +508,7 @@ def build_cases(config):
         {
             "name": "__TKFM_CUSTOM_STAGE__",
             "label": "自定义关卡（连接设备后选择或添加）",
+            "option": ["自定义关卡编号"],
             "pipeline_override": {
                 "DailyStaminaAppliedCase": {"attach": {"case_name": "__TKFM_CUSTOM_STAGE__"}},
                 "DailyStaminaRunSelectedCase": {

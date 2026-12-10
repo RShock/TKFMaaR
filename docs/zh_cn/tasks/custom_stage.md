@@ -6,7 +6,7 @@
 
 ## 功能目标
 
-在“消耗体力”的“体力消耗关卡”下拉框中，直接选择内置“日常调教本”“圣诞45体”或自定义关卡，并在同一步添加、管理多份命名配置。游戏更新后可重新截取，无需维护内置列表。
+在“消耗体力”的“体力消耗关卡”下拉框中，直接选择内置“日常调教本”或自定义关卡，并在同一步添加、管理多份命名配置。游戏更新后可重新截取，无需维护内置列表。
 
 ## 前置条件
 
@@ -14,7 +14,7 @@
 - 模拟器分辨率设为 1920×1080，游戏使用竖屏。自定义关卡仅支持“限时活动”，进入活动后须直接显示纵向关卡列表。
 - 游戏已配置战斗队伍；点击关卡后应显示既有军团扫荡详情或底部开始按钮。
 
-内置列表已移除过期活动和战争演习预设，保留日常调教本与圣诞45体；用户新增的配置可随活动变化继续添加、删除。
+「圣诞45体」作为预置自定义关卡显示，初始为 45 体力，带飙雪女郎、黄色房屋和「过弯特训」截图。在「管理自定义关卡」选中它即可改名、改体力、重新截取图片或删除。旧任务已选中的「圣诞45体」会关联到这个配置。
 
 ## 选择、添加和管理
 
@@ -91,7 +91,7 @@ flowchart TD
 - 无关卡截图时保持固定24步顺序：地图视野右 2、下 6、左 2、上 6、右 2、下 6。每轮从尚未执行的步骤中随机选择一个截断点，严格执行到该截断点后才识别当前画面；中途不识别、不中止。命中即立即选关。未命中时从下一个尚未执行的步骤继续并重新随机截断，不重开活动、不回到第1步。24步全部执行完仍未命中的，才保留地图现场并报告选关失败。
 - 有关卡截图时仍按固定顺序逐次滑动、每次滑动后匹配目标截图。无关卡截图的手势方向与视野移动相反，每步仍为约370像素、700毫秒，步间约350毫秒。分数保护返回列表后从当前画面重新开始一轮24步随机截断搜索。
 - 图片匹配复用MaaFramework TemplateMatch，入口/关卡阈值0.85，出征与限时活动页签阈值0.82，均不代表准确率。页签位置或选中态样式变化时重新录制Common页签模板。
-- 自定义Case才会进入本动作；任务级profile_id为空时回退实例最后选择的配置，避免已保存配置因前端覆盖丢失而直接报未选择。
+- 自定义Case才会进入本动作。具体关卡ID保存在「自定义关卡编号」子选项的 `profile_id`，随当前任务每次合并；任务级 `pipeline_override` 不作为运行时来源。ID为空时不回退其他配置，直接失败并要求重新选择。
 - 体力消耗用于OCR读取当前体力后判断是否足够，并非游戏输入项。继续沿用现有扫荡补刷、用药与购买开关；恢复资源默认关闭，额度不增加。
 - “使用扫荡券”默认关闭：即使有军团扫荡按钮，也走普通开始、战斗和再次挑战，不受扫荡补刷开关限制。勾选后先读取自动扫荡设置第一排券数；至少 20 才扫荡，低于 20 或无法可靠识别时点击当前 X 关闭设置并改走出征。若关卡详情同帧识别到置灰的「军团扫荡」和「开始」，直接切换到普通战斗。置灰使用实图模板或原扫荡按钮与灰色底纹联合识别，分流与内置关卡共用。仅有「开始」时也走普通战斗。该分支复用已有的战斗、体力不足处理与分数保护。
 - 点击关卡后，在弹窗正文区域通过 OCR 识别「活动进度需完成…后开启」，因为前置关卡名会变化。命中时保留提示弹窗并明确报未解锁。按故障设置暂停或执行失败继续策略，重启无法解除该前置条件。
@@ -112,7 +112,7 @@ flowchart TD
 | 唯一用户任务                                                   | assets/interface.json：消耗体力 / DailyStaminaStart                                                                                                                                                         |
 | 内置列表和固定自定义存储项生成                                 | tools/build_stamina_activities.py / **TKFM_CUSTOM_STAGE**                                                                                                                                                   |
 | 下拉框扩展、当前任务内添加管理、右侧实时画面缓存裁剪及配置装配 | assets/resource/custom/TkfmCustomStage.cs                                                                                                                                                                   |
-| 任务稳定引用                                                   | 体力消耗关卡Option.Data.custom_stage_profile_id；当前会话合并至pipeline_override.CustomStageConfig.attach.profile_id                                                                                        |
+| 任务稳定引用                                                   | 体力消耗关卡Option.Data.custom_stage_profile_id；激活的自定义Case子选项「自定义关卡编号」.profile_id合并为CustomStageConfig.attach.profile_id；任务级Override仅兼容旧配置迁移 |
 | 限时活动页签                                                   | CustomStageLimitedActivitySelected、Common/LimitedActivitySelected720.png、Common/LimitedActivityTab720.png                                                                                                 |
 | 无状态图片导航                                                 | custom_stage.json：CustomStageActivityRouter、CustomStageMainExpedition、CustomStageOpenLimitedActivities、CustomStageOpenEntry、CustomStageLimitedListRouter、CustomStageOpenTarget、CustomStageScrollDown |
 | 详情确认与战斗                                                 | CustomStageConfirmDetail、CustomStageDirectBattle、既有DailyStamina节点                                                                                                                                     |

@@ -34,6 +34,13 @@ public sealed class TkfmCustomStage : IMaaCustomAction
 {
     public string Name { get; set; } = "TkfmCustomStage";
     internal const string ConfigKey = "TkfmCustomStageProfilesV1";
+    internal const string ChristmasProfileId = "tkfm-christmas-45";
+    internal const string ChristmasProfileName = "圣诞45体";
+    internal const string ChristmasSeedKey = "christmas_profile_seeded";
+    private const string ChristmasEntry = "DailyStamina/ChristmasEvent720.png";
+    private const string ChristmasIntermediate = "DailyStamina/ChristmasHouse720.png";
+    private const string ChristmasStage = "DailyStamina/ChristmasTraining03_720.png";
+    private const string ChristmasList = "DailyStamina/ChristmasStageList720.png";
     internal const int DefaultStageCost = 35;
     private const string ServiceKey = "TKFMaa.CustomStage.UI";
     private static readonly string[] StageSearchNodes =
@@ -122,7 +129,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 : ImageRecognition(TemplatePath(resource, (string)profile["page"]), new JArray(50, 60, 600, 80));
             var target = randomStage
                 ? ImageRecognition($"CustomStage/Cost{cost}720.png", new JArray(0, 232, 720, 916), 0.94)
-                : ImageRecognition(TemplatePath(resource, stage), new JArray(0, 160, 720, 1000));
+                : ImageRecognition(TemplatePath(resource, stage), new JArray(0, 160, 720, 1000),
+                    stage == ChristmasStage ? 0.82 : 0.85);
             if (randomStage) target["recognition"]["param"]["order_by"] = "Random";
             var overrides = new JObject
             {
@@ -155,11 +163,15 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                     ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
                 }
             };
+            if (entry == ChristmasEntry) ApplyChristmasEntry(overrides);
             string intermediate = (string)profile["intermediate"];
             if (!string.IsNullOrWhiteSpace(intermediate))
             {
+                bool bundledHouse = intermediate == ChristmasIntermediate;
                 overrides["CustomStageIntermediateImage"] = ImageRecognition(
-                    TemplatePath(resource, intermediate), new JArray(0, 160, 720, 1000));
+                    TemplatePath(resource, intermediate),
+                    bundledHouse ? new JArray(390, 850, 210, 250) : new JArray(0, 160, 720, 1000),
+                    bundledHouse ? 0.8 : 0.85);
                 overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
             }
             if (randomStage)
@@ -503,11 +515,70 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     // and immutable image paths; device connection/reconfiguration remains unavailable.
     internal static bool EditingBlocked(MaaProcessor processor) => processor.IsClosed || processor.IsConnecting;
 
+    private static void ApplyChristmasEntry(JObject overrides)
+    {
+        // The bundled crop is the selected card's title below the thumbnails.
+        overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(ChristmasEntry, new JArray(70, 750, 250, 100), 0.8);
+        overrides["__DailyStaminaActivityListReady"] = new JObject
+        {
+            ["recognition"] = new JObject
+            {
+                ["type"] = "And",
+                ["param"] = new JObject
+                {
+                    ["all_of"] = new JArray("CustomStageLimitedActivitySelected", "__CustomStageEventAttackButton")
+                }
+            }
+        };
+        overrides["CustomStageOpenEntry"] = new JObject
+        {
+            ["recognition"] = new JObject
+            {
+                ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray("__DailyStaminaActivityListReady") }
+            },
+            ["action"] = new JObject { ["type"] = "DoNothing" },
+            ["pre_wait_freezes"] = 0,
+            ["post_delay"] = 0,
+            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot2")
+        };
+        overrides["DailyStaminaRouteActivityListSelectSlot2"] = new JObject
+        {
+            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot3"),
+            ["max_hit"] = 3
+        };
+        overrides["DailyStaminaRouteActivityListSelectSlot3"] = new JObject
+        {
+            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry"),
+            ["max_hit"] = 3
+        };
+    }
+
     internal static JObject ReadConfig(MaaProcessor processor)
     {
         var config = (JObject)processor.InstanceConfiguration.GetValue(ConfigKey, new JObject()).DeepClone();
         if (config.HasValues && (int?)config["version"] != 1)
             throw new InvalidOperationException("配置版本不受支持，请使用对应版本的助手");
+        if ((bool?)config[ChristmasSeedKey] != true)
+        {
+            config["version"] = 1;
+            config[ChristmasSeedKey] = true;
+            var profiles = config["profiles"] as JArray ?? new JArray();
+            if (config["profiles"] is not JArray) config["profiles"] = profiles;
+            var names = profiles.OfType<JObject>().Select(profile => ((string)profile["name"])?.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string name = ChristmasProfileName;
+            for (int suffix = 2; names.Contains(name); suffix++) name = $"{ChristmasProfileName} ({suffix})";
+            profiles.AddFirst(new JObject
+            {
+                ["id"] = ChristmasProfileId,
+                ["name"] = name,
+                ["cost"] = 45,
+                ["entry"] = ChristmasEntry,
+                ["intermediate"] = ChristmasIntermediate,
+                ["stage"] = ChristmasStage,
+                ["page"] = ChristmasList
+            });
+        }
         return config;
     }
 
@@ -522,16 +593,25 @@ public sealed class TkfmCustomStage : IMaaCustomAction
 
     internal static string TemplatePath(string resource, string relative)
     {
+        TemplateFile(resource, relative);
+        return relative.Replace('\\', '/');
+    }
+
+    internal static string TemplateFile(string resource, string relative)
+    {
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
             throw new InvalidOperationException("入口或关卡截图尚未设置，请重新截取并保存配置");
-        string folder = Path.GetFullPath(Path.Combine(UserResourceRoot, "image", "UserStages")) + Path.DirectorySeparatorChar;
-        string path = Path.GetFullPath(Path.Combine(UserResourceRoot, "image", relative));
-        if (!path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+        string image = relative.Replace('\\', '/');
+        bool bundled = image is ChristmasEntry or ChristmasIntermediate or ChristmasStage or ChristmasList;
+        string root = bundled ? resource : UserResourceRoot;
+        string path = Path.GetFullPath(Path.Combine(root, "image", relative));
+        string userFolder = Path.GetFullPath(Path.Combine(UserResourceRoot, "image", "UserStages")) + Path.DirectorySeparatorChar;
+        if ((!bundled && !path.StartsWith(userFolder, StringComparison.OrdinalIgnoreCase)) || !File.Exists(path))
             throw new InvalidOperationException("配置截图缺失，请重新截取并保存配置");
         using (var bitmap = SKBitmap.Decode(path))
             if (bitmap == null || bitmap.Width < 16 || bitmap.Height < 16 || bitmap.Width > 720 || bitmap.Height > 1280)
                 throw new InvalidOperationException("配置截图损坏或大小无效，请重新截取");
-        return relative.Replace('\\', '/');
+        return path;
     }
 
     internal static string UserResourceRoot => Path.Combine(AppContext.BaseDirectory, "userdata", "resource");
@@ -594,17 +674,57 @@ internal sealed class CustomStageUI : IDisposable
     private const string ProfileDataKey = "custom_stage_profile_id";
     private const string StaminaCaseDataKey = "stamina_case_name";
     private const string StaminaSelectionNode = "DailyStaminaExpectedCase";
+    private const string ProfileOptionName = "自定义关卡编号";
+    private const string ProfileInputKey = "profile_id";
+    private const string ProfileInputLabel = "自定义关卡编号（自动）";
     private const string UnresolvedStaminaCase = "__TKFM_STAMINA_RESELECT__";
 
     private static string SelectedId(DragItemViewModel task)
     {
         var option = StageOption(task);
+        var subOption = option?.SubOptions?.FirstOrDefault(o => o.Name == ProfileOptionName);
+        if (subOption?.Data != null && subOption.Data.TryGetValue(ProfileInputKey, out var child)
+            && !string.IsNullOrWhiteSpace(child)) return child.Trim();
         if (option?.Data != null && option.Data.TryGetValue(ProfileDataKey, out var saved)
             && !string.IsNullOrWhiteSpace(saved)) return saved.Trim();
         if (task.InterfaceItem?.PipelineOverride == null
             || !task.InterfaceItem.PipelineOverride.TryGetValue("CustomStageConfig", out var config)) return "";
-        return (string)config["attach"]?["profile_id"] ?? "";
+        return ((string)config["attach"]?["profile_id"] ?? "").Trim();
     }
+
+    private static bool SetProfileSubOption(MaaInterface.MaaInterfaceSelectOption option, string profileId)
+    {
+        option.SubOptions ??= new List<MaaInterface.MaaInterfaceSelectOption>();
+        var subOption = option.SubOptions.FirstOrDefault(o => o.Name == ProfileOptionName);
+        string normalized = (profileId ?? "").Trim();
+        if (normalized.Length == 0)
+        {
+            if (subOption == null) return false;
+            option.SubOptions.Remove(subOption);
+            return true;
+        }
+
+        bool changed = subOption == null || subOption.Index != 0;
+        if (subOption == null)
+        {
+            subOption = new MaaInterface.MaaInterfaceSelectOption { Name = ProfileOptionName, Index = 0 };
+            option.SubOptions.Add(subOption);
+        }
+        if (subOption.Data == null)
+        {
+            subOption.Data = new Dictionary<string, string>();
+            changed = true;
+        }
+        if (!subOption.Data.TryGetValue(ProfileInputKey, out var current) || current != normalized)
+        {
+            subOption.Data[ProfileInputKey] = normalized;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static bool RemoveTaskProfileOverride(DragItemViewModel task) =>
+        task.InterfaceItem?.PipelineOverride?.Remove("CustomStageConfig") == true;
 
     private static void Select(MaaProcessor processor, DragItemViewModel task, CustomStageChoice choice)
     {
@@ -617,12 +737,10 @@ internal sealed class CustomStageUI : IDisposable
         SetStaminaChoice(task, option, choice.StaminaCase, index);
         if (string.IsNullOrEmpty(choice.ProfileId)) option.Data.Remove(ProfileDataKey);
         else option.Data[ProfileDataKey] = choice.ProfileId;
-        task.InterfaceItem.PipelineOverride ??= new Dictionary<string, JToken>();
-        if (string.IsNullOrEmpty(choice.ProfileId)) task.InterfaceItem.PipelineOverride.Remove("CustomStageConfig");
-        else task.InterfaceItem.PipelineOverride["CustomStageConfig"] = new JObject
-        {
-            ["attach"] = new JObject { ["profile_id"] = choice.ProfileId }
-        };
+        SetProfileSubOption(option, choice.ProfileId);
+        // The frontend may rebuild task-level overrides. The active Case's sub-option
+        // is merged on every run and is the only runtime source for the selected ID.
+        RemoveTaskProfileOverride(task);
         Persist(processor);
     }
 
@@ -637,6 +755,7 @@ internal sealed class CustomStageUI : IDisposable
             var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>();
             var profile = oldName.Length == 0 ? null
                 : profiles.FirstOrDefault(p => string.Equals((string)p["name"], oldName, StringComparison.OrdinalIgnoreCase));
+            string profileId = (string)profile?["id"] ?? "__MISSING_PROFILE__";
             task.InterfaceItem.Entry = "DailyStaminaStart";
             task.InterfaceItem.Name = "消耗体力";
             task.Name = "消耗体力";
@@ -645,14 +764,11 @@ internal sealed class CustomStageUI : IDisposable
             var staminaOption = new MaaInterface.MaaInterfaceSelectOption
             {
                 Name = "体力消耗关卡", Index = customIndex,
-                Data = new Dictionary<string, string> { [ProfileDataKey] = (string)profile?["id"] ?? "__MISSING_PROFILE__" }
+                Data = new Dictionary<string, string> { [ProfileDataKey] = profileId }
             };
+            SetProfileSubOption(staminaOption, profileId);
             task.InterfaceItem.Option.Insert(0, staminaOption);
-            task.InterfaceItem.PipelineOverride ??= new Dictionary<string, JToken>();
-            task.InterfaceItem.PipelineOverride["CustomStageConfig"] = new JObject
-            {
-                ["attach"] = new JObject { ["profile_id"] = (string)profile?["id"] ?? "__MISSING_PROFILE__" }
-            };
+            RemoveTaskProfileOverride(task);
             changed = true;
         }
         if (changed) Persist(processor);
@@ -689,27 +805,50 @@ internal sealed class CustomStageUI : IDisposable
         {
             var option = StageOption(task);
             if (option == null) continue;
+            string profileId = SelectedId(task);
             if (option.Data == null || !option.Data.TryGetValue(StaminaCaseDataKey, out var caseName)
                 || string.IsNullOrWhiteSpace(caseName))
             {
-                // Migrate older rows once. A custom profile ID survives changes to the case list.
+                // Migrate older rows once. The saved Case name survives later index changes.
                 int existingIndex = option.Index ?? cases.FindIndex(c => c.Name == definition.DefaultCase);
-                caseName = !string.IsNullOrEmpty(SelectedId(task)) ? CaseName
+                const int legacyChristmasIndex = 1;
+                caseName = existingIndex == legacyChristmasIndex ? TkfmCustomStage.ChristmasProfileName
                     : cases.ElementAtOrDefault(existingIndex)?.Name ?? UnresolvedStaminaCase;
+                if (caseName == UnresolvedStaminaCase && profileId.Length > 0) caseName = CaseName;
+            }
+            bool legacyChristmas = caseName == TkfmCustomStage.ChristmasProfileName;
+            if (legacyChristmas)
+            {
+                caseName = CaseName;
+                profileId = TkfmCustomStage.ChristmasProfileId;
+                option.Data ??= new Dictionary<string, string>();
+                option.Data[ProfileDataKey] = profileId;
+                changed = true;
             }
             int index = cases.FindIndex(c => c.Name == caseName);
             changed |= SetStaminaChoice(task, option, caseName, index);
-            // The frontend reloads task-level overrides from the Interface definition.
-            // Rehydrate the ID saved on the task row before the native merge.
-            if (caseName == CaseName && !task.InterfaceItem.PipelineOverride.ContainsKey("CustomStageConfig")
-                && option.Data.TryGetValue(ProfileDataKey, out var profileId) && !string.IsNullOrWhiteSpace(profileId))
+            if (caseName == CaseName)
             {
-                task.InterfaceItem.PipelineOverride["CustomStageConfig"] = new JObject
+                if (profileId.Length > 0)
                 {
-                    ["attach"] = new JObject { ["profile_id"] = profileId }
-                };
-                changed = true;
+                    option.Data ??= new Dictionary<string, string>();
+                    if (!option.Data.TryGetValue(ProfileDataKey, out var savedId) || savedId != profileId)
+                    {
+                        option.Data[ProfileDataKey] = profileId;
+                        changed = true;
+                    }
+                }
+                else if (option.Data.Remove(ProfileDataKey)) changed = true;
+                changed |= SetProfileSubOption(option, profileId);
             }
+            else
+            {
+                if (option.Data.Remove(ProfileDataKey)) changed = true;
+                changed |= SetProfileSubOption(option, "");
+            }
+            // Older versions stored the ID only in task-level overrides, which can be
+            // rebuilt away by the frontend. Keep a single stable source in the Case child option.
+            changed |= RemoveTaskProfileOverride(task);
         }
         if (changed) Persist(processor);
     }
@@ -755,7 +894,10 @@ internal sealed class CustomStageUI : IDisposable
                 var vm = view.DataContext as TaskQueueViewModel;
                 if (vm == null) continue;
                 if (active.TryGetValue(vm, out var selectedTask) && selectedTask.InterfaceItem?.Entry == "DailyStaminaStart")
+                {
                     ShowScoreLimitSuffix(view);
+                    HideProfileInput(view);
+                }
                 foreach (var combo in view.GetVisualDescendants().OfType<ComboBox>().ToArray())
                 {
                     var row = combo.Tag as CustomStageSelectRow;
@@ -799,6 +941,21 @@ internal sealed class CustomStageUI : IDisposable
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                 IsHitTestVisible = false,
             };
+        }
+    }
+
+    private static void HideProfileInput(TaskQueueView view)
+    {
+        var options = view.FindControl<StackPanel>("CommonOptionSettings");
+        if (options == null) return;
+        foreach (var input in options.GetVisualDescendants().OfType<TextBox>())
+        {
+            if (input.Parent is not Grid row) continue;
+            if (!row.Children.OfType<StackPanel>().SelectMany(label => label.Children.OfType<TextBlock>())
+                .Any(label => label.Text == ProfileInputLabel)) continue;
+            // The profile ID is maintained by the custom selector and stored in the
+            // child option; exposing the raw GUID would only invite accidental edits.
+            row.IsVisible = false;
         }
     }
 
@@ -1185,7 +1342,7 @@ internal sealed class CustomStageEditor : Window
         if (bytes != null) return bytes;
         string relative = (string)draft.Data[key];
         return string.IsNullOrWhiteSpace(relative) ? null
-            : File.ReadAllBytes(Path.Combine(TkfmCustomStage.UserResourceRoot, "image", TkfmCustomStage.TemplatePath(resource, relative)));
+            : File.ReadAllBytes(TkfmCustomStage.TemplateFile(resource, relative));
     }
 
     private static void SetPreview(Image view, byte[] png)
@@ -1410,7 +1567,7 @@ internal sealed class CustomStageEditor : Window
             }
             processor.InstanceConfiguration.SetValue(TkfmCustomStage.ConfigKey, new JObject
             {
-                ["version"] = 1, ["selected"] = selectedId, ["profiles"] = saved
+                ["version"] = 1, [TkfmCustomStage.ChristmasSeedKey] = true, ["selected"] = selectedId, ["profiles"] = saved
             });
             drafts.Clear();
             foreach (var item in saved.OfType<JObject>())
