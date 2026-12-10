@@ -37,10 +37,16 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     internal const string ChristmasProfileId = "tkfm-christmas-45";
     internal const string ChristmasProfileName = "圣诞45体";
     internal const string ChristmasSeedKey = "christmas_profile_seeded";
-    private const string ChristmasEntry = "DailyStamina/ChristmasEvent720.png";
-    private const string ChristmasIntermediate = "DailyStamina/ChristmasHouse720.png";
-    private const string ChristmasStage = "DailyStamina/ChristmasTraining03_720.png";
-    private const string ChristmasList = "DailyStamina/ChristmasStageList720.png";
+    private const string PresetImagesFolder = "CustomStage/Presets";
+    private const string UserImagesFolder = "UserStages";
+    private const string ChristmasPresetFolder = PresetImagesFolder + "/" + ChristmasProfileId;
+    private static readonly (string Field, string OldPath, string NewPath)[] PresetImageMigrations =
+    {
+        ("entry", "DailyStamina/ChristmasEvent720.png", ChristmasPresetFolder + "/entry.png"),
+        ("intermediate", "DailyStamina/ChristmasHouse720.png", ChristmasPresetFolder + "/intermediate.png"),
+        ("stage", "DailyStamina/ChristmasTraining03_720.png", ChristmasPresetFolder + "/stage.png")
+    };
+    private const string LegacyChristmasList = "DailyStamina/ChristmasStageList720.png";
     internal const int DefaultStageCost = 35;
     private const string ServiceKey = "TKFMaa.CustomStage.UI";
     private static readonly string[] StageSearchNodes =
@@ -85,7 +91,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             var parameters = JObject.Parse(string.IsNullOrWhiteSpace(args.ActionParam) ? "{}" : args.ActionParam);
             if ((string)parameters["mode"] == "random_search") return RunRandomSearchBatch(context, processor);
             if ((string)parameters["mode"] == "direct") return RunDirectBattle(context, processor);
-            if ((string)parameters["mode"] == "score") return CheckActivityScore(context, processor, (string)parameters["phase"]);
+            if ((string)parameters["mode"] == "score")
+                return CheckActivityScore(context, processor, (string)parameters["phase"],
+                    (bool?)parameters["from_intermediate"] == true);
             if ((string)parameters["mode"] == "score_direct")
                 return context.OverridePipeline(DirectBattleOverrides(scoreProtected: true).ToString(Formatting.None));
             var config = ReadConfig(processor);
@@ -118,6 +126,10 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             int cost = (int?)profile["cost"] ?? 0;
             if (cost < 1 || cost > 999) throw new InvalidOperationException("请填写关卡每次消耗的体力（1-999）");
             bool randomStage = string.IsNullOrWhiteSpace(stage);
+            string intermediate = (string)profile["intermediate"];
+            string page = (string)profile["page"];
+            bool hasIntermediate = !string.IsNullOrWhiteSpace(intermediate);
+            bool imageRoute = !randomStage && (hasIntermediate || string.IsNullOrWhiteSpace(page));
             if (randomStage && !SupportsStageCost(cost))
                 throw new InvalidOperationException(UnsupportedStageCostMessage(cost));
             if (randomStage) ResetRandomSearchState(context);
@@ -133,11 +145,12 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                         }
                     }
                 }
-                : ImageRecognition(TemplatePath(resource, (string)profile["page"]), new JArray(50, 60, 600, 80));
+                : imageRoute
+                    ? new JObject { ["enabled"] = true, ["recognition"] = AllOf("CustomStageTargetImage") }
+                    : ImageRecognition(TemplatePath(resource, page), new JArray(50, 60, 600, 80));
             var target = randomStage
                 ? ImageRecognition($"CustomStage/Cost{cost}720.png", new JArray(0, 232, 720, 916), 0.94)
-                : ImageRecognition(TemplatePath(resource, stage), new JArray(0, 160, 720, 1000),
-                    stage == ChristmasStage ? 0.82 : 0.85);
+                : ImageRecognition(TemplatePath(resource, stage), new JArray(0, 160, 720, 1000));
             if (randomStage) target["recognition"]["param"]["order_by"] = "Random";
             var overrides = new JObject
             {
@@ -150,6 +163,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 ["CustomStageOpenLimitedActivities"] = new JObject { ["enabled"] = true },
                 ["CustomStageEntryImage"] = ImageRecognition(entry, new JArray(0, 160, 720, 1000)),
                 ["__CustomStageEntryBannerMatch"] = ImageRecognition(entry, new JArray(70, 252, 580, 397)),
+                ["__CustomStageEntrySelectedTitleMatch"] = ImageRecognition(entry, new JArray(70, 750, 580, 100)),
                 ["__CustomStageEntryFirstCardMatch"] = ImageRecognition(entry, new JArray(70, 653, 194, 103)),
                 ["CustomStageTargetImage"] = target,
                 ["CustomStageListPage"] = listPage,
@@ -170,17 +184,13 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                     ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
                 }
             };
-            if (entry == ChristmasEntry) ApplyChristmasEntry(overrides);
-            string intermediate = (string)profile["intermediate"];
-            if (!string.IsNullOrWhiteSpace(intermediate))
+            if (hasIntermediate)
             {
-                bool bundledHouse = intermediate == ChristmasIntermediate;
                 overrides["CustomStageIntermediateImage"] = ImageRecognition(
-                    TemplatePath(resource, intermediate),
-                    bundledHouse ? new JArray(390, 850, 210, 250) : new JArray(0, 160, 720, 1000),
-                    bundledHouse ? 0.8 : 0.85);
+                    TemplatePath(resource, intermediate), new JArray(0, 160, 720, 1000));
                 overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
             }
+            if (imageRoute) ApplyImageRoute(overrides, hasIntermediate);
             if (randomStage)
             {
                 overrides["CustomStageScoreResumeList"] = new JObject
@@ -213,9 +223,11 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 overrides[name] = staminaNode;
             }
             string selection = randomStage ? $"寻找 {cost} 体力关卡" : "寻找关卡截图";
-            string searchMode = randomStage
-                ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
-                : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
+            string searchMode = imageRoute
+                ? "按当前画面识别中间入口或目标关卡，超时仍未识别到则停止"
+                : randomStage
+                    ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
+                    : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
             processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={entry}" +
                 $"，中间入口={(string.IsNullOrWhiteSpace((string)profile["intermediate"]) ? "无" : (string)profile["intermediate"])}" +
                 $"，关卡={(string.IsNullOrWhiteSpace(stage) ? "随机搜索" : stage)}。{selection}，{searchMode}。",
@@ -249,7 +261,86 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         overrides[node] = new JObject { ["next"] = next };
     }
 
-    private static bool CheckActivityScore(IMaaContext context, MaaProcessor processor, string phase)
+    private static JObject AllOf(string node) => new JObject
+    {
+        ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(node) }
+    };
+
+    private static void ApplyImageRoute(JObject overrides, bool scoreAtIntermediate)
+    {
+        // Recognize the two configured destinations again after every click or interruption.
+        var next = new JArray("[JumpBack]CommonWaitLoading", "[JumpBack]CommonCloseMainGift", "CustomStageScoreBefore");
+        if (scoreAtIntermediate)
+        {
+            next.Add("CustomStageReturnToActivityTab");
+            next.Add("CustomStageOpenIntermediate");
+        }
+        next.Add("CustomStageScoreResumeList");
+        next.Add("CustomStageOpenExpedition");
+        next.Add("CustomStageAttackEntry");
+        next.Add("CustomStageOpenEntry");
+        next.Add("CustomStageOpenLimitedActivities");
+        next.Add("CustomStageProbeFirstActivityCard");
+        ApplyActivityCardProbe(overrides);
+
+        foreach (string router in new[] { "CustomStageActivityRouter", "CustomStageLimitedListRouter" })
+            overrides[router] = new JObject
+            {
+                ["next"] = next.DeepClone(),
+                ["on_error"] = new JArray("DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound")
+            };
+        overrides["DailyStaminaBattleStartAttempt"]["next"] = new JArray("CustomStageActivityRouter");
+        overrides["CustomStageOpenTarget"] = new JObject { ["recognition"] = AllOf("CustomStageTargetImage") };
+        overrides["CustomStageScoreSelect"] = new JObject
+        {
+            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageOpenTarget"),
+            ["on_error"] = new JArray("CustomStageImageRouteNotFound")
+        };
+        if (!scoreAtIntermediate) return;
+
+        overrides["__CommonTopCastlePage"] = new JObject
+        {
+            ["recognition"] = new JObject
+            {
+                ["type"] = "Or",
+                ["param"] = new JObject { ["any_of"] = new JArray("CustomStageIntermediateImage", "__CommonStaminaStageEnemies") }
+            }
+        };
+        // In three-image routes, the configured intermediate image identifies the score screen.
+        overrides["CustomStageScoreBefore"] = new JObject
+        {
+            ["recognition"] = AllOf("CustomStageIntermediateImage"),
+            ["action"] = new JObject
+            {
+                ["param"] = new JObject
+                {
+                    ["custom_action_param"] = new JObject
+                    {
+                        ["mode"] = "score", ["phase"] = "before", ["from_intermediate"] = true
+                    }
+                }
+            }
+        };
+        overrides["CustomStageScoreStop"] = new JObject { ["recognition"] = AllOf("CustomStageIntermediateImage") };
+        overrides["CustomStageScoreAfter"] = new JObject
+        {
+            ["recognition"] = AllOf("CustomStageIntermediateImage"),
+            ["next"] = new JArray("CustomStageScoreStop", "CommonEnsureMain")
+        };
+        overrides["CustomStageScoreAfterRound"] = new JObject
+        {
+            ["recognition"] = AllOf("CustomStageIntermediateImage"),
+            ["next"] = new JArray("CustomStageScoreStop", "CustomStageScoreReopenIntermediate")
+        };
+        foreach (string node in new[] { "CustomStageScoreBattleReturn", "CustomStageScoreBackToList", "CustomStageScoreSweepReturn" })
+        {
+            var roundNext = new JArray("[JumpBack]CommonWaitLoading", "CustomStageScoreAfterRound", "CustomStageScoreBackToIntermediate");
+            if (node == "CustomStageScoreBattleReturn") roundNext.Add("CustomStageScoreBackToList");
+            overrides[node] = new JObject { ["next"] = roundNext };
+        }
+    }
+
+    private static bool CheckActivityScore(IMaaContext context, MaaProcessor processor, string phase, bool fromIntermediate)
     {
         if (!context.GetNodeData("CustomStageScoreConfig", out var raw)) return false;
         var settings = JObject.Parse(raw)["attach"];
@@ -275,6 +366,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         {
             ["CustomStageScoreStop"] = new JObject { ["enabled"] = nearLimit || readingLost }
         };
+        if (phase == "before" && fromIntermediate)
+            overrides["CustomStageReturnToActivityTab"] = new JObject { ["enabled"] = false };
         if (phase == "before" && protect && score != null && !nearLimit)
         {
             overrides["CustomStageScoreConfig"] = new JObject
@@ -524,42 +617,29 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     // and immutable image paths; device connection/reconfiguration remains unavailable.
     internal static bool EditingBlocked(MaaProcessor processor) => processor.IsClosed || processor.IsConnecting;
 
-    private static void ApplyChristmasEntry(JObject overrides)
+    private static void ApplyActivityCardProbe(JObject overrides)
     {
-        // The bundled crop is the selected card's title below the thumbnails.
-        overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(ChristmasEntry, new JArray(70, 750, 250, 100), 0.8);
         overrides["__DailyStaminaActivityListReady"] = new JObject
         {
-            ["recognition"] = new JObject
+            ["recognition"] = AllOf("__CustomStageActivityCardsAvailable")
+        };
+        string[] slots = { "DailyStaminaRouteActivityListSelectSlot2", "DailyStaminaRouteActivityListSelectSlot3" };
+        for (int index = 0; index < slots.Length; index++)
+        {
+            var next = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry");
+            if (index + 1 < slots.Length) next.Add(slots[index + 1]);
+            overrides[slots[index]] = new JObject
             {
-                ["type"] = "And",
-                ["param"] = new JObject
+                ["next"] = next,
+                ["max_hit"] = 3,
+                ["timeout"] = 6000,
+                ["pre_wait_freezes"] = new JObject
                 {
-                    ["all_of"] = new JArray("CustomStageLimitedActivitySelected", "__CustomStageEventAttackButton")
-                }
-            }
-        };
-        overrides["CustomStageOpenEntry"] = new JObject
-        {
-            ["recognition"] = new JObject
-            {
-                ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray("__DailyStaminaActivityListReady") }
-            },
-            ["action"] = new JObject { ["type"] = "DoNothing" },
-            ["pre_wait_freezes"] = 0,
-            ["post_delay"] = 0,
-            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot2")
-        };
-        overrides["DailyStaminaRouteActivityListSelectSlot2"] = new JObject
-        {
-            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot3"),
-            ["max_hit"] = 3
-        };
-        overrides["DailyStaminaRouteActivityListSelectSlot3"] = new JObject
-        {
-            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageAttackEntry"),
-            ["max_hit"] = 3
-        };
+                    ["time"] = 300, ["target"] = new JArray(266 + 192 * index, 655, 190, 98), ["timeout"] = 1000
+                },
+                ["on_error"] = new JArray("DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound")
+            };
+        }
     }
 
     internal static JObject ReadConfig(MaaProcessor processor)
@@ -567,6 +647,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         var config = (JObject)processor.InstanceConfiguration.GetValue(ConfigKey, new JObject()).DeepClone();
         if (config.HasValues && (int?)config["version"] != 1)
             throw new InvalidOperationException("配置版本不受支持，请使用对应版本的助手");
+        bool changed = false;
         if ((bool?)config[ChristmasSeedKey] != true)
         {
             config["version"] = 1;
@@ -577,20 +658,24 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             string name = ChristmasProfileName;
             for (int suffix = 2; names.Contains(name); suffix++) name = $"{ChristmasProfileName} ({suffix})";
-            profiles.AddFirst(new JObject
-            {
-                ["id"] = ChristmasProfileId,
-                ["name"] = name,
-                ["cost"] = 45,
-                ["entry"] = ChristmasEntry,
-                ["intermediate"] = ChristmasIntermediate,
-                ["stage"] = ChristmasStage,
-                ["page"] = ChristmasList
-            });
-            // Persist the migration immediately. A transient seeded profile makes task IDs
-            // resolve differently between the selector, runtime and the next application start.
-            processor.InstanceConfiguration.SetValue(ConfigKey, (JObject)config.DeepClone());
+            var profile = new JObject { ["id"] = ChristmasProfileId, ["name"] = name, ["cost"] = 45 };
+            foreach (var image in PresetImageMigrations) profile[image.Field] = image.NewPath;
+            profiles.AddFirst(profile);
+            changed = true;
         }
+        if (config["profiles"] is JArray savedProfiles)
+            foreach (var profile in savedProfiles.OfType<JObject>())
+            {
+                foreach (var image in PresetImageMigrations)
+                {
+                    if (((string)profile[image.Field])?.Replace('\\', '/') != image.OldPath) continue;
+                    profile[image.Field] = image.NewPath;
+                    changed = true;
+                }
+                if (((string)profile["page"])?.Replace('\\', '/') == LegacyChristmasList)
+                    changed |= profile.Remove("page");
+            }
+        if (changed) processor.InstanceConfiguration.SetValue(ConfigKey, (JObject)config.DeepClone());
         return config;
     }
 
@@ -614,11 +699,12 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
             throw new InvalidOperationException("入口或关卡截图尚未设置，请重新截取并保存配置");
         string image = relative.Replace('\\', '/');
-        bool bundled = image is ChristmasEntry or ChristmasIntermediate or ChristmasStage or ChristmasList;
-        string root = bundled ? resource : UserResourceRoot;
-        string path = Path.GetFullPath(Path.Combine(root, "image", relative));
-        string userFolder = Path.GetFullPath(Path.Combine(UserResourceRoot, "image", "UserStages")) + Path.DirectorySeparatorChar;
-        if ((!bundled && !path.StartsWith(userFolder, StringComparison.OrdinalIgnoreCase)) || !File.Exists(path))
+        bool bundled = image.StartsWith(PresetImagesFolder + "/", StringComparison.OrdinalIgnoreCase);
+        string imageRoot = Path.Combine(bundled ? resource : UserResourceRoot, "image");
+        string allowedFolder = Path.GetFullPath(Path.Combine(imageRoot, bundled ? PresetImagesFolder : UserImagesFolder))
+            + Path.DirectorySeparatorChar;
+        string path = Path.GetFullPath(Path.Combine(imageRoot, relative));
+        if (!path.StartsWith(allowedFolder, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
             throw new InvalidOperationException("配置截图缺失，请重新截取并保存配置");
         using (var bitmap = SKBitmap.Decode(path))
             if (bitmap == null || bitmap.Width < 16 || bitmap.Height < 16 || bitmap.Width > 720 || bitmap.Height > 1280)
@@ -842,7 +928,7 @@ internal sealed class CustomStageUI : IDisposable
             if (legacyChristmas)
             {
                 caseName = CaseName;
-                profileId = TkfmCustomStage.ChristmasProfileId;
+                if (profileId.Length == 0) profileId = TkfmCustomStage.ChristmasProfileId;
                 option.Data ??= new Dictionary<string, string>();
                 option.Data[ProfileDataKey] = profileId;
                 changed = true;
@@ -1482,7 +1568,8 @@ internal sealed class CustomStageEditor : Window
         try
         {
             Remember();
-            var window = new CustomStageCapture(processor, resource, role);
+            bool captureListMarker = role == CustomStageImageRole.Stage && !selected.HasIntermediateScreenshot;
+            var window = new CustomStageCapture(processor, resource, role, captureListMarker);
             capture = window;
             var result = await window.ShowDialog<CustomStageSelection>(this);
             if (closed || result == null || TkfmCustomStage.EditingBlocked(processor)) return;
@@ -1491,6 +1578,7 @@ internal sealed class CustomStageEditor : Window
                 case CustomStageImageRole.Stage:
                     selected.Stage = result.Template;
                     selected.Page = result.Page;
+                    selected.Data.Remove("page");
                     break;
                 case CustomStageImageRole.Intermediate:
                     selected.Intermediate = result.Template;
@@ -1569,7 +1657,9 @@ internal sealed class CustomStageEditor : Window
                     if (draft.HasStageScreenshot)
                     {
                         ValidateScreenshot(label, "关卡截图", draft.Stage, item["stage"]);
-                        ValidateScreenshot(label, "关卡列表标记", draft.Page, item["page"]);
+                        if (!draft.HasIntermediateScreenshot && (draft.Page != null
+                            || !string.IsNullOrWhiteSpace((string)item["page"])))
+                            ValidateScreenshot(label, "关卡列表标记", draft.Page, item["page"]);
                     }
                     else
                     {
@@ -1594,7 +1684,8 @@ internal sealed class CustomStageEditor : Window
                 foreach (var pair in new[]
                 {
                     (Key: "entry", Bytes: draft.Entry), (Key: "intermediate", Bytes: draft.Intermediate),
-                    (Key: "stage", Bytes: draft.Stage), (Key: "page", Bytes: draft.Page)
+                    (Key: "stage", Bytes: draft.Stage),
+                    (Key: "page", Bytes: draft.HasIntermediateScreenshot ? null : draft.Page)
                 })
                 {
                     if (pair.Bytes == null) continue;
@@ -1662,7 +1753,7 @@ internal sealed class CustomStageCapture : Window
         _ => "活动入口"
     };
 
-    internal CustomStageCapture(MaaProcessor processor, string resource, CustomStageImageRole role)
+    internal CustomStageCapture(MaaProcessor processor, string resource, CustomStageImageRole role, bool captureListMarker)
     {
         this.processor = processor;
         Title = "设置" + ImageLabel(role) + "截图 · 实时画面";
@@ -1738,8 +1829,7 @@ internal sealed class CustomStageCapture : Window
             {
                 EnsureLiveView();
                 var result = new CustomStageSelection { Template = TkfmCustomStage.Crop(frame, left, top, width, height) };
-                // Capture a stable, fixed header separately from the user's moving list target.
-                if (role == CustomStageImageRole.Stage) result.Page = TkfmCustomStage.Crop(frame, 50, 60, 600, 80);
+                if (captureListMarker) result.Page = TkfmCustomStage.Crop(frame, 50, 60, 600, 80);
                 Close(result);
             }
             catch (Exception ex) { message.Text = "无法使用选区：" + ex.Message; }

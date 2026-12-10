@@ -284,6 +284,29 @@
             "[JumpBack]CommonWaitLoading"
         ]
     },
+    "CustomStageScoreBackToIntermediate": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CustomStageTargetImage", "__CustomStageListBack"], "box_index": 1}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ClickRecognitionCenter", "target": true}
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "next": ["[JumpBack]CommonWaitLoading", "CustomStageScoreAfterRound"],
+        "timeout": 6000
+    },
+    "CustomStageScoreReopenIntermediate": {
+        "recognition": {"type": "And", "param": {"all_of": ["CustomStageIntermediateImage"]}},
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ClickRecognitionCenter", "target": true}
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "next": ["[JumpBack]CommonWaitLoading", "CustomStageScoreContinue", "DailyStaminaReturnMainFromStageList"],
+        "timeout": 6000
+    },
     "CustomStageWithRecovery": {
         "recognition": {
             "type": "DirectHit"
@@ -514,6 +537,13 @@
             "param": {"template": "Common/TopLeftBack720.png"}
         }
     },
+    "__CustomStageEntrySelectedTitleMatch": {
+        "enabled": false,
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"template": "Common/TopLeftBack720.png"}
+        }
+    },
     "__CustomStageEntryFirstCardMatch": {
         "enabled": false,
         "recognition": {
@@ -560,6 +590,7 @@
             "type": "Or",
             "param": {"any_of": [
                     "__CustomStageEntryBannerMatch",
+                    "__CustomStageEntrySelectedTitleMatch",
                     "__CustomStageConfiguredCaesarSelected"
                 ]}
         }
@@ -574,6 +605,35 @@
                     162
                 ], "threshold": 0.9}
         }
+    },
+    "__CustomStageActivityCardsAvailable": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "TaskCompletionGuard",
+                "custom_recognition_param": {
+                    "required": ["CustomStageLimitedActivitySelected", "__CustomStageEventAttackButton"],
+                    "absent": [
+                        "TkfmRecoveryLoginTarget",
+                        "TkfmRecoveryReturnTitleTarget",
+                        "GameCloseGift",
+                        "GameCloseAnnouncement",
+                        "GameCloseEventSignIn",
+                        "TkfmRecoveryMonthlyCardTarget"
+                    ]
+                }
+            }
+        }
+    },
+    "CustomStageProbeFirstActivityCard": {
+        "recognition": {"type": "And", "param": {"all_of": ["__CustomStageActivityCardsAvailable"]}},
+        "action": {"type": "Click", "param": {"target": [168, 704]}},
+        "pre_wait_freezes": {"time": 300, "target": [73, 655, 190, 98], "timeout": 1000},
+        "post_delay": 500,
+        "next": ["[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot2"],
+        "max_hit": 3,
+        "timeout": 6000,
+        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound"]
     },
     "CustomStageAttackEntry": {
         "recognition": {
@@ -896,6 +956,12 @@
             "CustomStageNavigationNotFound"
         ]
     },
+    "CustomStageImageRouteNotFound": {
+        "next": ["CustomStageSelectionFailure"],
+        "focus": {
+            "Node.Recognition.Succeeded": "自定义关卡：没有识别到可点击的中间入口或目标关卡，请确认配置截图与当前画面。"
+        }
+    },
     "CustomStageNavigationNotFound": {
         "next": [
             "TkfmTaskFailure"
@@ -1062,7 +1128,8 @@
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
         "post_delay": 500,
         "next": ["CustomStageLimitedListRouter"],
-        "max_hit": 3
+        "max_hit": 3,
+        "focus": {"Node.Action.Starting": "自定义关卡：识别到中间入口图，点击中心。"}
     },
     "CustomStageIntermediateImage": {
         "enabled": false,

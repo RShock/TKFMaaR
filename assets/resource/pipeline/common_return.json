@@ -61,7 +61,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "DailyStamina/ChristmasHouse720.png",
+                "template": "CustomStage/Presets/tkfm-christmas-45/intermediate.png",
                 "roi": [390, 850, 210, 250],
                 "threshold": 0.8
             }
