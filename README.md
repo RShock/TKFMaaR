@@ -9,7 +9,7 @@
 
 基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的「天下布魔」日常自动化助手
 
-RShock 维护版本，当前源码版本 **2.7.4**，在原 TKFMaa 项目基础上独立维护。
+RShock 维护版本，当前源码版本 **2.7.5**，在原 TKFMaa 项目基础上独立维护。
 
 </div>
 

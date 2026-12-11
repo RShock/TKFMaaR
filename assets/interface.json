@@ -1,13 +1,13 @@
 {
     "interface_version": 2,
     "name": "TKFMaaR",
-    "title": "TKFMaaR v2.7.4",
+    "title": "TKFMaaR v2.7.5",
     "icon": "./logo.png",
     "description": "天下布魔小助手~",
     "contact": "https://github.com/RShock/TKFMaaR/issues",
     "license": "MIT",
     "github": "https://github.com/RShock/TKFMaaR",
-    "version": "2.7.4",
+    "version": "2.7.5",
     "controller": [
         {
             "name": "安卓端",
