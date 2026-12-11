@@ -224,7 +224,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             }
             string selection = randomStage ? $"寻找 {cost} 体力关卡" : "寻找关卡截图";
             string searchMode = imageRoute
-                ? "按当前画面识别中间入口或目标关卡，超时仍未识别到则停止"
+                ? "按当前画面识别中间入口或目标关卡，超时交由任务异常恢复处理"
                 : randomStage
                     ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
                     : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
@@ -233,7 +233,10 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 $"，关卡={(string.IsNullOrWhiteSpace(stage) ? "随机搜索" : stage)}。{selection}，{searchMode}。",
                 changeColor: false);
             var result = context.RunTask("CustomStageWithRecovery", overrides.ToString(Formatting.None));
-            return !context.IsCancellationRequested && result?.Status == MaaJobStatus.Succeeded;
+            if (context.IsCancellationRequested) return false;
+            if (result == null)
+                throw new InvalidOperationException("MaaFramework 未返回选关子任务，请查看底层日志中的运行时节点覆盖错误");
+            return result.Status == MaaJobStatus.Succeeded;
         }
         catch (Exception ex)
         {
@@ -263,7 +266,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
 
     private static JObject AllOf(string node) => new JObject
     {
-        ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(node) }
+        ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(node), ["box_index"] = 0 }
     };
 
     private static void ApplyImageRoute(JObject overrides, bool scoreAtIntermediate)
@@ -287,7 +290,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             overrides[router] = new JObject
             {
                 ["next"] = next.DeepClone(),
-                ["on_error"] = new JArray("DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound")
+                ["on_error"] = new JArray("CustomStageImageRouteNotFound")
             };
         overrides["DailyStaminaBattleStartAttempt"]["next"] = new JArray("CustomStageActivityRouter");
         overrides["CustomStageOpenTarget"] = new JObject { ["recognition"] = AllOf("CustomStageTargetImage") };
@@ -637,7 +640,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 {
                     ["time"] = 300, ["target"] = new JArray(266 + 192 * index, 655, 190, 98), ["timeout"] = 1000
                 },
-                ["on_error"] = new JArray("DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound")
+                ["on_error"] = new JArray("CustomStageImageRouteNotFound")
             };
         }
     }

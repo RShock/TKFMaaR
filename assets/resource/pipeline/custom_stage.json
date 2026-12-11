@@ -633,7 +633,7 @@
         "next": ["[JumpBack]CommonWaitLoading", "CustomStageAttackEntry", "DailyStaminaRouteActivityListSelectSlot2"],
         "max_hit": 3,
         "timeout": 6000,
-        "on_error": ["DailyStaminaLimitedStageMissing", "CustomStageImageRouteNotFound"]
+        "on_error": ["CustomStageImageRouteNotFound"]
     },
     "CustomStageAttackEntry": {
         "recognition": {
@@ -957,7 +957,8 @@
         ]
     },
     "CustomStageImageRouteNotFound": {
-        "next": ["CustomStageSelectionFailure"],
+        "next": ["TkfmTaskFailure"],
+        "timeout": 1,
         "focus": {
             "Node.Recognition.Succeeded": "自定义关卡：没有识别到可点击的中间入口或目标关卡，请确认配置截图与当前画面。"
         }

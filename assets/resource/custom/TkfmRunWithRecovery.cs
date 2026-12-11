@@ -152,7 +152,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             {
                 if (HitCount(context, nonRetryableHit) > previousNonRetryableHits) return false;
                 return RetryAccountStep(context, processor, entry, label, restartOnFailure,
-                    successAnyHit, continueQueueFailureHit);
+                    successAnyHit, continueQueueFailureHit, nonRetryableHit, (string?)param["non_retryable_reason"]);
             }
             bool memberLoginFailed = IncompleteMemberLogin(context);
             bool safetyStop = HitCount(context, nonRetryableHit) > previousNonRetryableHits;
@@ -220,6 +220,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             {
                 // Navigation reset also resets the selected-tab failure marker.
                 ResetNavigationHits(context);
+                ulong nonRetryableBeforeRetry = HitCount(context, nonRetryableHit);
                 processor.AddLog($"[异常恢复] {label}：从任务入口重新执行（第 {attempt}/{MaxRetryAttempts} 次重试）。",
                     changeColor: false);
                 var retry = EvaluateAttempt(context, processor,
@@ -230,6 +231,12 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                     return true;
                 }
                 if (retry != AttemptOutcome.Failed) return false;
+                if (HitCount(context, nonRetryableHit) > nonRetryableBeforeRetry)
+                {
+                    string reason = (string?)param["non_retryable_reason"] ?? label + "尚未满足游戏内的前置条件。";
+                    RecordFailure(context, label + "重试时命中不可重试条件");
+                    return FinishFailure(processor, reason, continueAfterFailure);
+                }
                 if (attempt < MaxRetryAttempts)
                     processor.AddLog($"[异常恢复] {label}：第 {attempt} 次重试仍异常，继续下一次重试。", "OrangeRed");
             }
@@ -257,7 +264,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     }
 
     private static bool RetryAccountStep(IMaaContext context, MaaProcessor processor, string entry, string label,
-        bool restartOnFailure, IReadOnlyList<string> successAnyHit, string? continueQueueFailureHit)
+        bool restartOnFailure, IReadOnlyList<string> successAnyHit, string? continueQueueFailureHit,
+        string? nonRetryableHit, string? nonRetryableReason)
     {
         if (Cancelled(context, processor) || AccountFault(processor, probeDevice: true)) return false;
 
@@ -289,6 +297,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         for (int attempt = 1; attempt <= MaxRetryAttempts; attempt++)
         {
             ResetNavigationHits(context);
+            ulong nonRetryableBeforeRetry = HitCount(context, nonRetryableHit);
             processor.AddLog($"[异常恢复] {label}：重试当前步骤（第 {attempt}/{MaxRetryAttempts} 次）。",
                 changeColor: false);
             var retry = EvaluateAttempt(context, processor,
@@ -297,6 +306,12 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 return false;
             if (retry == AttemptOutcome.Succeeded) return true;
             if (retry != AttemptOutcome.Failed) return false;
+            if (HitCount(context, nonRetryableHit) > nonRetryableBeforeRetry)
+            {
+                RecordFailure(context, label + "重试时命中不可重试条件");
+                processor.AddLog("[异常恢复] " + (nonRetryableReason ?? label + "尚未满足游戏内的前置条件。"), "OrangeRed");
+                return false;
+            }
 
             if (IncompleteMemberLogin(context)) memberLoginInterrupted = true;
             if (attempt < MaxRetryAttempts)
