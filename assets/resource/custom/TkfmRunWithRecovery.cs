@@ -525,37 +525,44 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         if (processor.MaaTasker is not MaaTasker tasker || !TimeoutWatchers.TryAdd(tasker, 0))
             return context.RunTask(entry, overrides)?.Status == MaaJobStatus.Succeeded;
 
-        void ApplyTimeoutRoutes(object? sender, MaaCallbackEventArgs args)
+        void SelectErrorRouteAfterAction(object? sender, MaaCallbackEventArgs args)
         {
-            if (args.Message != "Node.PipelineNode.Failed" || sender is not MaaContext failedContext
-                || Cancelled(failedContext, processor)) return;
+            if (args.Message is not ("Node.PipelineNode.Succeeded" or "Node.PipelineNode.Failed")
+                || sender is not MaaContext actionContext || Cancelled(actionContext, processor)) return;
             try
             {
-                // Maa 5.14.3 reads on_error from the context after delivering this event.
-                var details = JObject.Parse(args.Details);
-                string? name = (string?)details["name"];
-                if (string.IsNullOrEmpty(name) || !failedContext.GetNodeData(name, out var raw)) return;
-                var configuration = JObject.Parse(raw)["attach"]?[TimeoutRecoveryAttach];
-                bool actionFailed = details["node_details"] is JObject || details["action_details"] is JObject;
-                if (configuration?[actionFailed ? "original" : "timeout"] is not JArray routes) return;
+                // Only action results reload the hit node from the context after this event.
+                // On a recognition timeout Maa 5.14.3 uses the wait node it already holds.
+                var actionNode = JObject.Parse(args.Details)["node_details"] as JObject;
+                string? name = (string?)actionNode?["name"];
+                if (string.IsNullOrEmpty(name) || !actionContext.GetNodeData(name, out var raw)) return;
+                var node = JObject.Parse(raw);
+                var configuration = node["attach"]?[TimeoutRecoveryAttach];
+                if (configuration?["original"] is not JArray original || configuration["timeout"] is not JArray timeout)
+                    return;
+                bool actionFailed = args.Message == "Node.PipelineNode.Failed";
+                // The saved original and GetNodeData's current routes both use resolved NodeAttr objects.
+                bool usingOriginal = JToken.DeepEquals(node["on_error"], original);
+                if (actionFailed == usingOriginal) return;
+                var routes = actionFailed ? original : timeout;
                 var patch = new JObject { [name] = new JObject { ["on_error"] = routes.DeepClone() } };
-                if (!failedContext.OverridePipeline(patch.ToString(Formatting.None)))
+                if (!actionContext.OverridePipeline(patch.ToString(Formatting.None)))
                     processor.AddLog("[异常恢复] 无法更新异常分支：" + name, "OrangeRed");
             }
             catch (Exception ex)
             {
-                processor.AddLog("[异常恢复] 处理节点失败回调时发生异常：" + ex.Message, "OrangeRed");
+                processor.AddLog("[异常恢复] 处理节点动作结果回调时发生异常：" + ex.Message, "OrangeRed");
             }
         }
 
-        tasker.Callback += ApplyTimeoutRoutes;
+        tasker.Callback += SelectErrorRouteAfterAction;
         try
         {
             return context.RunTask(entry, overrides)?.Status == MaaJobStatus.Succeeded;
         }
         finally
         {
-            tasker.Callback -= ApplyTimeoutRoutes;
+            tasker.Callback -= SelectErrorRouteAfterAction;
             TimeoutWatchers.TryRemove(tasker, out _);
         }
     }
@@ -718,7 +725,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             errors.Add(route.DeepClone());
         errors.Add(retryFromHome ? "TkfmRecoveryReturnHomeRequested" : "TkfmRecoveryUnhandled");
         attach[TimeoutRecoveryAttach] = new JObject { ["timeout"] = errors, ["original"] = original.DeepClone() };
-        var patch = new JObject { ["attach"] = attach, ["on_error"] = original.DeepClone() };
+        var patch = new JObject { ["attach"] = attach, ["on_error"] = errors.DeepClone() };
         var next = NodeList(node["next"]);
         if (next.Count == 0) return patch;
 
