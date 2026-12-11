@@ -660,7 +660,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             if (CannotRecover(context, processor)) return false;
             bool ready = RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady");
             if (!ready && !CannotRecover(context, processor))
-                processor.AddLog("[切换账号] 登入与通用补试后未确认主页。", "OrangeRed");
+                processor.AddLog("[切换账号] 登入后未确认主页。", "OrangeRed");
             return ready;
         }
         if (!Cancelled(context, processor))
@@ -1124,10 +1124,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         var reset = new[] { "AccountSwitchFormReady", "AccountSwitchBackFromFilledForm", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
             "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut", "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover",
             "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
-            "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseEventSignIn",
+            "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseGift", "GameCloseEventSignIn",
             "AccountSwitchAuthenticatedTitle", "AccountSwitchSubmitVerifiedLogin", "TkfmRecoverySessionStillBlocked", "GameMainReady" };
         // Startup actions retain their own recognition and return to the current account wait.
-        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseEventSignIn" })
+        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseGift", "GameCloseEventSignIn" })
             overrides[name] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray("TkfmTaskFailure") };
         if (entry is not ("AccountSwitchWaitSlider" or "AccountSwitchWaitSliderResult"))
             foreach (string name in reset)

@@ -16,6 +16,8 @@
         "next": [
             "[JumpBack]AccountSwitchConfirmRollover",
             "TkfmRecoverySessionStillBlocked",
+            "[JumpBack]GameCloseAnnouncement",
+            "[JumpBack]GameCloseGift",
             "AccountSwitchBlankForm",
             "[JumpBack]AccountSwitchChooseMember",
             "[JumpBack]AccountSwitchConfirmSignOut",
@@ -751,6 +753,7 @@
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]GameSkipStartupAnimation",
             "[JumpBack]GameCloseAnnouncement",
+            "[JumpBack]GameCloseGift",
             "[JumpBack]GameCloseEventSignIn",
             "[JumpBack]AccountSwitchAuthenticatedTitle",
             "GameMainReady",
