@@ -42,19 +42,31 @@ def _hit(context, image, node):
     return result if result is not None and result.hit else None
 
 
-def _delivery(context, image):
-    session = _session(context)
-    if not _hit(context, image, "__DailyAlchemyOrdersPageReady"):
+def _overview(context, image):
+    controls = _hit(context, image, "__DailyAlchemyOrdersOverviewControls")
+    if controls is None or controls.box is None:
         return None, {"reason": "not_alchemy_overview"}
     count = _hit(context, image, "__DailyAlchemyOrdersCount")
     text = " ".join(getattr(item, "text", "") for item in (count.all_results or [])) if count else ""
-    match = re.fullmatch(r"订单\s*([0-9])\s*/\s*([79])", text.strip())
+    match = re.fullmatch(r"订单\s*(0|[1-9][0-9]*)\s*/\s*([1-9][0-9]*)", text.strip())
     if not match:
         return None, {"reason": "order_count_unconfirmed", "text": text}
     remaining, total = map(int, match.groups())
-    detail = {"remaining": remaining, "total": total, "limit": ATTEMPT_LIMIT}
-    if remaining <= 0 or remaining > total:
-        return None, {**detail, "reason": "no_orders_or_invalid_count"}
+    detail = {"remaining": remaining, "total": total}
+    if remaining > total:
+        return None, {**detail, "reason": "invalid_order_count"}
+    return controls.box, detail
+
+
+def _delivery(context, image):
+    session = _session(context)
+    box, detail = _overview(context, image)
+    if box is None:
+        return None, detail
+    remaining, total = detail["remaining"], detail["total"]
+    detail["limit"] = ATTEMPT_LIMIT
+    if remaining == 0:
+        return None, {**detail, "reason": "no_orders"}
     if session.total is not None and (total != session.total or remaining > session.remaining):
         return None, {**detail, "reason": "order_count_changed_unexpectedly"}
     marker = _hit(context, image, "__DailyAlchemyOrdersDeliverable")
@@ -87,6 +99,16 @@ class DailyAlchemyInitialize(CustomAction):
         except Exception as error:
             print(f"[炼金] 初始化失败：{error}", flush=True)
             return False
+
+
+@AgentServer.custom_recognition("DailyAlchemyOverview")
+class DailyAlchemyOverview(CustomRecognition):
+    def analyze(self, context, argv):
+        try:
+            box, detail = _overview(context, argv.image)
+            return CustomRecognition.AnalyzeResult(box=box, detail=detail)
+        except Exception as error:
+            return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "overview_error", "error": str(error)})
 
 
 @AgentServer.custom_recognition("DailyAlchemyOrderTarget")

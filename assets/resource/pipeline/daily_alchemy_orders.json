@@ -197,7 +197,7 @@
             "timeout": 1500
         },
         "post_delay": 2200,
-        "max_hit": 27,
+        "max_hit": 30,
         "next": [
             "DailyAlchemyOrdersScanOrder"
         ],
@@ -308,7 +308,7 @@
             "type": "OCR",
             "param": {
                 "expected": [
-                    "^订单\\s*([0-7]\\s*/\\s*7|[0-9]\\s*/\\s*9)\\s*$"
+                    "^订单\\s*[0-9]+\\s*/\\s*[0-9]+\\s*$"
                 ],
                 "roi": [
                     0,
@@ -401,12 +401,17 @@
     "__DailyAlchemyOrdersPageReady": {
         "recognition": {
             "type": "Custom",
+            "param": {"custom_recognition": "DailyAlchemyOverview", "custom_recognition_param": {}}
+        }
+    },
+    "__DailyAlchemyOrdersOverviewControls": {
+        "recognition": {
+            "type": "Custom",
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
                     "required": [
                         "__DailyAlchemyOrdersTitle",
-                        "__DailyAlchemyOrdersCount",
                         "__DailyAlchemyOrdersCollectButton"
                     ],
                     "absent": [
