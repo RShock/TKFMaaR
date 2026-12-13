@@ -21,6 +21,18 @@
         }
     },
     "GameLoginLaunch": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRunWithRecovery",
+                "custom_action_param": {"mode": "open_app"}
+            }
+        },
+        "next": [
+            "GameLoginDispatch"
+        ]
+    },
+    "__GameLoginStartApp": {
         "recognition": {
             "type": "DirectHit"
         },
@@ -29,10 +41,7 @@
             "param": {
                 "package": "com.pinkcore.tkfm"
             }
-        },
-        "next": [
-            "GameLoginDispatch"
-        ]
+        }
     },
     "GameLoginDispatch": {
         "recognition": {

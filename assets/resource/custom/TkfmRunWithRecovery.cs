@@ -82,6 +82,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             if (processor == null)
                 throw new InvalidOperationException("无法定位所属实例，拒绝执行任务");
             var param = JObject.Parse(args.ActionParam);
+            if ((string)param["mode"] == "open_app")
+                return OpenGameApp(context, processor);
             if ((string)param["mode"] == "launch_game")
                 return context.OverridePipeline(MemberLoginOverride(processor).ToString(Formatting.None))
                     && EnsureGameRunning(context, processor);
@@ -886,20 +888,21 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         return overrides;
     }
 
-    private static JObject LoginOverride(IMaaContext context, MaaProcessor processor)
+    private static string GamePackage(MaaProcessor processor)
     {
         string resource = processor.ViewModel?.CurrentResource;
-        string package = resource == "官服" ? "com.pinkcore.tkfm"
+        return resource == "官服" ? "com.pinkcore.tkfm"
             : resource == "erolab服务器" ? "com.pinkcore.tkfm.erolabs"
             : throw new InvalidOperationException("无法确定资源类型对应的游戏包名：" + resource);
+    }
+
+    private static JObject LoginOverride(IMaaContext context, MaaProcessor processor)
+    {
+        string package = GamePackage(processor);
         var overrides = MemberLoginOverride(processor);
         overrides["TkfmRecoveryRestartGame"] = new JObject
         {
             ["action"] = new JObject { ["type"] = "StopApp", ["param"] = new JObject { ["package"] = package } }
-        };
-        overrides["GameLoginLaunch"] = new JObject
-        {
-            ["action"] = new JObject { ["type"] = "StartApp", ["param"] = new JObject { ["package"] = package } }
         };
         foreach (string wait in new[] { "GameLoginDispatch", "GameLoginExistingDispatch", "GameLoginExistingReturnDispatch" })
         {
@@ -911,6 +914,93 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         return overrides;
     }
 
+    private static bool GameInForeground(string adb, string serial, string package, CancellationToken token)
+    {
+        string activities = AdbOutput(adb, serial, "dumpsys activity activities", token);
+        const string component = @"[ \t]*[:=][^\r\n]*?[ \t]([\w.]+)/";
+        var current = Regex.Match(activities, @"(?m)^[ \t]*topResumedActivity" + component);
+        if (!current.Success)
+            current = Regex.Match(activities, @"(?m)^[ \t]*m?ResumedActivity" + component);
+        if (!current.Success)
+        {
+            // Some emulator builds omit the resumed activity during the launcher transition.
+            string windows = AdbOutput(adb, serial, "dumpsys window windows", token);
+            current = Regex.Match(windows, @"(?m)^[ \t]*mCurrentFocus" + component);
+        }
+        return current.Success && current.Groups[1].Value == package;
+    }
+
+    private static bool OpenGameApp(IMaaContext context, MaaProcessor processor)
+    {
+        const int maxLaunchRetries = 2;
+        try
+        {
+            var queueToken = processor.CancellationTokenSource?.Token
+                ?? throw new InvalidOperationException("缺少当前队列取消令牌");
+            var device = processor.Config.AdbDevice;
+            string adb = device.AdbPath, serial = device.AdbSerial, package = GamePackage(processor);
+            if (string.IsNullOrWhiteSpace(adb) || string.IsNullOrWhiteSpace(serial))
+                throw new InvalidOperationException("请重新选择并连接 ADB 设备");
+
+            // This child has no login or StopApp edge. Never replay either to retry a launch.
+            var launch = new JObject
+            {
+                ["__GameLoginStartApp"] = new JObject
+                {
+                    ["action"] = new JObject { ["type"] = "StartApp", ["param"] = new JObject { ["package"] = package } }
+                }
+            };
+            if (Cancelled(context, processor)) return false;
+            processor.AddLog("[自动启动] 正在执行 StartApp，随后复查游戏前台。", changeColor: false);
+            bool started = RunOnce(context, processor, "__GameLoginStartApp", launch.ToString(Formatting.None));
+            if (!started && !Cancelled(context, processor))
+                processor.AddLog("[自动启动] StartApp 未报告成功，正在复查游戏是否已切到前台。", "OrangeRed");
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(queueToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            var token = deadline.Token;
+            for (int attempt = 0; attempt <= maxLaunchRetries; attempt++)
+            {
+                // The native result may precede Android's foreground change in either direction.
+                for (int probe = 0; probe < 5; probe++)
+                {
+                    if (probe > 0) Task.Delay(500, token).GetAwaiter().GetResult();
+                    if (Cancelled(context, processor)) return false;
+                    if (!GameInForeground(adb, serial, package, token)) continue;
+                    processor.AddLog("[自动启动] 已确认所选游戏回到前台，继续识别画面。", changeColor: false);
+                    return !Cancelled(context, processor);
+                }
+                if (Cancelled(context, processor)) return false;
+                if (attempt == maxLaunchRetries) break;
+                processor.AddLog($"[自动启动] 未确认游戏前台，通过 ADB 重试启动（{attempt + 1}/{maxLaunchRetries}）。",
+                    changeColor: false);
+                // Match the account-switch activity for the official client. Let Android resolve
+                // the other channel's launcher within its own package. Neither path force-stops it.
+                string target = package == "com.pinkcore.tkfm"
+                    ? "-n " + package + "/com.unity3d.player.UnityPlayerActivity" : "-p " + package;
+                string output = AdbOutput(adb, serial,
+                    "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " + target
+                    + " 2>&1; echo TKFM_LAUNCH_EXIT=$?", token);
+                var result = Regex.Match(output, @"(?m)^TKFM_LAUNCH_EXIT=(\d+)\r?$");
+                if (!result.Success) throw new InvalidOperationException("ADB 未返回完整启动结果");
+                var error = Regex.Match(output, @"(?mi)^(?:Error\b|Exception\b|SecurityException\b)[^\r\n]*");
+                if (error.Success || result.Groups[1].Value != "0")
+                    throw new InvalidOperationException("Android 拒绝启动游戏，"
+                        + (error.Success ? error.Value : "退出码 " + result.Groups[1].Value));
+            }
+            processor.AddLog("[自动启动] 两次补拉后仍未确认游戏前台，停止本次启动。", "OrangeRed");
+        }
+        catch (OperationCanceledException)
+        {
+            if (!Cancelled(context, processor)) processor.AddLog("[自动启动] 前台复查与重试超过 20 秒。", "OrangeRed");
+        }
+        catch (Exception ex)
+        {
+            if (!Cancelled(context, processor)) processor.AddLog("[自动启动] " + ex.Message, "OrangeRed");
+        }
+        return false;
+    }
+
     private static bool EnsureGameRunning(IMaaContext context, MaaProcessor processor)
     {
         var source = processor.CancellationTokenSource
@@ -919,7 +1009,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
         try
         {
             var overrides = LoginOverride(context, processor);
-            string package = (string)overrides["GameLoginLaunch"]["action"]["param"]["package"];
+            string package = GamePackage(processor);
             // Use the same active configuration as MFA's controller. The persisted value
             // may be an AdbDeviceInfo in memory, so GetValue<JObject> can return an empty default.
             var device = processor.Config.AdbDevice;
@@ -944,20 +1034,19 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             }
             else
             {
-                // StartApp brings an existing Android task to the foreground without stopping it.
-                string activity = AdbOutput(adb, serial, "dumpsys activity activities", source.Token);
-                bool foreground = activity.Split('\n').Any(line =>
-                    (line.Contains("mResumedActivity") || line.Contains("topResumedActivity"))
-                    && Regex.IsMatch(line, @"\b" + Regex.Escape(package) + @"/"));
-                if (!foreground)
+                if (!GameInForeground(adb, serial, package, source.Token))
                 {
                     processor.AddLog("[自动启动] 游戏已运行，切回所选游戏。", changeColor: false);
-                    var bringForward = (JObject)overrides.DeepClone();
-                    bringForward["GameLoginLaunch"]["next"] = new JArray();
-                    if (!RunOnce(context, processor, "GameLoginLaunch", bringForward.ToString(Formatting.None))) return false;
+                    // Resume without the cold-start login chain. LoginOverride has no GameLoginLaunch entry.
+                    if (!OpenGameApp(context, processor)) return false;
                 }
                 // Existing processes can still be on a startup screen after returning to the foreground.
-                if (!RunOnce(context, processor, "GameLoginCheckExistingStartup", overrides.ToString(Formatting.None))) return false;
+                if (!RunOnce(context, processor, "GameLoginCheckExistingStartup", overrides.ToString(Formatting.None)))
+                {
+                    if (!Cancelled(context, processor))
+                        processor.AddLog("[自动启动] 游戏已在前台，当前启动画面处理失败。", "OrangeRed");
+                    return false;
+                }
                 processor.AddLog("[自动启动] 已检查当前启动画面，继续执行队列任务。", changeColor: false);
             }
             if (Cancelled(context, processor)) return false;
@@ -979,6 +1068,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
 
     private static string AdbOutput(string adb, string serial, string shell, CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(adb)
         {
             UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,

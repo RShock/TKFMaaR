@@ -228,10 +228,6 @@ public sealed class TkfmDispatchSchedule : IMaaCustomAction
         {
             ["action"] = new JObject { ["type"] = "StopApp", ["param"] = new JObject { ["package"] = package } }
         };
-        overrides["GameLoginLaunch"] = new JObject
-        {
-            ["action"] = new JObject { ["type"] = "StartApp", ["param"] = new JObject { ["package"] = package } }
-        };
         overrides["GameMainReady"] = new JObject
         {
             ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
