@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MaaFramework.Binding;
@@ -90,7 +92,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, double> SliderLayoutScales = new();
 
-    private sealed record AccountProfile(string Id, string Email, string Password);
+    private sealed record AccountProfile(string Id, string Email, string Password, bool SkipGuildReward);
     private sealed record AccountRunProgress(string Account, int Current, int Total, int Failed);
     private sealed record SliderDrag(int StartX, int StartY, int EndX, int EndY);
     private sealed record SliderPuzzleMask(int[] InnerX, int[] InnerY, int[] OuterX, int[] OuterY,
@@ -127,6 +129,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.ActiveAccount",
                 (Func<MaaProcessor, string>)(processor =>
                     CurrentAccounts.TryGetValue(processor.InstanceId, out var account) ? account.Id : null));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SkipGuildReward",
+                (Func<MaaProcessor, bool>)(processor =>
+                    CurrentAccounts.TryGetValue(processor.InstanceId, out var account) && account.SkipGuildReward));
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SessionRecoveryFailed",
                 (Action<MaaProcessor>)MarkSessionRecoveryFailed);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.HasGlobalFault",
@@ -245,7 +250,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             if (!Guid.TryParseExact(id, "N", out var uid) || !ids.Add(uid)
                 || !ValidEmail(email) || password.Length > 256 || !ValidInput(password))
                 throw new InvalidOperationException("无效的工口会员账号配置");
-            profiles.Add(new AccountProfile(uid.ToString("N"), email, password));
+            profiles.Add(new AccountProfile(uid.ToString("N"), email, password, SkipsGuildReward(item)));
         }
         if (profiles.Count != selectedCount || profiles.Count < minimumCount)
             throw new InvalidOperationException("已勾选的工口会员账号配置不完整");
@@ -1227,15 +1232,114 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return selected.Value<bool>();
     }
 
+    internal static bool SkipsGuildReward(JObject account) => account["skip_guild_reward"]?.Type switch
+    {
+        null or JTokenType.Null => false,
+        JTokenType.Boolean => account["skip_guild_reward"].Value<bool>(),
+        _ => throw new InvalidOperationException("账号的协会奖励设置格式无效")
+    };
+
     internal static void WriteAccounts(MaaProcessor processor, JArray accounts)
     {
+        // Persist the legacy default on the next normal save, never during a read or UI refresh.
+        var saved = (JArray)accounts.DeepClone();
+        foreach (var account in saved.OfType<JObject>())
+            if (account["skip_guild_reward"]?.Type is null or JTokenType.Null)
+                account["skip_guild_reward"] = false;
         processor.InstanceConfiguration.SetValue(ConfigKey, new JObject
         {
             ["version"] = 1,
-            ["accounts"] = accounts.DeepClone()
+            ["accounts"] = saved
         });
     }
 
+}
+
+internal static class TkfmAccountCsv
+{
+    // Account and password validation excludes line breaks and tabs. This also makes
+    // a protective tab before spreadsheet formula prefixes unambiguous on round trip.
+    private static bool FormulaPrefix(string value) => Regex.IsMatch(value, @"^ *[=+@-]");
+
+    private static string Quote(string value) => "\"" + (FormulaPrefix(value) ? "\t" : "")
+        + value.Replace("\"", "\"\"") + "\"";
+
+    private static string[] Fields(string line, int number)
+    {
+        var fields = new List<string>();
+        int pos = 0;
+        while (true)
+        {
+            if (fields.Count == 4) throw new InvalidDataException($"第 {number} 行超过四列。");
+            var match = Regex.Match(line.Substring(pos), @"^(?:""((?:[^""]|"""")*)""|([^,""]*))(?:,|$)");
+            if (!match.Success) throw new InvalidDataException($"第 {number} 行的双引号格式有误。");
+            string value = match.Groups[1].Success ? match.Groups[1].Value.Replace("\"\"", "\"") : match.Groups[2].Value;
+            if (value.StartsWith("\t", StringComparison.Ordinal) && FormulaPrefix(value.Substring(1)))
+                value = value.Substring(1);
+            fields.Add(value);
+            pos += match.Length;
+            if (pos == line.Length && !match.Value.EndsWith(",", StringComparison.Ordinal)) break;
+        }
+        if (fields.Count < 2) throw new InvalidDataException($"第 {number} 行缺少账号或密码列。");
+        return fields.ToArray();
+    }
+
+    private static bool Flag(string[] cells, int index, bool fallback, int number) =>
+        (cells.Length <= index ? "" : cells[index].Trim().ToLowerInvariant()) switch
+        {
+            "" => fallback,
+            "1" or "true" or "是" or "勾选" => true,
+            "0" or "false" or "否" or "未勾选" => false,
+            _ => throw new InvalidDataException($"第 {number} 行第 {index + 1} 列请填写 1 或 0。")
+        };
+
+    internal static JArray Read(string path)
+    {
+        var result = new JArray();
+        using var reader = new StreamReader(path, new UTF8Encoding(false, true));
+        int number = 0;
+        bool first = true;
+        while (reader.ReadLine() is string line)
+        {
+            number++;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var cells = Fields(line, number);
+            string email = cells[0].Trim(), secret = cells[1];
+            if (first && (email.ToLowerInvariant() is "账号" or "邮箱" or "account" or "email")
+                && (secret.Trim().ToLowerInvariant() is "密码" or "password"))
+            {
+                first = false;
+                continue;
+            }
+            first = false;
+            if (!TkfmAccountSwitch.ValidEmail(email)) throw new InvalidDataException($"第 {number} 行的邮箱无效。");
+            if (secret.Length > 256 || !TkfmAccountSwitch.ValidInput(secret))
+                throw new InvalidDataException($"第 {number} 行的密码须为 1–256 个可输入的 ASCII 字符，且不能包含 %s。");
+            result.Add(new JObject
+            {
+                ["id"] = Guid.NewGuid().ToString("N"), ["account"] = email,
+                ["password"] = secret, ["selected"] = Flag(cells, 2, true, number),
+                ["skip_guild_reward"] = Flag(cells, 3, false, number)
+            });
+        }
+        if (result.Count == 0) throw new InvalidDataException("CSV 中没有账号。请至少填写账号和密码两列。");
+        return result;
+    }
+
+    internal static void Write(string path, JArray accounts)
+    {
+        var csv = new StringBuilder("账号,密码,勾选,不要协会奖励\r\n");
+        foreach (var item in accounts)
+        {
+            if (item is not JObject account || account["account"]?.Type != JTokenType.String
+                || account["password"]?.Type != JTokenType.String)
+                throw new InvalidDataException("存在无效账号，已取消导出。");
+            csv.Append(Quote((string)account["account"])).Append(',').Append(Quote((string)account["password"]))
+                .Append(TkfmAccountSwitch.IsAccountSelected(account) ? ",1" : ",0")
+                .Append(TkfmAccountSwitch.SkipsGuildReward(account) ? ",1\r\n" : ",0\r\n");
+        }
+        File.WriteAllText(path, csv.ToString(), new UTF8Encoding(true));
+    }
 }
 
 internal sealed class TkfmAccountSwitchCard
@@ -1246,6 +1350,10 @@ internal sealed class TkfmAccountSwitchCard
     internal StackPanel AccountsHost;
     internal CheckBox SelectAll;
     internal Button AddAccount;
+    internal Button ImportCsv;
+    internal Button ExportCsv;
+    internal TextBlock CsvStatus;
+    internal bool CsvBusy;
     internal string Signature;
 }
 
@@ -1305,12 +1413,18 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             MaxHeight = 320,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         };
-        var add = new Button
+        var actions = new StackPanel
         {
-            Content = "添加新账号",
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Orientation = Orientation.Horizontal, Spacing = 6,
             Margin = new Thickness(0, 6, 0, 0)
         };
+        var add = new Button { Content = "添加新账号", MinWidth = 0 };
+        var import = new Button { Content = "导入 CSV", MinWidth = 0 };
+        var export = new Button { Content = "导出 CSV", MinWidth = 0 };
+        actions.Children.Add(add);
+        actions.Children.Add(import);
+        actions.Children.Add(export);
+        var csvStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var panel = new StackPanel { Spacing = 7 };
         panel.Children.Add(new TextBlock { Text = TkfmAccountSwitch.ServerText, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(new TextBlock
@@ -1331,7 +1445,13 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
         panel.Children.Add(status);
         panel.Children.Add(selectAll);
         panel.Children.Add(accountList);
-        panel.Children.Add(add);
+        panel.Children.Add(actions);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "CSV 列顺序为账号、密码、勾选、不要协会奖励。后两列填 1 或 0，可省略。导入追加并保留重复账号。导出包含全部账号和明文密码，请妥善保管。",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.Gray
+        });
+        panel.Children.Add(csvStatus);
         var root = new Border
         {
             Name = CardName,
@@ -1349,11 +1469,76 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             Status = status,
             AccountsHost = accountsHost,
             SelectAll = selectAll,
-            AddAccount = add
+            AddAccount = add, ImportCsv = import, ExportCsv = export, CsvStatus = csvStatus
         };
         selectAll.Click += (_, __) => SetAllAccounts(card);
         add.Click += (_, __) => OpenEditor(processor, null);
+        import.Click += async (_, __) => await TransferCsv(card, false);
+        export.Click += async (_, __) => await TransferCsv(card, true);
         return card;
+    }
+
+    private async Task TransferCsv(TkfmAccountSwitchCard card, bool export)
+    {
+        var processor = card.Processor;
+        if (disposed || card.CsvBusy || EditingBlocked(processor)) return;
+        card.CsvBusy = true;
+        card.ImportCsv.IsEnabled = card.ExportCsv.IsEnabled = false;
+        card.CsvStatus.IsVisible = false;
+        void Notice(string text, bool failed = false)
+        {
+            card.CsvStatus.Text = text;
+            card.CsvStatus.Foreground = failed ? Brushes.Red : Brushes.LimeGreen;
+            card.CsvStatus.IsVisible = true;
+        }
+        try
+        {
+            var storage = Instances.TopLevel?.StorageProvider;
+            if (storage == null) throw new InvalidDataException("当前无法打开文件选择器。");
+            var types = new[] { new FilePickerFileType("CSV 文件") { Patterns = new[] { "*.csv" } } };
+            if (export)
+            {
+                var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "导出所有账号及明文密码，请妥善保管", SuggestedFileName = "TKFMaaR-账号.csv",
+                    DefaultExtension = "csv", FileTypeChoices = types, ShowOverwritePrompt = true
+                });
+                if (file == null || disposed || EditingBlocked(processor)) return;
+                if (!file.Path.IsFile || !file.Path.LocalPath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("请选择本地 .csv 文件。");
+                var accounts = TkfmAccountSwitch.ReadAccounts(processor);
+                if (accounts.Count == 0) throw new InvalidDataException("没有可导出的账号。");
+                string path = file.Path.LocalPath;
+                await Task.Run(() => TkfmAccountCsv.Write(path, accounts));
+                Notice($"已导出 {accounts.Count} 个账号，文件包含明文密码。");
+            }
+            else
+            {
+                var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "选择要追加的账号 CSV", FileTypeFilter = types, AllowMultiple = false
+                });
+                var file = files.FirstOrDefault();
+                if (file == null || disposed || EditingBlocked(processor)) return;
+                if (!file.Path.IsFile) throw new InvalidDataException("请选择本地 CSV 文件。");
+                string path = file.Path.LocalPath;
+                var imported = await Task.Run(() => TkfmAccountCsv.Read(path));
+                if (disposed || EditingBlocked(processor)) return;
+                var accounts = TkfmAccountSwitch.ReadAccounts(processor);
+                foreach (var item in imported) accounts.Add(item);
+                TkfmAccountSwitch.WriteAccounts(processor, accounts);
+                InvalidateProcessorCards(processor);
+                Notice($"已追加 {imported.Count} 个账号，现有 {accounts.Count} 个账号。");
+            }
+        }
+        catch (InvalidDataException ex) { Notice(ex.Message, true); }
+        catch (DecoderFallbackException) { Notice("无法读取编码，请将文件另存为 UTF-8 CSV。", true); }
+        catch (Exception) { Notice(export ? "导出失败，请检查文件是否被占用及写入权限。" : "导入失败，请检查文件和当前实例配置。", true); }
+        finally
+        {
+            card.CsvBusy = false;
+            if (!disposed) Dispatcher.UIThread.Post(() => Tick(null, EventArgs.Empty));
+        }
     }
 
     private void RefreshCard(StackPanel host, MaaProcessor processor, DragItemViewModel task)
@@ -1371,7 +1556,7 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             string signature = string.Join("\u001f", accounts.Select(item =>
                 item is JObject account
                     ? string.Join("|", (string)account["id"] ?? "", (string)account["account"] ?? "",
-                        TkfmAccountSwitch.IsAccountSelected(account))
+                        TkfmAccountSwitch.IsAccountSelected(account), TkfmAccountSwitch.SkipsGuildReward(account))
                     : "<invalid>"));
             if (card.Signature != signature)
             {
@@ -1389,11 +1574,14 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             card.Status.Foreground = total > 0 && selected > 0 ? Brushes.LimeGreen : Brushes.Orange;
             card.Status.FontWeight = FontWeight.Normal;
             card.AddAccount.IsEnabled = !EditingBlocked(processor);
+            card.ImportCsv.IsEnabled = !card.CsvBusy && card.AddAccount.IsEnabled;
+            card.ExportCsv.IsEnabled = card.ImportCsv.IsEnabled && total > 0;
         }
         catch (Exception ex)
         {
             card.Signature = null;
             card.AccountsHost.Children.Clear();
+            card.ImportCsv.IsEnabled = card.ExportCsv.IsEnabled = false;
             card.SelectAll.IsChecked = false;
             card.SelectAll.IsEnabled = false;
             card.Status.Text = "账号配置读取失败：" + ex.Message;
@@ -1439,7 +1627,7 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             };
             var check = new CheckBox
             {
-                Content = name,
+                Content = name + (TkfmAccountSwitch.SkipsGuildReward(account) ? "（不要协会奖励）" : ""),
                 IsChecked = selected,
                 IsThreeState = false,
                 MinWidth = 0,
@@ -1686,6 +1874,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
         PasswordChar = '●'
     };
     private readonly CheckBox reveal = new CheckBox { Content = "显示密码" };
+    private readonly CheckBox skipGuildReward = new CheckBox { Content = "不要协会奖励" };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap };
     private readonly Button delete;
     private bool deleteConfirm;
@@ -1699,7 +1888,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
         this.accountId = accountId;
         Title = string.IsNullOrWhiteSpace(accountId) ? "切换账号 · 添加账号" : "切换账号 · 账号设置";
         Width = 560;
-        Height = 390;
+        Height = 430;
         MinWidth = 440;
         MinHeight = 330;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -1715,6 +1904,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
                 existing = true;
                 account.Text = (string)current["account"] ?? "";
                 password.Text = (string)current["password"] ?? "";
+                skipGuildReward.IsChecked = TkfmAccountSwitch.SkipsGuildReward(current);
             }
         }
         catch (Exception ex)
@@ -1734,7 +1924,11 @@ internal sealed class TkfmAccountSettingsWindow : Window
         form.Children.Add(account);
         form.Children.Add(new TextBlock { Text = "密码" });
         form.Children.Add(password);
-        form.Children.Add(reveal);
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18 };
+        options.Children.Add(reveal);
+        options.Children.Add(skipGuildReward);
+        ToolTip.SetTip(skipGuildReward, "切换到这个账号时跳过魔核共建，其他账号不受影响。");
+        form.Children.Add(options);
         form.Children.Add(status);
 
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
@@ -1745,7 +1939,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
         buttons.Children.Add(delete);
         form.Children.Add(buttons);
 
-        Content = new Border { Padding = new Thickness(20), Child = form };
+        Content = new ScrollViewer { Content = new Border { Padding = new Thickness(20), Child = form } };
         reveal.IsCheckedChanged += (_, __) => password.RevealPassword = reveal.IsChecked == true;
         KeyDown += (_, e) =>
         {
@@ -1799,6 +1993,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
                 current["account"] = name;
                 current["password"] = secret;
                 current["selected"] = TkfmAccountSwitch.IsAccountSelected(current);
+                current["skip_guild_reward"] = skipGuildReward.IsChecked == true;
             }
             else
             {
@@ -1811,7 +2006,8 @@ internal sealed class TkfmAccountSettingsWindow : Window
                     ["id"] = id,
                     ["account"] = name,
                     ["password"] = secret,
-                    ["selected"] = true
+                    ["selected"] = true,
+                    ["skip_guild_reward"] = skipGuildReward.IsChecked == true
                 });
             }
             TkfmAccountSwitch.WriteAccounts(processor, accounts);

@@ -47,17 +47,19 @@ public sealed class TkfmDailyCompletion : IMaaCustomAction
         {
             if (!context.GetNodeData(args.NodeName, out var raw)) return false;
             bool weekendsOnly = !JToken.DeepEquals(JObject.Parse(raw)["attach"]?["weekends_only"], new JValue(false));
-            bool skip = weekendsOnly && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
-            DispatcherHelper.RunOnMainThread(() =>
+            bool weekdaySkip = weekendsOnly && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
+            bool accountSkip = (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.SkipGuildReward")
+                as Func<MaaProcessor, bool>)?.Invoke(processor) == true;
+            string? skipReason = DispatcherHelper.RunOnMainThread(() =>
             {
                 if (AppDomain.CurrentDomain.GetData(ServiceKey) is not TkfmDailyCompletionService service)
                     throw new InvalidOperationException("任务状态扩展尚未就绪");
-                service.RecordGuildRewardDecision(processor, skip);
+                return service.RecordGuildRewardDecision(processor, accountSkip, weekdaySkip);
             });
             if (context.IsCancellationRequested) return false;
-            if (skip)
+            if (skipReason != null)
             {
-                processor.AddLog("[领取协会奖励] 当前为工作日，按“仅在周末执行”设置跳过。", changeColor: false);
+                processor.AddLog("[领取协会奖励] " + skipReason + "，本轮跳过。", changeColor: false);
                 return true; // Keep the queue running. The status service maps this result to Skipped.
             }
             var result = context.RunTask("DailyGuildRewardRun", "{}");
@@ -77,6 +79,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         (AppDomain.CurrentDomain.GetData("TKFMaa.TaskListGuard.IsBusy") as Func<bool>)?.Invoke() == true;
 
     private const string GuildRewardTask = "领取协会奖励";
+    private const string GuildSkipKey = "TKFMaa.DailyCompletion.GuildSkipped";
     private const string CanContinueKey = "TKFMaa.DailyCompletion.CanContinue";
     private const string ContinueKey = "TKFMaa.DailyCompletion.Continue";
     private const string Setting = "TkfmTaskRunHistoryV2";
@@ -86,7 +89,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<DragItemViewModel, MaaProcessor> tasks = new Dictionary<DragItemViewModel, MaaProcessor>();
     private readonly Dictionary<INotifyCollectionChanged, MaaProcessor> collections =
         new Dictionary<INotifyCollectionChanged, MaaProcessor>();
-    private readonly Dictionary<DragItemViewModel, long> guildRewardSkips = new();
+    private readonly Dictionary<DragItemViewModel, (long RunId, string Reason)> guildRewardSkips = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
     private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "", IBrush? Color = null);
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, string Value, bool Failed)> accountLabels = new();
@@ -96,6 +99,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     {
         AppDomain.CurrentDomain.SetData(CanContinueKey, (Func<MaaProcessor, bool>)(processor => RemainingForToday(processor).Count > 0));
         AppDomain.CurrentDomain.SetData(ContinueKey, (Action<MaaProcessor>)ContinueToday);
+        AppDomain.CurrentDomain.SetData(GuildSkipKey, (Func<DragItemViewModel, bool>)(task => GuildSkipReason(task) != null));
         timer.Tick += Refresh;
         timer.Start();
         Refresh(null, EventArgs.Empty);
@@ -151,8 +155,9 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         {
             if ((!item.IsChecked && item.IsCheckedWithNull.HasValue) || !item.SupportsResource(vm.CurrentResource)
                 || !item.SupportsController(controller) || HistoryKey(vm, item) is not { } key) continue;
-            if (TaskKey(item) == GuildRewardTask && today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
-                && item.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1)
+            if (TaskKey(item) == GuildRewardTask && (!item.IsChecked
+                || (today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+                    && item.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1)))
                 continue;
 
             var record = history[key] as JObject;
@@ -252,11 +257,16 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         if (key == GuildRewardTask)
         {
             // Wait for the schedule decision before replacing the last actual run.
-            if (state == TaskRunState.Running) return;
+            if (state is TaskRunState.Running or TaskRunState.Queued)
+            {
+                guildRewardSkips.Remove(task);
+                return;
+            }
             if ((state is TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Stopped)
-                && guildRewardSkips.Remove(task, out var runId) && runId == task.RunId)
+                && GuildSkipReason(task) != null)
             {
                 if (state == TaskRunState.Succeeded) task.RunState = TaskRunState.Skipped;
+                else guildRewardSkips.Remove(task);
                 return;
             }
         }
@@ -267,20 +277,29 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             SaveRun(processor, historyKey, state);
     }
 
-    internal void RecordGuildRewardDecision(MaaProcessor processor, bool skip)
+    private string? GuildSkipReason(DragItemViewModel task) =>
+        guildRewardSkips.TryGetValue(task, out var skip) && skip.RunId == task.RunId ? skip.Reason : null;
+
+    internal string? RecordGuildRewardDecision(MaaProcessor processor, bool accountSkip, bool weekdaySkip)
     {
         TrackTasks();
         var task = processor.ViewModel?.TaskItemViewModels.FirstOrDefault(item =>
             item.RunState == TaskRunState.Running && TaskKey(item) == GuildRewardTask);
-        if (task == null) return;
-        if (skip)
-            guildRewardSkips[task] = task.RunId;
+        // A switch-account subtask can run while the switch row owns the running state.
+        bool selected = task?.IsChecked ?? (processor.ViewModel?.TaskItemViewModels.Any(item =>
+            TaskKey(item) == GuildRewardTask && item.IsChecked) == true);
+        string? reason = !selected ? "任务未勾选" : accountSkip ? "当前账号设置了“不要协会奖励”"
+            : weekdaySkip ? "仅在周末执行" : null;
+        if (task == null) return reason;
+        if (reason != null)
+            guildRewardSkips[task] = (task.RunId, reason);
         else
         {
             guildRewardSkips.Remove(task);
             if (processor.ViewModel is { } vm && HistoryKey(vm, task) is { } key)
                 SaveRun(processor, key, TaskRunState.Running);
         }
+        return reason;
     }
 
     private void SaveRun(MaaProcessor processor, string key, TaskRunState state)
@@ -388,11 +407,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                         }
                         var lastRun = HistoryKey(vm, task) is { } key ? record[key] as JObject : null;
                         bool taskFailurePaused = failurePaused && task.RunState == TaskRunState.Running;
-                        bool guildWeekendSkip = TaskKey(task) == GuildRewardTask
-                            && task.RunState == TaskRunState.Skipped
-                            && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
-                            && task.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1;
-                        var text = RowStatus(task.RunState, taskFailurePaused, lastRun, guildWeekendSkip);
+                        var text = RowStatus(task.RunState, taskFailurePaused, lastRun, GuildSkipReason(task));
                         var hasBadge = title != null && text != null;
                         var status = row.Children.OfType<Grid>().FirstOrDefault(grid => Grid.GetColumn(grid) == 5);
                         var spinner = status?.Children.OfType<Control>()
@@ -418,7 +433,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     }
 
     private static StatusBadge? RowStatus(TaskRunState state, bool failurePaused, JObject? lastRun,
-        bool guildWeekendSkip)
+        string? skipReason)
     {
         switch (state)
         {
@@ -427,7 +442,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             case TaskRunState.Queued:
                 return new StatusBadge("排队中");
             case TaskRunState.Skipped:
-                return new StatusBadge(guildWeekendSkip ? "仅在周末执行" : "本轮未执行");
+                return new StatusBadge(skipReason ?? "本轮未执行");
             case TaskRunState.Succeeded:
             case TaskRunState.Failed:
             case TaskRunState.Stopped:
@@ -551,6 +566,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     {
         AppDomain.CurrentDomain.SetData(CanContinueKey, null);
         AppDomain.CurrentDomain.SetData(ContinueKey, null);
+        AppDomain.CurrentDomain.SetData(GuildSkipKey, null);
         timer.Stop();
         timer.Tick -= Refresh;
         foreach (var collection in collections.Keys) collection.CollectionChanged -= OnCollectionChanged;

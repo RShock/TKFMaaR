@@ -278,6 +278,7 @@ internal sealed class DispatchClock : IDisposable
     private const string DispatchEntry = "DailyDispatchStart";
     private const string Daily = "定时执行所有日常任务";
     private const string AccountSwitchEntry = "AccountSwitchStart";
+    private const string GuildRewardEntry = "DailyGuildRewardStart";
     private const string DailyPolicy = "TkfmDailyQueuePolicy";
     private const string LastDailyMinute = "TkfmLastDailyMinute";
     private readonly Dictionary<string, (DateTime Date, bool NativeTimer)> pendingDaily = new();
@@ -814,7 +815,7 @@ internal sealed class DispatchClock : IDisposable
             var controller = vm.GetCurrentControllerName();
             var tasks = vm.TaskItemViewModels.Where(task => !task.IsResourceOptionItem
                 && task.SupportsResource(vm.CurrentResource) && task.SupportsController(controller)
-                && (task.InterfaceItem?.Entry != AccountSwitchEntry || task.IsChecked)).ToList();
+                && (task.InterfaceItem?.Entry is not (AccountSwitchEntry or GuildRewardEntry) || task.IsChecked)).ToList();
             if (tasks.Count == 0) throw new InvalidOperationException("当前配置没有可执行的日常任务");
             bool switchAccounts = tasks.Any(task => task.InterfaceItem?.Entry == AccountSwitchEntry);
             var baseline = tasks.Select(task => task.RunId).ToArray();
@@ -822,15 +823,16 @@ internal sealed class DispatchClock : IDisposable
             SuspendDailyPolicy(processor);
             try
             {
-                processor.AddLog(label + (switchAccounts
-                    ? "按切换账号流程执行全部日常任务。" : "按普通流程执行全部日常任务。"), changeColor: false);
+                bool guild = tasks.Any(task => task.InterfaceItem?.Entry == GuildRewardEntry);
+                processor.AddLog(label + (switchAccounts ? "按切换账号流程执行日常。" : "按普通流程执行日常。")
+                    + (guild ? "领取协会奖励按账号和周末设置执行。" : "本轮未安排领取协会奖励。"), changeColor: false);
                 processor.Start(tasks, ignoreCheckedState: true);
                 dailyRuns[processor.InstanceId] = () =>
                 {
                     dailyRuns.Remove(processor.InstanceId);
                     RestoreDailyPolicy(processor);
                     bool succeeded = !tasks.Where((task, index) => task.RunId == baseline[index]
-                        || (task.RunState != TaskRunState.Succeeded && !IsGuildWeekendSkip(task))).Any();
+                        || (task.RunState != TaskRunState.Succeeded && !IsGuildPolicySkip(task))).Any();
                     _ = FinishDaily(processor, device, succeeded);
                 };
                 queued = true;
@@ -845,10 +847,10 @@ internal sealed class DispatchClock : IDisposable
         }
     }
 
-    private static bool IsGuildWeekendSkip(DragItemViewModel task) =>
-        task.RunState == TaskRunState.Skipped && task.InterfaceItem?.Entry == "DailyGuildRewardStart"
-        && DateTime.Today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
-        && task.InterfaceItem.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1;
+    private static bool IsGuildPolicySkip(DragItemViewModel task) =>
+        task.RunState == TaskRunState.Skipped && task.InterfaceItem?.Entry == GuildRewardEntry
+        && (AppDomain.CurrentDomain.GetData("TKFMaa.DailyCompletion.GuildSkipped")
+            as Func<DragItemViewModel, bool>)?.Invoke(task) == true;
 
     private async Task FinishDaily(MaaProcessor processor, JObject device, bool succeeded)
     {
