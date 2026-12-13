@@ -216,6 +216,33 @@ def _read_stock_fallback(context, image, x, shift, diagnostics):
     return readings[0] if readings[0] == readings[1] else None
 
 
+def _event_tier_three(tab, value):
+    return tab == "event" and value in TIER_VALUES[3]
+
+
+def _resolve_stock(context, image, x, shift, item, tab):
+    diagnostics = item["stock_ocr"]
+    counts = diagnostics["解析候选"]
+    verify = _event_tier_three(tab, item["value"])
+    if not verify and len(counts) == 1:
+        return counts[0]
+    stock = _read_stock_fallback(context, image, x, shift, diagnostics["两档补读"])
+    if stock is None or not counts or stock in counts:
+        return stock
+    # A single plausible OCR box can end before the last digit (e.g. 72 instead of 724).
+    # Accept the full crop only if both thresholds agree and the box missed white strokes.
+    if verify and len(counts) == 1 and str(stock).startswith(str(counts[0])):
+        right = diagnostics["数字框右界"]
+        top = 1138 + shift
+        tail = image[top:top + 22, right + 2:x + 46]
+        if tail.size:
+            low = tail.min(axis=2)
+            if np.count_nonzero((low >= 195) & (tail.max(axis=2) - low <= 20)) >= 5:
+                diagnostics["整栏漏尾"] = True
+                return stock
+    return None
+
+
 def _snapshot(context, image, tab, shift, session: TrainingSession):
     energy_texts = [text for text, _ in _ocr(context, image, ENERGY_ROI)]
     progress_texts = [text for text, _ in _ocr(context, image, PROGRESS_ROI)]
@@ -259,6 +286,7 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
                 value = _integer(normalized)
                 if value is not None:
                     counts.append(value)
+                    stock_ocr["数字框右界"] = box[0] + box[2]
         for name, candidates in (("value", values), ("percent", percents), ("count", counts)):
             if len(candidates) == 1:
                 data[name] = candidates[0]
@@ -269,10 +297,8 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
             or (data["value"] is not None and data["value"] >= 2000)
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
-        if not data["forbidden"] and data["count"] is None and data["value"] is not None:
-            stock = _read_stock_fallback(context, image, x, shift, stock_ocr["两档补读"])
-            if not counts or stock in counts:
-                data["count"] = stock
+        if not data["forbidden"] and data["value"] is not None:
+            data["count"] = _resolve_stock(context, image, x, shift, data, tab)
         items.append(data)
     return {
         "tab": tab, "energy": energy_matches[0], "progress": percentages[0], "items": items, "rows": rows,
@@ -361,6 +387,8 @@ def _settle(session, snapshot):
     deadline = max(pending["time"] + RESPONSE_TIMEOUT, session.finish_deadline or 0)
     same_item = snapshot["tab"] == pending["tab"] and item["value"] == pending["value"]
     consumed = pending["stock"] - item["count"] if same_item and item["count"] is not None else None
+    if consumed is None or not 0 <= consumed <= pending["sent"]:
+        pending.pop("last_count", None)
     # Near the cap, infinity can replace the stock even before the progress display updates.
     can_finish = pending["sent"] * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"])
     closing = snapshot["progress"] < pending["progress"] or snapshot["progress"] == 10000
@@ -374,6 +402,9 @@ def _settle(session, snapshot):
         return
     elapsed = now - pending["time"]
     if not 0 <= consumed <= pending["sent"]:
+        if _event_tier_three(pending["tab"], pending["value"]) and now < deadline:
+            _log(session, "活动三级道具库存变化超出本批发送次数，等待重新识别，不补点。")
+            return
         raise _settlement_error(session, snapshot, "库存变化超出本批发送次数，停止消耗")
     observed = snapshot["progress"] - pending["progress"]
     low, high = pending["capacity"]
