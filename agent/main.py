@@ -13,6 +13,7 @@ import training  # noqa: F401
 import recruitment  # noqa: F401
 import interaction  # noqa: F401
 import daily_shop  # noqa: F401
+import guild_reward  # noqa: F401
 import alchemy  # noqa: F401
 import completion  # noqa: F401
 import recovery  # noqa: F401

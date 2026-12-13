@@ -16,31 +16,36 @@
                     "label": "领取协会奖励",
                     "home_retry_prefix": "DailyGuildReward",
                     "non_retryable_hit": "DailyGuildRewardClaim",
-                    "success_any_hit": ["DailyGuildRewardConfirmed"]
+                    "non_retryable_reason": "协会奖励已提交，后续状态未确认，不重复领取。",
+                    "success_any_hit": ["DailyGuildRewardDone"]
                 }
             }
         }
     },
     "DailyGuildRewardRoute": {
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "DailyGuildRewardInteract", "custom_action_param": {"mode": "initialize"}}
+        },
         "next": [
-            "DailyGuildRewardClaim",
-            "DailyGuildRewardOpen",
             "[JumpBack]CommonWaitLoading",
-            "[JumpBack]CommonEnsureMain"
+            "DailyGuildRewardPanel",
+            "DailyGuildRewardOpen",
+            "DailyGuildRewardNoGuild",
+            "[JumpBack]DailyGuildRewardRecover"
         ],
         "timeout": 10000
+    },
+    "DailyGuildRewardRecover": {
+        "max_hit": 2,
+        "next": ["CommonEnsureMain"]
     },
     "__DailyGuildRewardGuildUnselected": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyGuildReward/GuildUnselected720.png",
-                "roi": [
-                    303,
-                    1167,
-                    114,
-                    76
-                ],
+                "roi": [303, 1167, 114, 76],
                 "threshold": 0.89
             }
         }
@@ -50,12 +55,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "DailyGuildReward/GuildSelected720.png",
-                "roi": [
-                    303,
-                    1167,
-                    114,
-                    76
-                ],
+                "roi": [303, 1167, 114, 76],
                 "threshold": 0.89
             }
         }
@@ -63,43 +63,88 @@
     "DailyGuildRewardOpen": {
         "recognition": {
             "type": "And",
-            "param": {"all_of": [
-                    "__DailyGuildRewardGuildUnselected",
-                    "CommonMainReady"
-                ], "box_index": 0}
+            "param": {"all_of": ["__DailyGuildRewardGuildUnselected", "CommonMainReady"], "box_index": 0}
         },
         "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "max_hit": 3,
-        "next": ["DailyGuildRewardRoute"]
+        "next": ["[JumpBack]CommonWaitLoading", "DailyGuildRewardPanel", "DailyGuildRewardNoGuild"],
+        "timeout": 8000
     },
-    "__DailyGuildRewardIcon650": {
+    "__DailyGuildRewardRecommended": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [254, 136, 213, 85], "expected": ["推荐协会", "推薦協會"]}
+        }
+    },
+    "__DailyGuildRewardCreate": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [259, 1010, 201, 95], "expected": ["创建协会", "創建協會", "建立協會"]}
+        }
+    },
+    "__DailyGuildRewardSearch": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [105, 214, 440, 71], "expected": ["输入协会名称或ID搜寻", "輸入協會名稱或ID搜尋"]}
+        }
+    },
+    "__DailyGuildRewardMembershipOptions": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["__DailyGuildRewardCreate", "__DailyGuildRewardSearch"]}
+        }
+    },
+    "__DailyGuildRewardGuestPage": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["__DailyGuildRewardRecommended", "__DailyGuildRewardMembershipOptions"]}
+        }
+    },
+    "DailyGuildRewardNoGuild": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryCastleButton", "__DailyGuildRewardGuestPage"]}
+        },
+        "focus": {"Node.Action.Succeeded": "领取协会奖励：当前账号尚未加入协会，跳过领取并返回主页。"},
+        "next": ["DailyGuildRewardReturnHome", "DailyGuildRewardDone", "[JumpBack]CommonWaitLoading"]
+    },
+    "__DailyGuildRewardTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"template": "DailyGuildReward/PanelTitle720.png", "roi": [29, 971, 147, 53], "threshold": 0.86}
+        }
+    },
+    "__DailyGuildRewardCheck": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "DailyGuildReward/RewardIcon650720.png",
-                "roi": [
-                    551,
-                    1030,
-                    83,
-                    78
+                "template": [
+                    "DailyGuildReward/CheckedPotion720.png",
+                    "DailyGuildReward/CheckedTicket720.png",
+                    "DailyGuildReward/CheckedLetter720.png"
                 ],
-                "threshold": 0.88
+                "roi": [191, 1053, 43, 35],
+                "threshold": 0.78
             }
         }
     },
-    "DailyGuildRewardClaim": {
+    "__DailyGuildRewardRow": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["__DailyGuildRewardTitle", "__DailyGuildRewardGuildSelected"]}
+        }
+    },
+    "__DailyGuildRewardReady": {
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": [
-                        "__DailyGuildRewardIcon650",
-                        "__DailyGuildRewardGuildSelected"
-                    ],
+                    "required": ["__DailyGuildRewardRow"],
                     "absent": [
                         "__DailyTaskRewardsRewardPopup",
+                        "__DailyTaskRewardsRewardConfirmButton",
                         "__DailyTaskRewardsInventoryFullTarget",
                         "TkfmRecoverySessionExpiredTarget",
                         "TkfmRecoveryReturnTitleTarget",
@@ -107,52 +152,77 @@
                     ]
                 }
             }
+        }
+    },
+    "DailyGuildRewardPanel": {
+        "recognition": {"type": "And", "param": {"all_of": ["__DailyGuildRewardReady"]}},
+        "next": ["[JumpBack]CommonWaitLoading", "DailyGuildRewardClaim", "DailyGuildRewardNothing"],
+        "rate_limit": 200,
+        "timeout": 6000
+    },
+    "DailyGuildRewardClaim": {
+        "recognition": {
+            "type": "Custom",
+            "param": {"custom_recognition": "DailyGuildRewardState", "custom_recognition_param": {"mode": "claim"}}
         },
-        "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
-        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
-        "max_hit": 1,
-        "next": [
-            "DailyGuildRewardConfirm",
-            "[JumpBack]CommonWaitLoading"
-        ],
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "DailyGuildRewardInteract", "custom_action_param": {"mode": "claim"}}
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "max_hit": 5,
+        "next": ["DailyGuildRewardConfirm", "[JumpBack]CommonWaitLoading"],
         "on_error": ["DailyGuildRewardResponseUnconfirmed"],
-        "timeout": 8000,
-        "focus": {"Node.Action.Starting": "领取协会奖励：点击魔核共建 650 档奖励，等待领取物品弹窗。"}
+        "timeout": 8000
     },
     "DailyGuildRewardConfirm": {
-        "recognition": {
-            "type": "And",
-            "param": {"all_of": ["__DailyTaskRewardsRewardResponseTarget"]}
-        },
+        "recognition": {"type": "And", "param": {"all_of": ["__DailyTaskRewardsRewardResponseTarget"]}},
         "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
-        "max_hit": 1,
-        "next": [
-            "DailyGuildRewardConfirmed",
-            "[JumpBack]CommonWaitLoading"
-        ],
+        "max_hit": 5,
+        "next": ["DailyGuildRewardConfirmed", "[JumpBack]CommonWaitLoading"],
         "on_error": ["DailyGuildRewardResponseUnconfirmed"],
         "timeout": 8000
     },
     "DailyGuildRewardResponseUnconfirmed": {
         "next": ["TkfmTaskFailure"],
         "timeout": 1,
-        "focus": {"Node.Action.Starting": "领取协会奖励：未确认领取物品弹窗及其关闭结果，请检查 650 档是否可领。"}
+        "focus": {"Node.Action.Starting": "领取协会奖励：未确认领取物品弹窗或关闭结果，不重复提交。"}
     },
     "DailyGuildRewardConfirmed": {
+        "recognition": {"type": "And", "param": {"all_of": ["__DailyGuildRewardReady"]}},
+        "focus": {"Node.Action.Succeeded": "领取协会奖励：已确认领取物品弹窗关闭，重新检查各档奖励。"},
+        "next": ["[JumpBack]CommonWaitLoading", "DailyGuildRewardClaim", "DailyGuildRewardNothing"],
+        "rate_limit": 200,
+        "timeout": 6000
+    },
+    "DailyGuildRewardNothing": {
         "recognition": {
             "type": "Custom",
-            "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": ["__DailyGuildRewardGuildSelected"],
-                    "absent": [
-                        "__DailyTaskRewardsRewardPopup",
-                        "__DailyTaskRewardsRewardConfirmButton"
-                    ]
-                }
-            }
+            "param": {"custom_recognition": "DailyGuildRewardState", "custom_recognition_param": {"mode": "empty"}}
         },
-        "focus": {"Node.Action.Succeeded": "领取协会奖励：已确认领取物品弹窗关闭。"}
+        "focus": {"Node.Action.Succeeded": "领取协会奖励：当前没有可领取的亮圈，返回主页。"},
+        "next": ["DailyGuildRewardReturnHome", "DailyGuildRewardDone", "[JumpBack]CommonWaitLoading"]
+    },
+    "__DailyGuildRewardExitPage": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["__DailyGuildRewardRow", "__DailyGuildRewardGuestPage"]}
+        }
+    },
+    "DailyGuildRewardReturnHome": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryCastleButton", "__DailyGuildRewardExitPage"], "box_index": 0}
+        },
+        "action": {"type": "Custom", "param": {"custom_action": "ClickRecognitionCenter", "custom_action_param": {}}},
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "max_hit": 2,
+        "next": ["[JumpBack]CommonWaitLoading", "[JumpBack]CommonCloseMainGift", "DailyGuildRewardDone"],
+        "timeout": 10000
+    },
+    "DailyGuildRewardDone": {
+        "recognition": {"type": "And", "param": {"all_of": ["CommonMainReady"]}},
+        "focus": {"Node.Action.Succeeded": "领取协会奖励：已回到主页。"}
     }
 }
