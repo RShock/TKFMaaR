@@ -966,6 +966,8 @@ class DailyTrainingGroupFilterState(CustomRecognition):
                     return result(reason="mark_section_not_at_bottom", missing=anchor)
             if _find(context, argv.image, "UnmarkedChecked"):
                 return result(reason="unmarked_included")
+            if not _find(context, argv.image, "UnmarkedUnchecked"):
+                return result(reason="unmarked_checkbox_unknown")
 
             mode = _param(argv.custom_recognition_param).get("mode")
             target_off = off_box(group)
@@ -993,8 +995,20 @@ class DailyTrainingConfirmGroupFilter(CustomAction):
         try:
             session = _session(context)
             params = _param(argv.custom_action_param)
-            _click(context, _center(argv.box))
-            session.group_filter_active = params.get("active") is True
+            active = params.get("active") is True
+            box = argv.box
+            if active:
+                # The confirm button can stay still while the group controls change.
+                image = context.tasker.controller.post_screencap().wait().get()
+                match = None if image is None else find_match(context, image, "DailyTrainingApplyNotMax", strict=True)
+                if not match:
+                    _log(session, "提交前未能确认仅选中指定分组、排除未标记角色且进度为可调教，取消提交。")
+                    return False
+                box = match.box
+            _click(context, _center(box))
+            session.group_filter_active = active
+            if active:
+                _log(session, f"已排除未标记角色，提交第{session.group}组可调教角色筛选。")
             if params.get("empty") is True:
                 _use_priority_fallback(session, f"未找到第{session.group}组可调教角色")
             return True

@@ -453,6 +453,12 @@
                             ]
                         },
                         "DailyTrainingFindNotMax": {
+                            "next": [
+                                "[JumpBack]DailyTrainingHideUnmarked",
+                                "DailyTrainingApplyNotMax",
+                                "[JumpBack]DailyTrainingAdvanceProgress",
+                                "[JumpBack]DailyTrainingScrollToProgressBottom"
+                            ],
                             "on_error": [
                                 "DailyTrainingCancelGroupFilter"
                             ]

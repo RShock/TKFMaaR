@@ -1885,8 +1885,23 @@
                     60,
                     62
                 ],
-                "threshold": 0.996,
+                "threshold": 0.97,
                 "method": 10001
+            }
+        }
+    },
+    "__DailyTrainingUnmarkedUnchecked": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyTraining/UnmarkedUnchecked720.png",
+                "roi": [
+                    538,
+                    423,
+                    60,
+                    62
+                ],
+                "threshold": 0.85
             }
         }
     },
@@ -2029,7 +2044,10 @@
             "target": true
         },
         "post_delay": 400,
-        "max_hit": 1
+        "max_hit": 2,
+        "focus": {
+            "Node.Action.Starting": "[调教] 检测到紫色勾选框，取消「显示未被标记的角色」后复核。"
+        }
     },
     "DailyTrainingSelectGroup": {
         "recognition": {
@@ -2054,6 +2072,7 @@
         },
         "post_delay": 400,
         "next": [
+            "[JumpBack]DailyTrainingHideUnmarked",
             "DailyTrainingGroupIsolated",
             "DailyTrainingSelectGroup"
         ],
