@@ -23,6 +23,7 @@ using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Pages;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using SkiaSharp;
 
 public sealed class TkfmDailyCompletion : IMaaCustomAction
 {
@@ -90,6 +91,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<INotifyCollectionChanged, MaaProcessor> collections =
         new Dictionary<INotifyCollectionChanged, MaaProcessor>();
     private readonly Dictionary<DragItemViewModel, (long RunId, string Reason)> guildRewardSkips = new();
+    private readonly TkfmFailureIcon failureIcon = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
     private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "", IBrush? Color = null);
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, string Value, bool Failed)> accountLabels = new();
@@ -254,6 +256,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         if (args.PropertyName != nameof(DragItemViewModel.RunState) || sender is not DragItemViewModel task
             || !tasks.TryGetValue(task, out var processor) || TaskKey(task) is not { Length: > 0 } key) return;
         var state = task.RunState;
+        failureIcon.Observe(processor, task.RunId, state);
         if (key == GuildRewardTask)
         {
             // Wait for the schedule decision before replacing the last actual run.
@@ -376,6 +379,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         try
         {
             TrackTasks();
+            failureIcon.Refresh();
             if (TaskListBusy()) return;
 
             var shown = new HashSet<Grid>();
@@ -569,6 +573,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         AppDomain.CurrentDomain.SetData(GuildSkipKey, null);
         timer.Stop();
         timer.Tick -= Refresh;
+        failureIcon.Dispose();
         foreach (var collection in collections.Keys) collection.CollectionChanged -= OnCollectionChanged;
         collections.Clear();
         foreach (var task in tasks.Keys) task.PropertyChanged -= OnTaskChanged;
@@ -583,5 +588,108 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         }
         accountLabels.Clear();
         records.Clear();
+    }
+}
+
+// Observe the same task transitions as history, including when the main window is hidden.
+internal sealed class TkfmFailureIcon : IDisposable
+{
+    private readonly Dictionary<MaaProcessor, (long Id, object? Queue)> failures = new();
+    private WindowIcon? alert;
+    private Window? window;
+    private WindowIcon? windowIcon;
+    private TrayIcon? tray;
+    private WindowIcon? trayIcon;
+    private bool reported;
+
+    internal void Observe(MaaProcessor processor, long runId, TaskRunState state)
+    {
+        if (state == TaskRunState.Failed)
+            failures[processor] = (runId, processor.CancellationTokenSource);
+        else if (state == TaskRunState.Running && failures.TryGetValue(processor, out var previous))
+        {
+            var queue = processor.CancellationTokenSource;
+            if (previous.Queue != null && queue != null
+                ? !ReferenceEquals(previous.Queue, queue) : previous.Id != runId)
+                failures.Remove(processor);
+        }
+    }
+
+    internal void Refresh()
+    {
+        try
+        {
+            var processors = MaaProcessor.Processors.ToArray();
+            foreach (var processor in failures.Keys.Where(p => p.IsClosed || !processors.Contains(p)).ToArray())
+                failures.Remove(processor);
+            var paused = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.IsFailurePaused") as Func<MaaProcessor, bool>;
+            if (failures.Count == 0 && !processors.Any(p => !p.IsClosed && paused?.Invoke(p) == true))
+            {
+                Restore();
+                return;
+            }
+
+            alert ??= CreateIcon();
+            var main = Instances.TopLevel as Window;
+            var currentTray = Application.Current is { } app ? TrayIcon.GetIcons(app)?.FirstOrDefault() : null;
+            if (!ReferenceEquals(window, main) || !ReferenceEquals(tray, currentTray)) Restore();
+            if (main != null && !ReferenceEquals(main.Icon, alert))
+            {
+                window = main;
+                windowIcon = main.Icon;
+                main.SetCurrentValue(Window.IconProperty, alert);
+            }
+            if (currentTray != null && !ReferenceEquals(currentTray.Icon, alert))
+            {
+                tray = currentTray;
+                trayIcon = currentTray.Icon;
+                currentTray.SetCurrentValue(TrayIcon.IconProperty, alert);
+            }
+        }
+        catch (Exception ex) { Report(ex); }
+    }
+
+    private static WindowIcon CreateIcon()
+    {
+        using var bitmap = new SKBitmap(64, 64);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        canvas.Clear(SKColors.Transparent);
+        canvas.DrawCircle(32, 32, 31, paint);
+        paint.Color = new SKColor(220, 28, 43);
+        canvas.DrawCircle(32, 32, 29, paint);
+        paint.Color = SKColors.White;
+        canvas.DrawRoundRect(new SKRect(27, 12, 37, 38), 4, 4, paint);
+        canvas.DrawCircle(32, 47, 5, paint);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = new MemoryStream(data.ToArray());
+        using var source = new Avalonia.Media.Imaging.Bitmap(stream);
+        return new WindowIcon(source);
+    }
+
+    private void Restore()
+    {
+        if (window != null && ReferenceEquals(window.Icon, alert))
+            window.SetCurrentValue(Window.IconProperty, windowIcon);
+        if (tray != null && ReferenceEquals(tray.Icon, alert))
+            tray.SetCurrentValue(TrayIcon.IconProperty, trayIcon);
+        window = null;
+        tray = null;
+        windowIcon = trayIcon = null;
+    }
+
+    private void Report(Exception ex)
+    {
+        if (reported) return;
+        reported = true;
+        LoggerHelper.Warning("TKFMaa 更新任务故障图标失败：" + ex.Message);
+    }
+
+    public void Dispose()
+    {
+        failures.Clear();
+        try { Restore(); }
+        catch (Exception ex) { Report(ex); }
     }
 }
