@@ -13,7 +13,7 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
-from common import param_mode
+from common import param_mode, safe_json_loads
 from maa_ops import box_center, click_point, find_match
 
 
@@ -135,6 +135,16 @@ def _finished(session):
     return session.confirmed >= 2 or bool(session.stopped)
 
 
+def _settled(session, current):
+    if not session.pending or not isinstance(current, dict):
+        return False
+    before = session.pending["before"]
+    return (
+        current.get("empty_selection") is True and current.get("title") == before["title"]
+        and current.get("stock") == before["stock"] - 1
+    )
+
+
 def _locate(context, image, session, mode):
     detail = {"mode": mode, "issued": session.issued, "confirmed": session.confirmed, "reason": session.stopped}
     if mode == "needed":
@@ -147,12 +157,8 @@ def _locate(context, image, session, mode):
     if mode == "settled":
         if session.pending:
             current = _snapshot(context, image)
-            before = session.pending["before"]
             detail["snapshot"] = current
-            if (
-                current and current["empty_selection"] and current["title"] == before["title"]
-                and current["stock"] == before["stock"] - 1
-            ):
+            if _settled(session, current):
                 return PAGE_BOX, detail
         return None, detail
     if mode == "handoff":
@@ -370,18 +376,29 @@ class DailyCharacterUpgradeAction(CustomAction):
                 session.pending = None
                 print(f"[领奖前强化] {session.stopped}；已确认{session.confirmed}/2次，继续原领奖。", flush=True)
                 return True
+            if mode == "settled":
+                # This is a read-only receipt, not a click. Re-OCRing the controller's
+                # latest frame can lose a valid receipt during the level-up animation.
+                detail = getattr(argv.reco_detail.best_result, "detail", None)
+                if isinstance(detail, str):
+                    detail = safe_json_loads(detail, {})
+                if not (
+                    isinstance(detail, dict) and detail.get("mode") == mode
+                    and detail.get("issued") == session.issued and detail.get("confirmed") == session.confirmed
+                    and _settled(session, detail.get("snapshot"))
+                ):
+                    return False
+                session.confirmed += 1
+                session.pending = None
+                session.panel_cleared = True
+                print(f"[领奖前强化] 已确认第{session.confirmed}/2次：最低级药水减少1瓶，选择已清空。", flush=True)
+                return True
             image = context.tasker.controller.cached_image
             if image is None:
                 return False
             box, detail = _locate(context, image, session, mode)
             if box is None:
                 return False
-            if mode == "settled":
-                session.confirmed += 1
-                session.pending = None
-                session.panel_cleared = True
-                print(f"[领奖前强化] 已确认第{session.confirmed}/2次：最低级药水减少1瓶，选择已清空。", flush=True)
-                return True
             if mode == "handoff":
                 session.handed_off = True
                 print(f"[领奖前强化] 已回主页，确认强化{session.confirmed}/2次，开始原有奖励领取。", flush=True)
