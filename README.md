@@ -19,11 +19,11 @@ RShock 维护版本，当前源码版本 **2.7.7**，在原 TKFMaa 项目基础�
 2. 运行 `DependencySetup_依赖库安装_win.bat`
 3. 运行 `MFAAvalonia.exe`
 
-发布包包含 Python 3.12、MaaFramework 5.14.3 与 MFAAvalonia 2.16.2。启动时默认自动检查 `RShock/TKFMaaR` 的新版本，可在设置中关闭；发现更新后由用户确认下载和安装。通知中的「不再提示」会关闭自动检测和自动更新，仍可在更新设置中选择「手动更新」。
+发布包包含 Python 3.12、MaaFramework 5.14.3 与 MFAAvalonia 2.16.2。启动时默认自动检查 `RShock/TKFMaaR` 的新版本，可在设置中关闭；发现更新后确认即可下载、在原目录安装并自动重启。通知中的「不再提示」会关闭自动检测和自动更新，仍可在更新设置中选择「手动更新」。
 
 1.0 的部分版本曾错误关闭并锁定自动检查，无法通过远程发布自动解除；这些用户须手动下载并安装一次 1.1 或更新版本。安装后会恢复检查开关，之后保留用户自己的开关选择。
 
-更新继续使用原安装目录，发布包不包含 `config/`、根 `appsettings.json` 或用户自定义关卡截图；启动时会备份并自动迁移同一安装目录的旧版商城、派遣设置和自定义关卡截图。自定义关卡截图保存在 `userdata/resource/image/UserStages/`，由第二资源包直接加载。
+更新继续使用原安装目录，发布包不包含 `config/`、根 `appsettings.json` 或用户自定义关卡截图；启动时会备份并自动迁移同一安装目录的旧版商城、派遣设置和自定义关卡截图。自定义关卡截图保存在 `userdata/resource/image/UserStages/`，由第二资源包直接加载。设置快照和关卡保护见[更新与用户配置](docs/zh_cn/tasks/updates_and_userdata.md)。
 
 ## 注意事项
 

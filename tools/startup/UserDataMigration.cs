@@ -51,6 +51,44 @@ internal static class UserDataMigration
         return SHA256.HashData(a).SequenceEqual(SHA256.HashData(b));
     }
 
+    // Snapshot before the frontend can rebuild TaskItems from the current interface.
+    // Keep two distinct, parseable revisions without restoring old accounts or timers automatically.
+    private static void SnapshotSettings(string root, Action<string> report)
+    {
+        string instances = Path.Combine(root, "config", "instances");
+        CheckPath(root, instances);
+        var paths = new List<string> { Path.Combine(root, "config", "config.json"), Path.Combine(root, "appsettings.json") };
+        if (Directory.Exists(instances)) paths.AddRange(Directory.EnumerateFiles(instances, "*.json"));
+        foreach (string path in paths)
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                CheckPath(root, path);
+                string copy = Path.Combine(root, "backup", "settings", Path.GetRelativePath(root, path));
+                CheckPath(root, copy);
+                CheckPath(root, copy + ".bak");
+                byte[] bytes = File.ReadAllBytes(path);
+                using var reader = new StreamReader(new MemoryStream(bytes));
+                if (JsonNode.Parse(reader.ReadToEnd(), documentOptions: ReadOptions) is not JsonObject data
+                    || data.Count == 0 || (Path.GetDirectoryName(path) == instances
+                        && data["TaskItems"] is not JsonArray { Count: > 0 }))
+                    throw new IOException("配置为空或缺少任务列表");
+                if (File.Exists(copy) && bytes.AsSpan().SequenceEqual(File.ReadAllBytes(copy))) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                string temp = copy + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(temp, bytes);
+                    if (File.Exists(copy)) File.Replace(temp, copy, copy + ".bak");
+                    else File.Move(temp, copy);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+            catch (Exception ex) { report($"未更新配置备份 {Path.GetRelativePath(root, path)}：{ex.Message}"); }
+        }
+    }
+
     internal static void Apply(string root, Action<string> report)
     {
         if (Environment.GetCommandLineArgs().Skip(1).Any(arg => arg is "--identify" or "--help" or "-h")) return;
@@ -63,6 +101,7 @@ internal static class UserDataMigration
         string lockPath = Path.Combine(root, ".tkfm-userdata-migration.lock");
         CheckPath(root, lockPath);
         using var guard = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        SnapshotSettings(root, report);
 
         var edits = new Dictionary<string, JsonObject>();
         string definitionPath = Path.Combine(root, "interface.json");
