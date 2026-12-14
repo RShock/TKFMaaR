@@ -24,6 +24,9 @@ TAG_SLOT_ROIS = [
     (284, 538, 156, 53),
 ]
 MAX_SELECTABLE_TAGS = 3
+SR_CHANCE_TAGS = frozenset({"亚人", "削弱"})
+NINE_HOUR_ACTIONS = frozenset({"recruit_guaranteed", "recruit_sr_chance"})
+RECRUIT_ACTIONS = NINE_HOUR_ACTIONS | {"recruit_fallback"}
 READ_CONFIRM_INTERVAL = 0.8
 OVERVIEW_CONFIRM_INTERVAL = 0.5
 RECRUITMENT_SLOTS = (1, 2, 3, 4)
@@ -36,7 +39,7 @@ BATCH_MODES = frozenset(
 )
 DECISION_MODES = frozenset(
     {
-        "ready", "skip_leader", "refresh", "recruit_guaranteed", "recruit_fallback",
+        "ready", "skip_leader", "refresh", "recruit_nine_hours", "recruit_guaranteed", "recruit_fallback",
         "select_tag", "tag_selected", "selection_complete", "prepare", "submit",
     }
 )
@@ -374,7 +377,7 @@ class DailyRecruitmentRecordAttempt(CustomAction):
                 suffix = "；总次数已达标，保留剩余招募自然倒计时" if processed == maximum else ""
                 session = _SLOT_SESSIONS.get(slot, {})
                 submitted = session.get("submitted")
-                expected_actions = {"recruit_guaranteed", "recruit_fallback"} if outcome == "Recruit" else {"skip_leader"}
+                expected_actions = RECRUIT_ACTIONS if outcome == "Recruit" else {"skip_leader"}
                 if submitted and submitted["action"] in expected_actions:
                     result = _recruitment_outcome_summary(submitted)
                 else:
@@ -458,6 +461,7 @@ def _clean_text(text):
     text = text.replace("菁英", "菁英").replace("精英", "菁英")
     text = text.replace("防御者", "守护者")
     text = text.replace("輔助者", "辅助者")
+    text = text.replace("亞人", "亚人")
     return text
 
 
@@ -546,6 +550,7 @@ def _rank_combo(combo, matches):
         "max_stars": max(stars),
         "candidate_count": len(matches),
         "guaranteed_2_star": min(stars) >= 2,
+        "sr_chance_pair": frozenset(combo) == SR_CHANCE_TAGS,
     }
 
 
@@ -564,6 +569,7 @@ def _choose_combo(tags):
     ranked.sort(
         key=lambda item: (
             item["guaranteed_2_star"],
+            item["sr_chance_pair"],
             item["min_stars"],
             item["max_stars"],
             len(item["tags"]),
@@ -622,6 +628,8 @@ def _decision(context, image, slot):
         action, reason = "skip_leader", "leader_tag_present"
     elif choice["guaranteed_2_star"]:
         action, reason = "recruit_guaranteed", "guaranteed_sr_combination"
+    elif choice["sr_chance_pair"]:
+        action, reason = "recruit_sr_chance", "sr_chance_combination"
     elif refresh_count > 0 and refresh_used < refresh_limit:
         action, reason = "refresh", "no_guarantee_refresh_available"
     else:
@@ -634,10 +642,11 @@ def _decision(context, image, slot):
         decision_basis=reason,
         recruitment_kind=(
             "guaranteed_sr" if action == "recruit_guaranteed"
+            else "sr_chance" if action == "recruit_sr_chance"
             else "fallback_1h" if action == "recruit_fallback"
             else action
         ),
-        planned_hours=9 if action == "recruit_guaranteed" else 1 if action == "recruit_fallback" else None,
+        planned_hours=9 if action in NINE_HOUR_ACTIONS else 1 if action == "recruit_fallback" else None,
         choice=choice,
         ranked=ranked[:8],
         refresh_used=refresh_used,
@@ -883,7 +892,8 @@ _DECISION_REASONS = {
     "no_known_combination": "当前角色池无法解释词条组合，暂停动作",
     "leader_tag_present": "出现领袖词条，保留该栏位并跳过",
     "guaranteed_sr_combination": "当前角色池中该组合最低为2星（SR），采用9小时保底招募",
-    "no_guarantee_refresh_available": "当前组合不保底SR，且刷新余量与本栏额度均充足，先刷新",
+    "sr_chance_combination": "仅选亚人和削弱，采用9小时招募尝试SR，不保证SR",
+    "no_guarantee_refresh_available": "没有符合9小时条件的组合，且刷新余量与本栏额度均充足，先刷新",
     "refreshes_exhausted": "剩余刷新次数为0，采用默认1小时招募且不选择词条",
     "refresh_action_limit_reached": "本栏刷新动作额度已用尽，采用默认1小时招募且不选择词条",
     "awaiting_second_complete_read": "等待第二次完整一致的词条读取",
@@ -938,6 +948,10 @@ def _tag_list(tags):
     return "、".join(f"【{tag}】" for tag in tags) or "无"
 
 
+def _nine_hour_expectation(choice):
+    return "按当前角色池预计至少SR" if choice["guaranteed_2_star"] else "尝试SR，不保证SR"
+
+
 def _recruitment_plan_summary(decision):
     prefix = f"第{decision['slot']}栏：检测到{_tag_list(decision['visible_tags'])}。"
     action = decision["action"]
@@ -945,11 +959,11 @@ def _recruitment_plan_summary(decision):
         return prefix + "发现【领袖】，保留这些词条，跳过本栏，不开始征才。"
     if action == "refresh":
         return prefix + f"没有SR保底组合，暂不选词条，准备刷新；今日还可刷新{decision['refresh_count']}次。"
-    if action == "recruit_guaranteed":
+    if action in NINE_HOUR_ACTIONS:
         choice = decision["choice"]
         return (
             prefix + f"准备选择{_tag_list(choice['tags'])}，进行9小时征才；"
-            + f"按当前角色池预计至少SR，可能招到：{'、'.join(choice['matches'])}。"
+            + f"{_nine_hour_expectation(choice)}，可能招到：{'、'.join(choice['matches'])}。"
         )
     reason = "今日刷新次数已用完" if decision["decision_basis"] == "refreshes_exhausted" else "本栏已达到刷新上限"
     return prefix + f"没有SR保底组合，{reason}；不选择任何词条，准备进行默认1小时征才。"
@@ -963,7 +977,7 @@ def _recruitment_outcome_summary(decision):
         return prefix + "未选任何词条，已确认开始默认1小时征才，不保证SR，尚未确认获得的角色"
     return (
         prefix + f"实际选中{_tag_list(decision['selected_tags'])}，已确认开始9小时征才；"
-        + "按当前角色池预计至少SR，尚未确认获得的角色"
+        + f"{_nine_hour_expectation(decision['choice'])}，尚未确认获得的角色"
     )
 
 
@@ -980,7 +994,7 @@ def _report_recruitment_decision(session, decision, mode, allowed):
         selected = _tag_list(decision.get("selected_tags", []))
         message = (
             f"第{decision['slot']}栏：已确认选中{selected}，正在提交9小时征才；等待确认是否开始。"
-            if decision["action"] == "recruit_guaranteed"
+            if decision["action"] in NINE_HOUR_ACTIONS
             else f"第{decision['slot']}栏：不选择词条，正在提交默认1小时征才；等待确认是否开始。"
         )
     elif mode == "skip_leader":
@@ -1006,7 +1020,8 @@ def _decision_result(box, decision, mode):
     requested = decision.get("requested_tag")
     action = {
         "wait": "等待识别", "skip_leader": "保留领袖词条并跳过本栏", "refresh": "刷新词条",
-        "recruit_guaranteed": "9小时SR以上保底征才", "recruit_fallback": "默认1小时征才（不选词条）",
+        "recruit_guaranteed": "9小时SR以上保底征才", "recruit_sr_chance": "9小时尝试SR（不保底）",
+        "recruit_fallback": "默认1小时征才（不选词条）",
     }.get(decision["action"], decision["action"])
     selected = decision.get("selected_tags", "本步骤未检查选中状态")
     decision["decision_log"] = (
@@ -1063,7 +1078,7 @@ class DailyRecruitDecision(CustomRecognition):
             allowed, reason = _selection_approval(session, decision)
             if not allowed:
                 decision.update(action="wait", reason=reason)
-            elif mode == decision["action"]:
+            elif mode == decision["action"] or (mode == "recruit_nine_hours" and decision["action"] in NINE_HOUR_ACTIONS):
                 box = (95, 440, 530, 165)
                 if mode == "refresh":
                     session["pending_refresh"] = {
@@ -1071,7 +1086,7 @@ class DailyRecruitDecision(CustomRecognition):
                         "refresh_count": decision["refresh_count"],
                     }
                     session.update(approved=None, resume_approved=None, resume_candidate=None, candidate=None)
-            elif mode == "prepare" and decision["action"] in {"recruit_guaranteed", "recruit_fallback"}:
+            elif mode == "prepare" and decision["action"] in RECRUIT_ACTIONS:
                 box = (95, 440, 530, 165)
             elif mode == "submit" and decision["action"] == "recruit_fallback":
                 # The game defaults to one hour; fallback must not select tags or wait for a time template.
@@ -1079,7 +1094,7 @@ class DailyRecruitDecision(CustomRecognition):
                 box = (390, 1000, 220, 90)
             elif (
                 mode in {"select_tag", "tag_selected", "selection_complete", "submit"}
-                and decision["action"] == "recruit_guaranteed"
+                and decision["action"] in NINE_HOUR_ACTIONS
             ):
                 selected = _selected_tags(context, argv.image, decision)
                 expected = decision["choice"]["tags"]

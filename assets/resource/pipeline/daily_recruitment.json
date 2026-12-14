@@ -700,7 +700,7 @@
             "param": {
                 "custom_recognition": "DailyRecruitDecision",
                 "custom_recognition_param": {
-                    "mode": "recruit_guaranteed",
+                    "mode": "recruit_nine_hours",
                     "slot": 1
                 }
             }
@@ -1061,7 +1061,7 @@
             "param": {
                 "custom_recognition": "DailyRecruitDecision",
                 "custom_recognition_param": {
-                    "mode": "recruit_guaranteed",
+                    "mode": "recruit_nine_hours",
                     "slot": 2
                 }
             }
@@ -1422,7 +1422,7 @@
             "param": {
                 "custom_recognition": "DailyRecruitDecision",
                 "custom_recognition_param": {
-                    "mode": "recruit_guaranteed",
+                    "mode": "recruit_nine_hours",
                     "slot": 3
                 }
             }
@@ -1783,7 +1783,7 @@
             "param": {
                 "custom_recognition": "DailyRecruitDecision",
                 "custom_recognition_param": {
-                    "mode": "recruit_guaranteed",
+                    "mode": "recruit_nine_hours",
                     "slot": 4
                 }
             }
