@@ -3,6 +3,20 @@
         "action": {
             "type": "Custom",
             "param": {
+                "custom_action": "TkfmCustomStage",
+                "custom_action_param": {
+                    "mode": "confirm_selection"
+                }
+            }
+        },
+        "next": [
+            "DailyStaminaVerifySelection"
+        ]
+    },
+    "DailyStaminaVerifySelection": {
+        "action": {
+            "type": "Custom",
+            "param": {
                 "custom_action": "DailyStaminaCheckSelectedCase"
             }
         },
@@ -12,7 +26,8 @@
     },
     "DailyStaminaExpectedCase": {
         "attach": {
-            "case_name": ""
+            "case_name": "",
+            "profile_id": ""
         }
     },
     "DailyStaminaAppliedCase": {

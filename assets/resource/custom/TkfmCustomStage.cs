@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -89,6 +90,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         {
             if (context.IsCancellationRequested) return false;
             var parameters = JObject.Parse(string.IsNullOrWhiteSpace(args.ActionParam) ? "{}" : args.ActionParam);
+            if ((string)parameters["mode"] == "confirm_selection")
+                return CustomStageUI.ConfirmSelection(context, processor);
             if ((string)parameters["mode"] == "random_search") return RunRandomSearchBatch(context, processor);
             if ((string)parameters["mode"] == "direct") return RunDirectBattle(context, processor);
             if ((string)parameters["mode"] == "score")
@@ -102,13 +105,15 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             var node = JObject.Parse(raw);
             string mergedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
             string requested = ((string)node["attach"]?["profile_name"] ?? "").Trim();
-            var activeItem = (AppDomain.CurrentDomain.GetData("TKFMaa.ActiveStaminaItem")
-                as Func<MaaProcessor, DragItemViewModel?>)?.Invoke(processor);
-            string selectedId = activeItem == null ? "" : CustomStageUI.SelectedId(activeItem);
-            string requestedId = selectedId.Length > 0 ? selectedId : mergedId;
-            if (selectedId.Length > 0 && mergedId.Length > 0 && selectedId != mergedId)
-                processor.AddLog($"[自定义关卡] 任务选择ID={selectedId} 与 Pipeline 合并ID={mergedId} 不一致，按当前任务选择继续。",
-                    "Orange");
+            string requestedId = mergedId;
+            if (context.GetNodeData("DailyStaminaExpectedCase", out var selectionRaw))
+            {
+                var expectedStage = JObject.Parse(selectionRaw)["attach"];
+                if (!string.IsNullOrEmpty((string)expectedStage?["case_name"])
+                    && ((string)expectedStage["case_name"] != CustomStageUI.CaseName || requestedId.Length == 0
+                        || (string)expectedStage["profile_id"] != requestedId))
+                    throw new InvalidOperationException("关卡配置已变化，请重新选择体力消耗关卡");
+            }
             if (requestedId.Length == 0 && requested.Length == 0)
                 throw new InvalidOperationException("当前消耗体力步骤没有指定自定义关卡，请重新选择");
             var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
@@ -770,15 +775,111 @@ internal sealed class CustomStageUI : IDisposable
     }
 
     private static MaaInterface.MaaInterfaceSelectOption StageOption(DragItemViewModel task) =>
-        task.InterfaceItem?.Option?.FirstOrDefault(o => o.Name == "体力消耗关卡");
+        task?.InterfaceItem?.Option?.FirstOrDefault(o => o.Name == "体力消耗关卡");
 
     private const string ProfileDataKey = "custom_stage_profile_id";
     private const string StaminaCaseDataKey = "stamina_case_name";
     private const string StaminaSelectionNode = "DailyStaminaExpectedCase";
+    private const string RowKey = "stamina_row_id";
     private const string ProfileOptionName = "自定义关卡编号";
     private const string ProfileInputKey = "profile_id";
     private const string ProfileInputLabel = "自定义关卡编号（自动）";
     private const string UnresolvedStaminaCase = "__TKFM_STAMINA_RESELECT__";
+
+    private static string Field(MaaInterface.MaaInterfaceSelectOption option, string key) =>
+        option?.Data != null && option.Data.TryGetValue(key, out var value) ? (value ?? "").Trim() : "";
+
+    // The frontend replaces task-level overrides when reloading interface.json. Keep the
+    // confirmation outside TaskItems and never derive it from the default case index.
+    private static string BackupPath(MaaProcessor processor, string rowId)
+    {
+        if (string.IsNullOrWhiteSpace(processor.InstanceId) || !Guid.TryParseExact(rowId, "N", out _))
+            throw new InvalidOperationException("缺少关卡选择记录");
+        return Path.Combine(AppContext.BaseDirectory, "userdata", "stamina",
+            Convert.ToHexString(Encoding.UTF8.GetBytes(processor.InstanceId)), rowId + ".json");
+    }
+
+    private static JObject SelectionRecord(MaaProcessor processor, string caseName, string profileId)
+    {
+        var record = new JObject { ["version"] = 1, ["case_name"] = caseName, ["profile_id"] = profileId ?? "" };
+        if (caseName == CaseName)
+        {
+            var profiles = TkfmCustomStage.ReadConfig(processor)["profiles"] as JArray;
+            var matches = profiles?.OfType<JObject>().Where(p => (string)p["id"] == profileId).ToArray();
+            if (string.IsNullOrWhiteSpace(profileId) || matches == null || matches.Length != 1)
+                throw new InvalidOperationException("自定义关卡已丢失或编号重复");
+            // Renames are harmless. Changed cost or image paths can redirect a battle.
+            foreach (var key in new[] { "cost", "entry", "intermediate", "stage", "page" })
+                record[key] = matches[0][key]?.DeepClone();
+        }
+        else if (!string.IsNullOrEmpty(profileId) || string.IsNullOrEmpty(caseName) || caseName == UnresolvedStaminaCase)
+            throw new InvalidOperationException("关卡选择缺失或冲突");
+        return record;
+    }
+
+    private static void SaveSelection(MaaProcessor processor, MaaInterface.MaaInterfaceSelectOption option,
+        string caseName, string profileId)
+    {
+        var record = SelectionRecord(processor, caseName, profileId);
+        string id = Field(option, RowKey);
+        if (!Guid.TryParseExact(id, "N", out _) || processor.ViewModel.TaskItemViewModels.Any(t =>
+            StageOption(t) is { } other && !ReferenceEquals(option, other) && Field(other, RowKey) == id))
+            id = Guid.NewGuid().ToString("N");
+        string path = BackupPath(processor, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(record.ToString(Formatting.Indented));
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(true);
+            }
+            if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+        option.Data ??= new Dictionary<string, string>();
+        option.Data[RowKey] = id;
+        UiSelections.Remove(option);
+    }
+
+    private static JObject ReadSelection(MaaProcessor processor, MaaInterface.MaaInterfaceSelectOption option)
+    {
+        string path = BackupPath(processor, Field(option, RowKey));
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return JObject.Parse(reader.ReadToEnd());
+    }
+
+    internal static bool ConfirmSelection(IMaaContext context, MaaProcessor processor)
+    {
+        try
+        {
+            var task = (AppDomain.CurrentDomain.GetData("TKFMaa.ActiveStaminaItem")
+                as Func<MaaProcessor, DragItemViewModel?>)?.Invoke(processor);
+            var option = StageOption(task);
+            string name = Field(option, StaminaCaseDataKey), id = Field(option, ProfileDataKey);
+            var saved = ReadSelection(processor, option);
+            if (!JToken.DeepEquals(saved, SelectionRecord(processor, name, id))
+                || !context.GetNodeData("DailyStaminaAppliedCase", out var applied)
+                || (string)JObject.Parse(applied)["attach"]?["case_name"] != name
+                || (name == CaseName && (!context.GetNodeData("CustomStageConfig", out var config)
+                    || (string)JObject.Parse(config)["attach"]?["profile_id"] != id)))
+                throw new InvalidOperationException("任务、关卡备份与本轮实际加载的关卡不一致");
+            var expected = new JObject { ["case_name"] = name, ["profile_id"] = id };
+            return context.OverridePipeline(new JObject
+            {
+                [StaminaSelectionNode] = new JObject { ["attach"] = expected }
+            }.ToString(Formatting.None));
+        }
+        catch (Exception ex)
+        {
+            processor.AddLog("[消耗体力] " + ex.Message + "。已停止，请在“体力消耗关卡”中重新选择。", "OrangeRed");
+            return false;
+        }
+    }
 
     internal static string SelectedId(DragItemViewModel task)
     {
@@ -844,12 +945,18 @@ internal sealed class CustomStageUI : IDisposable
             || !MaaProcessor.Interface.Option.TryGetValue("体力消耗关卡", out var definition)) return;
         int index = definition.Cases?.FindIndex(c => c.Name == choice.StaminaCase) ?? -1;
         if (index < 0) return;
-        SetStaminaChoice(task, option, choice.StaminaCase, index);
+        try { SaveSelection(processor, option, choice.StaminaCase, choice.ProfileId); }
+        catch (Exception ex)
+        {
+            SetStaminaChoice(option, UnresolvedStaminaCase, -1);
+            Persist(processor);
+            processor.AddLog("[消耗体力] 关卡选择无法保存，已禁止执行，请重新选择。" + ex.Message, "OrangeRed");
+            return;
+        }
+        SetStaminaChoice(option, choice.StaminaCase, index);
         if (string.IsNullOrEmpty(choice.ProfileId)) option.Data.Remove(ProfileDataKey);
         else option.Data[ProfileDataKey] = choice.ProfileId;
         SetProfileSubOption(option, choice.ProfileId);
-        // The task option Data is authoritative. The child input remains the Pipeline transport,
-        // but runtime first re-reads this active task row so a rebuilt stale child cannot win.
         RemoveTaskProfileOverride(task);
         Persist(processor);
         processor.AddLog($"[自定义关卡] 已选择“{choice.Label}”，ID={choice.ProfileId}。", changeColor: false);
@@ -885,88 +992,83 @@ internal sealed class CustomStageUI : IDisposable
         if (changed) Persist(processor);
     }
 
-    private static bool SetStaminaChoice(DragItemViewModel task, MaaInterface.MaaInterfaceSelectOption option,
-        string caseName, int index)
+    private static bool SetStaminaChoice(MaaInterface.MaaInterfaceSelectOption option, string name, int index)
     {
         option.Data ??= new Dictionary<string, string>();
-        task.InterfaceItem.PipelineOverride ??= new Dictionary<string, JToken>();
-        bool changed = option.Index != index || !option.Data.TryGetValue(StaminaCaseDataKey, out var saved)
-            || saved != caseName;
+        bool changed = option.Index != index || Field(option, StaminaCaseDataKey) != name;
         option.Index = index;
-        option.Data[StaminaCaseDataKey] = caseName;
-
-        // The native frontend merges the Case by index. Carry the saved name independently.
-        if (!task.InterfaceItem.PipelineOverride.TryGetValue(StaminaSelectionNode, out var expected)
-            || (string)expected["attach"]?["case_name"] != caseName)
-        {
-            task.InterfaceItem.PipelineOverride[StaminaSelectionNode] = new JObject
-            {
-                ["attach"] = new JObject { ["case_name"] = caseName }
-            };
-            changed = true;
-        }
+        option.Data[StaminaCaseDataKey] = name;
         return changed;
     }
 
+    // The UI timer runs every 400 ms. Cache only the UI copy. Every actual run reads the file again.
+    private static readonly ConditionalWeakTable<MaaInterface.MaaInterfaceSelectOption, JObject> UiSelections = new();
+
     private static void NormalizeStaminaChoices(MaaProcessor processor, MaaInterface.MaaInterfaceOption definition)
     {
-        var cases = definition.Cases;
         bool changed = false;
         foreach (var task in processor.ViewModel.TaskItemViewModels.Where(t => t.InterfaceItem?.Entry == "DailyStaminaStart"))
         {
             var option = StageOption(task);
-            if (option == null) continue;
-            string profileId = SelectedId(task);
-            if (option.Data == null || !option.Data.TryGetValue(StaminaCaseDataKey, out var caseName)
-                || string.IsNullOrWhiteSpace(caseName))
+            if (option == null)
             {
-                // Migrate older rows once. The saved Case name survives later index changes.
-                int existingIndex = option.Index ?? cases.FindIndex(c => c.Name == definition.DefaultCase);
-                const int legacyChristmasIndex = 1;
-                caseName = existingIndex == legacyChristmasIndex ? TkfmCustomStage.ChristmasProfileName
-                    : cases.ElementAtOrDefault(existingIndex)?.Name ?? UnresolvedStaminaCase;
-                if (caseName == UnresolvedStaminaCase && profileId.Length > 0) caseName = CaseName;
-            }
-            bool legacyChristmas = caseName == TkfmCustomStage.ChristmasProfileName;
-            if (legacyChristmas)
-            {
-                caseName = CaseName;
-                if (profileId.Length == 0) profileId = TkfmCustomStage.ChristmasProfileId;
-                option.Data ??= new Dictionary<string, string>();
-                option.Data[ProfileDataKey] = profileId;
+                task.InterfaceItem.Option ??= new List<MaaInterface.MaaInterfaceSelectOption>();
+                option = new MaaInterface.MaaInterfaceSelectOption { Name = "体力消耗关卡" };
+                task.InterfaceItem.Option.Insert(0, option);
                 changed = true;
             }
-            int index = cases.FindIndex(c => c.Name == caseName);
-            changed |= SetStaminaChoice(task, option, caseName, index);
-            if (caseName == CaseName)
+            changed |= task.InterfaceItem.PipelineOverride?.Remove(StaminaSelectionNode) == true;
+            string name = Field(option, StaminaCaseDataKey);
+            if (name == UnresolvedStaminaCase) continue;
+            string id = SelectedId(task);
+            try
             {
-                string childId = ProfileChildId(task);
-                if (profileId.Length > 0)
+                if (Field(option, RowKey).Length == 0)
                 {
-                    option.Data ??= new Dictionary<string, string>();
-                    if (!option.Data.TryGetValue(ProfileDataKey, out var savedId) || savedId != profileId)
+                    // A newly added task gets a distinct preset case. Never reinterpret old index 0 or 1.
+                    if (name.Length == 0 && id.Length == 0 && option.Data is not { Count: > 0 }
+                        && definition.DefaultCase == TkfmCustomStage.ChristmasProfileName
+                        && option.Index is int initial && initial >= 0
+                        && definition.Cases.ElementAtOrDefault(initial)?.Name == definition.DefaultCase)
                     {
-                        option.Data[ProfileDataKey] = profileId;
-                        changed = true;
+                        var preset = SelectionRecord(processor, CaseName, TkfmCustomStage.ChristmasProfileId);
+                        if ((int?)preset["cost"] != 45 || string.IsNullOrWhiteSpace((string)preset["stage"]))
+                            throw new InvalidOperationException("预置活动关卡已更改，无法确认是 45 体关卡");
+                        name = TkfmCustomStage.ChristmasProfileName;
                     }
-                    if (childId.Length > 0 && childId != profileId)
+                    // Old versions stamped the default daily case even when the real choice was lost.
+                    // Only a named legacy preset or an explicit custom profile can migrate safely.
+                    if (name == TkfmCustomStage.ChristmasProfileName && (id.Length == 0 || id == TkfmCustomStage.ChristmasProfileId))
                     {
-                        processor.AddLog($"[自定义关卡] 已忽略过期的子选项 ID={childId}，恢复为任务选择 ID={profileId}。",
-                            "Orange");
-                        changed = true;
+                        name = CaseName;
+                        id = TkfmCustomStage.ChristmasProfileId;
                     }
+                    if (name.Length == 0 && id.Length > 0) name = CaseName;
+                    if (name != CaseName || id.Length == 0 || (ProfileChildId(task).Length > 0 && ProfileChildId(task) != id))
+                        throw new InvalidOperationException("原关卡选择无法确认");
+                    SaveSelection(processor, option, name, id);
+                    changed = true;
                 }
-                else if (option.Data.Remove(ProfileDataKey)) changed = true;
-                changed |= SetProfileSubOption(option, profileId);
+                var saved = UiSelections.GetValue(option, key => ReadSelection(processor, key));
+                if (name.Length == 0) name = (string)saved["case_name"];
+                if (id.Length == 0) id = (string)saved["profile_id"] ?? "";
+                int index = definition.Cases.FindIndex(c => c.Name == name);
+                if (index < 0 || !JToken.DeepEquals(saved, SelectionRecord(processor, name, id)))
+                    throw new InvalidOperationException("关卡配置与独立备份不一致");
+                changed |= SetStaminaChoice(option, name, index);
+                if (id.Length > 0 && Field(option, ProfileDataKey) != id)
+                {
+                    option.Data[ProfileDataKey] = id;
+                    changed = true;
+                }
+                changed |= SetProfileSubOption(option, id);
+                changed |= RemoveTaskProfileOverride(task);
             }
-            else
+            catch (Exception ex)
             {
-                if (option.Data.Remove(ProfileDataKey)) changed = true;
-                changed |= SetProfileSubOption(option, "");
+                changed |= SetStaminaChoice(option, UnresolvedStaminaCase, -1);
+                processor.AddLog("[消耗体力] " + ex.Message + "。请重新选择体力消耗关卡，确认前不会执行。", "OrangeRed");
             }
-            // Older versions stored the ID only in task-level overrides, which can be
-            // rebuilt away by the frontend. Keep a single stable source in the Case child option.
-            changed |= RemoveTaskProfileOverride(task);
         }
         if (changed) Persist(processor);
     }
@@ -1122,11 +1224,11 @@ internal sealed class CustomStageUI : IDisposable
         var option = StageOption(row.Task);
         if (option == null) return;
         string id = SelectedId(row.Task);
-        string caseName = option.Data != null && option.Data.TryGetValue(StaminaCaseDataKey, out var saved)
-            ? saved : definition.Cases.ElementAtOrDefault(option.Index ?? 0)?.Name;
+        string caseName = Field(option, StaminaCaseDataKey);
         string signature = config.ToString(Formatting.None) + "|" + caseName + "|" + id;
         if (row.Signature == signature) return;
-        var choices = definition.Cases.Where(item => item.Name != CaseName).Select(item => new CustomStageChoice
+        var choices = definition.Cases.Where(item => item.Name != CaseName && item.Name != TkfmCustomStage.ChristmasProfileName)
+            .Select(item => new CustomStageChoice
         {
             Label = string.IsNullOrEmpty(item.DisplayName) ? item.Name : item.DisplayName, StaminaCase = item.Name
         }).ToList();
@@ -1150,7 +1252,7 @@ internal sealed class CustomStageUI : IDisposable
             selected = choices.FirstOrDefault(c => c.StaminaCase == caseName);
             if (selected == null)
             {
-                selected = new CustomStageChoice { Label = "原关卡已不可用，请重新选择" };
+                selected = new CustomStageChoice { Label = "关卡未确认，请重新选择" };
                 choices.Add(selected);
             }
         }

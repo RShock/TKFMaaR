@@ -1,4 +1,5 @@
 version: 1
+default_case: "圣诞45体"
 
 defaults:
   activity_section:
@@ -38,8 +39,12 @@ activities:
         expected: ["调教"]
         roi: [350, 120, 300, 1120]
     stage:
-      expected: ['开发\s*(IV|Ⅳ)\s*$']
-      roi: [160, 145, 320, 800]
+      recognition:
+        type: TemplateMatch
+        param:
+          template: "DailyStamina/TrainingIV720.png"
+          roi: [240, 545, 210, 90]
+          threshold: 0.88
       any_selectable:
         expected: ["Lv"]
         roi: [80, 110, 100, 600]
@@ -47,6 +52,11 @@ activities:
       cost: 15
     extra_overrides:
       DailyStaminaOpenTargetStage:
+        recognition:
+          type: And
+          param:
+            all_of: ["DailyStaminaPresetStageListTarget", "DailyStaminaPresetStageListAnySelectable"]
+            box_index: 0
         action:
           param:
             target_offset: [0, 0, 0, 0]

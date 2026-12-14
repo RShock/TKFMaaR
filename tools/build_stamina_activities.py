@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 OPTION_NAME = "体力消耗关卡"
+CHRISTMAS_PRESET = "圣诞45体"
 REGULAR_AUTO_CLEAR_MODE = "regular_auto_clear"
 REGULAR_AUTO_CLEAR_SENTINEL = "__REGULAR_ACTIVITY_CLEAR__"
 
@@ -263,8 +264,9 @@ def validate_config(config):
 
         if not resolved.get("activity_name", {}).get("expected"):
             raise ValueError(f"{name}: activity_name.expected is required")
-        if not resolved.get("stage", {}).get("expected"):
-            raise ValueError(f"{name}: stage.expected is required")
+        stage = resolved.get("stage", {})
+        if not stage.get("recognition") and not stage.get("expected"):
+            raise ValueError(f"{name}: stage.recognition or stage.expected is required")
         if resolved.get("stamina", {}).get("cost", 0) <= 0:
             raise ValueError(f"{name}: stamina.cost must be greater than 0")
         if resolved.get("stamina", {}).get("reserve", 0) < 0:
@@ -524,6 +526,10 @@ def build_cases(config):
             },
         }
     )
+    # Keep old indices stable. The extension resolves this initial selection to
+    # the instance's preset and records it before any stamina task can run.
+    if config.get("default_case") == CHRISTMAS_PRESET:
+        cases.append({"name": CHRISTMAS_PRESET})
     return cases
 
 
@@ -558,6 +564,9 @@ def main():
     config = load_source(source_path)
     validate_against_schema(config, Path(args.schema))
     cases = build_cases(config)
+    default_case = config.get("default_case", cases[0]["name"])
+    if sum(case["name"] == default_case for case in cases) != 1:
+        raise ValueError(f"Unknown or duplicate stamina default_case: {default_case}")
 
     if args.print_case:
         print_case(cases, args.print_case)
@@ -571,8 +580,7 @@ def main():
 
     if args.check:
         current = option.get("cases", [])
-        expected_default_case = cases[0]["name"] if cases else None
-        if current != cases or option.get("default_case") != expected_default_case:
+        if current != cases or option.get("default_case") != default_case:
             print(f"{interface_path} is not in sync with {source_path}", file=sys.stderr)
             print("Run: python tools/build_stamina_activities.py", file=sys.stderr)
             sys.exit(1)
@@ -580,8 +588,7 @@ def main():
         return
 
     option["cases"] = cases
-    if cases:
-        option["default_case"] = cases[0]["name"]
+    option["default_case"] = default_case
     write_interface(interface_path, interface)
     print(f"Updated {interface_path} from {source_path}")
 

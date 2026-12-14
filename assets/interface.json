@@ -542,7 +542,7 @@
         },
         "体力消耗关卡": {
             "type": "select",
-            "default_case": "日常调教本",
+            "default_case": "圣诞45体",
             "cases": [
                 {
                     "name": "日常调教本",
@@ -597,17 +597,16 @@
                         },
                         "DailyStaminaPresetStageListTarget": {
                             "recognition": {
-                                "type": "OCR",
+                                "type": "TemplateMatch",
                                 "param": {
-                                    "expected": [
-                                        "开发\\s*(IV|Ⅳ)\\s*$"
-                                    ],
+                                    "template": "DailyStamina/TrainingIV720.png",
                                     "roi": [
-                                        160,
-                                        145,
-                                        320,
-                                        800
-                                    ]
+                                        240,
+                                        545,
+                                        210,
+                                        90
+                                    ],
+                                    "threshold": 0.88
                                 }
                             }
                         },
@@ -694,6 +693,16 @@
                             }
                         },
                         "DailyStaminaOpenTargetStage": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "DailyStaminaPresetStageListTarget",
+                                        "DailyStaminaPresetStageListAnySelectable"
+                                    ],
+                                    "box_index": 0
+                                }
+                            },
                             "action": {
                                 "param": {
                                     "target_offset": [
@@ -794,6 +803,9 @@
                             }
                         }
                     }
+                },
+                {
+                    "name": "圣诞45体"
                 }
             ]
         },
