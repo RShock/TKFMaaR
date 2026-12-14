@@ -220,6 +220,15 @@ def _event_tier_three(tab, value):
     return tab == "event" and value in TIER_VALUES[3]
 
 
+def _stock_summary(item):
+    ocr = item["stock_ocr"]
+    readings = [
+        [text for text, _ in result] if isinstance(result, list) else result
+        for result in ocr["两档补读"].values()
+    ]
+    return f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，整栏{ocr['解析候选']}，补读{readings}）"
+
+
 def _resolve_stock(context, image, x, shift, item, tab):
     diagnostics = item["stock_ocr"]
     counts = diagnostics["解析候选"]
@@ -297,7 +306,11 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
             or (data["value"] is not None and data["value"] >= 2000)
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
-        if not data["forbidden"] and data["value"] is not None:
+        # A pending batch can only be reconciled against its original slot. Do not
+        # spend the response window re-reading unrelated stock on every frame.
+        if session.pending and (tab != session.pending["tab"] or index != session.pending["index"]):
+            data["count"] = None
+        elif not data["forbidden"] and data["value"] is not None:
             data["count"] = _resolve_stock(context, image, x, shift, data, tab)
         items.append(data)
     return {
@@ -563,26 +576,6 @@ def _step(context, image, session):
         if not item["forbidden"] and (session.mode != "fallback" or (tab == "common" and item["index"] == 0))
     ]
     tier_values = TIER_VALUES.get(session.item_tier)
-    if tier_values is not None and tab == preferred:
-        uncertain = [
-            item for item in items
-            if (item["value"] in tier_values and item["count"] is None)
-            or (item["value"] is None and item["count"] != 0
-                and (item["count"] is not None or item["percent"] is not None))
-        ]
-        if uncertain:
-            session.item_read_failures += 1
-            if session.item_read_failures >= 6:
-                session.stop = f"无法确认{session.item_tier}级道具的分数或库存，停止调教"
-                tab_label = "通用" if tab == "common" else "活动"
-                slots = "、".join(
-                    f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，"
-                    f"库存{item['count'] if item['count'] is not None else '未知'}）"
-                    for item in uncertain
-                )
-                _log(session, f"{session.stop}。{tab_label}栏{slots}")
-            return
-        session.item_read_failures = 0
     stocked = [
         item for item in items
         if item["value"] and item["count"] is not None and item["count"] > 0
@@ -607,6 +600,27 @@ def _step(context, image, session):
         # A single finishing item may fit exactly within the rounded display's uncertainty.
         finish_limit = min(max_remaining, remaining + FINISH_OVERFLOW_LIMIT)
         eligible = [item for item in stocked if remaining < item["value"] <= finish_limit]
+    if tier_values is not None:
+        uncertain = [
+            item for item in items
+            if (item["value"] in tier_values and item["count"] is None)
+            or (item["value"] is None and item["count"] != 0
+                and (item["count"] is not None or item["percent"] is not None))
+        ]
+        # An unreadable event stock is neither zero nor usable. It must not block
+        # a verified peer, authorize a tier change, or mask an unknown score.
+        if uncertain:
+            tab_label = "通用" if tab == "common" else "活动"
+            slots = "、".join(_stock_summary(item) for item in uncertain)
+            if eligible and all(_event_tier_three(tab, item["value"]) for item in uncertain):
+                _log(session, f"跳过库存不明的{tab_label}栏{slots}，仅使用同栏库存已确认的三级道具。")
+            else:
+                session.item_read_failures += 1
+                if session.item_read_failures >= 6:
+                    session.stop = f"无法确认{session.item_tier}级道具的分数或库存，停止调教"
+                    _log(session, f"{session.stop}。{tab_label}栏{slots}")
+                return
+        session.item_read_failures = 0
     if not eligible:
         session.empty_tabs.add(tab)
         if session.item_tier == 3 and stocked:
