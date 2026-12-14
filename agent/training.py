@@ -31,6 +31,8 @@ ENERGY_RESERVE = 1
 FINISH_OVERFLOW_LIMIT = 3
 INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
+PARTIAL_RECHECK_SECONDS = 6.0
+MAX_RESPONSE_SECONDS = 12.0
 RETRYABLE_READ_STOP = "连续六次无法明确读取调教数字，停止消耗"
 ROOM_FINISH_WAIT = 4.5
 STORY_FOLLOWUP_WAIT = 2.0
@@ -277,6 +279,10 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
         values, percents, counts = [], [], []
         stock_ocr = {"整栏文字与位置": [], "解析候选": counts, "两档补读": {}}
         data["stock_ocr"] = stock_ocr
+        # During settlement only the original slot can verify the pending input.
+        if session.pending and (tab != session.pending["tab"] or index != session.pending["index"]):
+            items.append(data)
+            continue
         for text, box in rows:
             cx, cy = _center(box)
             if abs(cx - x) > 54:
@@ -306,11 +312,7 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
             or (data["value"] is not None and data["value"] >= 2000)
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
-        # A pending batch can only be reconciled against its original slot. Do not
-        # spend the response window re-reading unrelated stock on every frame.
-        if session.pending and (tab != session.pending["tab"] or index != session.pending["index"]):
-            data["count"] = None
-        elif not data["forbidden"] and data["value"] is not None:
+        if not data["forbidden"] and data["value"] is not None:
             data["count"] = _resolve_stock(context, image, x, shift, data, tab)
         items.append(data)
     return {
@@ -370,6 +372,15 @@ def _remaining_text(progress, bounds, planned=0):
     return f"离调教完成还差{points}点"
 
 
+class SettlementError(RuntimeError):
+    """An unresolved input batch may not be replayed by navigation recovery."""
+
+
+def _settlement_deadline(session):
+    pending = session.pending
+    return max(pending["time"] + RESPONSE_TIMEOUT, pending.get("recheck_until", 0), session.finish_deadline or 0)
+
+
 def _settlement_error(session, snapshot, reason):
     pending = session.pending
     tab = "通用" if pending["tab"] == "common" else "活动"
@@ -390,14 +401,14 @@ def _settlement_error(session, snapshot, reason):
             f"进度 OCR {snapshot['progress_ocr']!r}。"
         )
     _log(session, message)
-    return RuntimeError(reason)
+    return SettlementError(reason)
 
 
 def _settle(session, snapshot):
     pending = session.pending
     item = snapshot["items"][pending["index"]]
     now = time.monotonic()
-    deadline = max(pending["time"] + RESPONSE_TIMEOUT, session.finish_deadline or 0)
+    deadline = _settlement_deadline(session)
     same_item = snapshot["tab"] == pending["tab"] and item["value"] == pending["value"]
     consumed = pending["stock"] - item["count"] if same_item and item["count"] is not None else None
     if consumed is None or not 0 <= consumed <= pending["sent"]:
@@ -406,6 +417,7 @@ def _settle(session, snapshot):
     can_finish = pending["sent"] * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"])
     closing = snapshot["progress"] < pending["progress"] or snapshot["progress"] == 10000
     if can_finish and (closing or (consumed is not None and consumed > pending["sent"])):
+        pending.pop("last_count", None)
         if now >= deadline:
             raise _settlement_error(session, snapshot, "收尾后未确认自由调教模式，保留末批账目")
         return
@@ -428,22 +440,30 @@ def _settle(session, snapshot):
         # At 100%, the room can clamp the credited gain below the item's value.
         max_gain += pending["finish_overflow"] * 10000
     if gain < (observed - 1) * low or gain > max_gain:
-        if elapsed >= RESPONSE_TIMEOUT:
+        pending.pop("last_count", None)
+        if now >= deadline:
             raise _settlement_error(session, snapshot, "库存减少与进度增长不一致，保留本批账目，不盲目补点")
         return
     if snapshot["energy"] < pending["energy"] - consumed:
         raise _settlement_error(session, snapshot, "调教点减少超过已核实道具数，停止消耗")
+    complete = consumed == pending["sent"]
+    # OCR itself can use up the initial response window. Give a plausible partial
+    # result one bounded second look, never a rolling timeout on each new frame.
+    if 0 < consumed < pending["sent"] and "recheck_until" not in pending:
+        pending["recheck_until"] = min(now + PARTIAL_RECHECK_SECONDS, pending["time"] + MAX_RESPONSE_SECONDS)
+        deadline = _settlement_deadline(session)
+        if now < deadline:
+            _log(session, f"本批已发送{pending['sent']}次，初读消耗{consumed}次，原格复核中，暂不补点。")
+    if not complete and now >= deadline:
+        raise _settlement_error(session, snapshot, "本批响应未能稳定，不再补点")
     if pending.get("last_count") != consumed:
         pending["last_count"] = consumed
-        pending["stable_since"] = time.monotonic()
+        pending["stable_since"] = now
         pending["observations"] = 1
     else:
         pending["observations"] += 1
-    complete = consumed == pending["sent"]
-    stable_partial = elapsed >= 0.8 and pending["observations"] >= 2 and time.monotonic() - pending["stable_since"] >= 0.3
+    stable_partial = elapsed >= 0.8 and pending["observations"] >= 2 and now - pending["stable_since"] >= 0.3
     if not complete and not stable_partial:
-        if elapsed >= RESPONSE_TIMEOUT:
-            raise _settlement_error(session, snapshot, "本批响应未能稳定，不再补点")
         return
     session.confirmed += consumed
     if consumed and consumed * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"]):
@@ -510,6 +530,10 @@ def _finish_room(session, energy):
 def _step(context, image, session):
     page = _page(context, image)
     if page is None:
+        if session.pending:
+            session.pending.pop("last_count", None)
+            if time.monotonic() >= _settlement_deadline(session):
+                raise _settlement_error(session, None, "连点后无法确认原道具栏，停止消耗")
         return
     if _find(context, image, "FreeMode"):
         _finish_room(session, None)
@@ -522,8 +546,8 @@ def _step(context, image, session):
     if snapshot is None:
         session.read_failures += 1
         if session.pending:
-            deadline = max(session.pending["time"] + RESPONSE_TIMEOUT, session.finish_deadline or 0)
-            if time.monotonic() >= deadline:
+            session.pending.pop("last_count", None)
+            if time.monotonic() >= _settlement_deadline(session):
                 raise _settlement_error(session, None, "连点后无法读取点数或进度，保留账目并停止")
             return
         if time.monotonic() < max(session.finish_probe_until, session.finish_deadline or 0):
@@ -815,7 +839,7 @@ class DailyTrainingStep(CustomAction):
         except Exception as error:
             session.stop = str(error)
             _log(session, f"停止调教：{error}；不再发出资源点击，保留已有消耗账目。")
-            if session.mode == "fallback":
+            if session.mode == "fallback" or isinstance(error, SettlementError):
                 session.settlement_abandoned = session.pending is not None
                 return True
             return False
