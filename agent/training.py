@@ -446,10 +446,12 @@ def _settlement_error(session, snapshot, reason):
     return SettlementError(reason)
 
 
-def _settle(session, snapshot):
+def _settle(session, snapshot, *, frame_time=None):
     pending = session.pending
     item = snapshot["items"][pending["index"]]
     now = time.monotonic()
+    if frame_time is None:
+        frame_time = now
     deadline = _settlement_deadline(session)
     same_item = snapshot["tab"] == pending["tab"] and item["value"] == pending["value"]
     consumed = pending["stock"] - item["count"] if same_item and item["count"] is not None else None
@@ -467,7 +469,7 @@ def _settle(session, snapshot):
         if now >= deadline:
             raise _settlement_error(session, snapshot, "连点后道具或库存无法确认，保留未结清账目，停止消耗")
         return
-    elapsed = now - pending["time"]
+    elapsed = frame_time - pending["time"]
     if not 0 <= consumed <= pending["sent"]:
         if _event_tier_three(pending["tab"], pending["value"]) and now < deadline:
             _log(session, "活动三级道具库存变化超出本批发送次数，等待重新识别，不补点。")
@@ -496,17 +498,22 @@ def _settle(session, snapshot):
         deadline = _settlement_deadline(session)
         if now < deadline:
             _log(session, f"本批已发送{pending['sent']}次，初读消耗{consumed}次，原格复核中，暂不补点。")
-    if not complete and now >= deadline:
-        raise _settlement_error(session, snapshot, "本批响应未能稳定，不再补点")
     if pending.get("last_count") != consumed:
         pending["last_count"] = consumed
-        pending["stable_since"] = now
+        pending["stable_since"] = frame_time
         pending["observations"] = 1
     else:
         pending["observations"] += 1
-    stable_partial = elapsed >= 0.8 and pending["observations"] >= 2 and now - pending["stable_since"] >= 0.3
-    if not complete and not stable_partial:
-        return
+    if not complete:
+        # The recheck window limits further polling. Evaluate the current frame
+        # before timing out, but never accept a late zero or exceed the batch cap.
+        stable = elapsed >= 0.8 and pending["observations"] >= 2 and frame_time - pending["stable_since"] >= 0.3
+        if now >= pending["time"] + MAX_RESPONSE_SECONDS:
+            raise _settlement_error(session, snapshot, "本批复核达到总时限，不再补点")
+        if now >= deadline and (not stable or consumed == 0):
+            raise _settlement_error(session, snapshot, "本批响应未能稳定，不再补点")
+        if not stable:
+            return
     session.confirmed += consumed
     if consumed and consumed * pending["value"] >= _safe_remaining(pending["progress"], pending["capacity"]):
         session.finish_probe_until = pending["time"] + ROOM_FINISH_WAIT
@@ -570,6 +577,8 @@ def _finish_room(session, energy):
 
 
 def _step(context, image, session):
+    # Measure stability between fresh screenshots, excluding variable OCR time.
+    frame_time = time.monotonic()
     page = _page(context, image)
     if page is None:
         if session.pending:
@@ -599,7 +608,7 @@ def _step(context, image, session):
         return
     session.read_failures = 0
     if session.pending:
-        _settle(session, snapshot)
+        _settle(session, snapshot, frame_time=frame_time)
         return
     if session.stop or session.reenter:
         return
