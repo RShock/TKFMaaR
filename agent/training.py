@@ -28,7 +28,7 @@ PROGRESS_ROI = (600, 372, 95, 32)  # White progress line below the gold bonus.
 SCENE_POINT = (75, 450)  # Observed input outside the purchase/energy modal.
 MAX_BATCH = 10
 ENERGY_RESERVE = 1
-FINISH_OVERFLOW_LIMIT = 3
+FINISH_OVERFLOW_LIMIT = 20
 INPUT_INTERVAL = 0.06
 RESPONSE_TIMEOUT = 5.0
 PARTIAL_RECHECK_SECONDS = 6.0
@@ -78,6 +78,7 @@ class TrainingSession:
     room: int = 3
     capacity: tuple[int, int] | None = None
     empty_tabs: set[str] = field(default_factory=set)
+    unresolved_tabs: dict[str, str] = field(default_factory=dict)
     item_tier: int | None = None
     tier_has_stock_that_would_overflow: bool = False
     item_read_failures: int = 0
@@ -185,6 +186,41 @@ def _page(context, image):
     return ("common" if common else "event"), int(selected.box[1]) - 950
 
 
+def _isolated_stock_matches(context, row, stock, diagnostics):
+    """Require a separate, right-aligned digit run for every digit, including the first."""
+    low = row.min(axis=2)
+    white = (low >= 175) & (row.max(axis=2) - low <= 20)
+    edges = np.diff(np.pad(white.any(axis=0).astype(np.int8), 1))
+    spans = list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)))
+    digits = str(stock)
+    if len(spans) < len(digits):
+        return False
+    runs = spans[-len(digits):]
+    left, right = runs[0][0], runs[-1][1]
+    # A short gap or another full-height glyph on the left may be a missed leading digit.
+    if right < row.shape[1] - 8 or left < 5 or white[:, left - 5:left].any():
+        return False
+    for start, end in spans[:-len(digits)]:
+        if white[:, start:end].any(axis=1).sum() >= 10:
+            return False
+    for i, (start, end) in enumerate(runs):
+        if not 4 <= end - start <= 13 or not 11 <= white[:, start:end].any(axis=1).sum() <= 18:
+            return False
+        if i and start - runs[i - 1][1] > 5:
+            return False
+    # Retain stroke brightness without the adjacent icon or colored background.
+    ink = np.where(white[:, left:right], low[:, left:right], 0).astype(np.uint8)
+    view = np.repeat(np.repeat(np.pad(ink, 4), 2, axis=0), 2, axis=1)
+    result = context.run_recognition_direct(
+        "OCR", JOCR(only_rec=True, threshold=0.95), np.repeat(view[:, :, None], 3, axis=2)
+    )
+    diagnostics["独立数字行"] = [r.text for r in result.all_results] if result else []
+    return bool(
+        result and result.hit and len(result.filtered_results) == 1
+        and result.filtered_results[0].text.strip() == digits
+    )
+
+
 def _read_stock_fallback(context, image, x, shift, diagnostics):
     # Stock digits are near-white. Bright colored highlights in the same row
     # can look like punctuation, so keep only pixels with a small RGB spread.
@@ -228,7 +264,8 @@ def _stock_summary(item):
         [text for text, _ in result] if isinstance(result, list) else result
         for result in ocr["两档补读"].values()
     ]
-    return f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，整栏{ocr['解析候选']}，补读{readings}）"
+    isolated = f"，独立数字行{ocr['独立数字行']}" if "独立数字行" in ocr else ""
+    return f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，整栏{ocr['解析候选']}，补读{readings}{isolated}）"
 
 
 def _resolve_stock(context, image, x, shift, item, tab):
@@ -251,6 +288,11 @@ def _resolve_stock(context, image, x, shift, item, tab):
             if np.count_nonzero((low >= 195) & (tail.max(axis=2) - low <= 20)) >= 5:
                 diagnostics["整栏漏尾"] = True
                 return stock
+    if verify and len(counts) == 1:
+        top = 1138 + shift
+        row = image[top:top + 22, x - 42:x + 46]
+        if _isolated_stock_matches(context, row, stock, diagnostics):
+            return stock
     return None
 
 
@@ -578,10 +620,16 @@ def _step(context, image, session):
     if _stop_at_budget(session, snapshot["energy"]):
         _log(session, f"{session.stop}；当前剩余调教点{snapshot['energy']}，房间进度{snapshot['progress'] / 100:.2f}%。")
         return
-    preferred = next((name for name in session.tabs if name not in session.empty_tabs), None)
+    preferred = next(
+        (name for name in session.tabs if name not in session.empty_tabs and name not in session.unresolved_tabs), None
+    )
     if preferred is None:
         if session.mode == "fallback":
             session.stop = "通用栏没有库存足够且不会溢出的最低级素材"
+            _log(session, session.stop)
+        elif session.unresolved_tabs:
+            details = "、".join(session.unresolved_tabs.values())
+            session.stop = f"没有可安全使用的{session.item_tier}级道具，仍有库存未确认，停止调教。{details}"
             _log(session, session.stop)
         elif session.item_tier == 3 and not session.tier_has_stock_that_would_overflow:
             session.item_tier = 2
@@ -620,10 +668,10 @@ def _step(context, image, session):
         return
     remaining, max_remaining = _remaining_range(snapshot["progress"], bounds) if bounds is not None else (0, 0)
     eligible = [item for item in stocked if item["value"] <= remaining]
-    if not eligible and not session.finishing_item_used:
+    item_limit = remaining if session.finishing_item_used else min(max_remaining, remaining + FINISH_OVERFLOW_LIMIT)
+    if not eligible and item_limit > remaining:
         # A single finishing item may fit exactly within the rounded display's uncertainty.
-        finish_limit = min(max_remaining, remaining + FINISH_OVERFLOW_LIMIT)
-        eligible = [item for item in stocked if remaining < item["value"] <= finish_limit]
+        eligible = [item for item in stocked if remaining < item["value"] <= item_limit]
     if tier_values is not None:
         uncertain = [
             item for item in items
@@ -636,11 +684,20 @@ def _step(context, image, session):
         if uncertain:
             tab_label = "通用" if tab == "common" else "活动"
             slots = "、".join(_stock_summary(item) for item in uncertain)
-            if eligible and all(_event_tier_three(tab, item["value"]) for item in uncertain):
+            known_event_scores = all(_event_tier_three(tab, item["value"]) for item in uncertain)
+            if eligible and known_event_scores:
                 _log(session, f"跳过库存不明的{tab_label}栏{slots}，仅使用同栏库存已确认的三级道具。")
             else:
                 session.item_read_failures += 1
-                if session.item_read_failures >= 6:
+                cannot_fit = known_event_scores and bounds is not None and all(
+                    item["value"] > item_limit for item in uncertain
+                )
+                if known_event_scores and (cannot_fit or session.item_read_failures >= 6):
+                    session.unresolved_tabs[tab] = f"{tab_label}栏{slots}"
+                    session.item_read_failures = 0
+                    reason = _remaining_text(snapshot["progress"], bounds) if cannot_fit else "库存复读仍有冲突"
+                    _log(session, f"{reason}，暂不使用{tab_label}栏{slots}，继续检查同级道具。")
+                elif session.item_read_failures >= 6:
                     session.stop = f"无法确认{session.item_tier}级道具的分数或库存，停止调教"
                     _log(session, f"{session.stop}。{tab_label}栏{slots}")
                 return
@@ -668,6 +725,8 @@ def _step(context, image, session):
         _click(context, (CENTERS[item["index"]], 1120 + shift))
         return
     session.selection_tries = 0
+    if "独立数字行" in item["stock_ocr"]:
+        _log(session, f"活动栏{_stock_summary(item)}，按数字轮廓与独立复读确认库存{item['count']}。")
     finish_overflow = max(0, item["value"] - remaining)
     room_count = 1 if finish_overflow else remaining // item["value"]
     spendable_energy = snapshot["energy"] - ENERGY_RESERVE
@@ -856,6 +915,7 @@ class DailyTrainingEnterRoom(CustomAction):
             session.room = min(3, max(1, (y - 120 + 85) // 170 + 1))
             session.capacity = None
             session.empty_tabs.clear()
+            session.unresolved_tabs.clear()
             session.selection = None
             session.selection_tries = 0
             session.finish_probe_until = 0.0
