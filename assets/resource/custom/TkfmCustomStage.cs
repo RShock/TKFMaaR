@@ -196,6 +196,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
             }
             if (imageRoute) ApplyImageRoute(overrides, hasIntermediate);
+            if (string.Equals(entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
+                ApplyChristmasNormalEntry(overrides, resource);
             if (randomStage)
             {
                 overrides["CustomStageScoreResumeList"] = new JObject
@@ -273,6 +275,38 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     {
         ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(node), ["box_index"] = 0 }
     };
+
+    private static void ApplyChristmasNormalEntry(JObject overrides, string resource)
+    {
+        // Hard Mode shares the title suffix. Select by card artwork and authorize
+        // entry only from the normal event's large preview, even after a reorder.
+        string card = TemplatePath(resource, ChristmasPresetFolder + "/normal_card.png");
+        string banner = TemplatePath(resource, ChristmasPresetFolder + "/normal_banner.png");
+        overrides["CustomStageEntryImage"] = ImageRecognition(card, new JArray(70, 653, 580, 103));
+        overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(banner, new JArray(70, 252, 580, 397));
+        overrides["__CustomStageConfiguredEventSelected"] = new JObject
+        {
+            ["recognition"] = AllOf("__CustomStageEntryBannerMatch")
+        };
+        overrides["CustomStageProbeFirstActivityCard"] = new JObject { ["enabled"] = false };
+        overrides["CustomStageAttackEntry"] = new JObject
+        {
+            ["action"] = new JObject
+            {
+                ["param"] = new JObject
+                {
+                    ["custom_action_param"] = new JObject
+                    {
+                        ["recheck_roi"] = new JArray(268, 1070, 184, 162), ["log_input"] = true
+                    }
+                }
+            },
+            ["focus"] = new JObject
+            {
+                ["Node.Action.Succeeded"] = "自定义关卡：已复核普通版飙雪女郎大图并点击进击。"
+            }
+        };
+    }
 
     private static void ApplyImageRoute(JObject overrides, bool scoreAtIntermediate)
     {
