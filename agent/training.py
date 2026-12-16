@@ -19,6 +19,7 @@ from maa.pipeline import JOCR
 
 from common import safe_json_loads
 from maa_ops import android_back, box_center, click_point, find_match
+from training_digits import CUTOFFS, read_stocks, save_stock_sample, stock_row, white_masks
 
 
 PREFIX = "__DailyTraining"
@@ -214,44 +215,44 @@ def _isolated_stock_matches(context, row, stock, diagnostics):
     result = context.run_recognition_direct(
         "OCR", JOCR(only_rec=True, threshold=0.95), np.repeat(view[:, :, None], 3, axis=2)
     )
-    diagnostics["独立数字行"] = [r.text for r in result.all_results] if result else []
+    diagnostics["独立数字行"] = [(r.text, round(r.score, 4)) for r in result.all_results] if result else []
     return bool(
         result and result.hit and len(result.filtered_results) == 1
         and result.filtered_results[0].text.strip() == digits
     )
 
 
-def _read_stock_fallback(context, image, x, shift, diagnostics):
-    # Stock digits are near-white. Bright colored highlights in the same row
-    # can look like punctuation, so keep only pixels with a small RGB spread.
-    top = 1138 + shift
-    if top < 0 or top + 22 > image.shape[0]:
-        diagnostics["crop"] = "超出截图"
-        return None
-    row = image[top:top + 22, x - 42:x + 46]
-    lightness = row.min(axis=2)
-    near_white = row.max(axis=2) - lightness <= 20
+def _read_stock_fallback(context, row, diagnostics):
+    # An empty or low-confidence first pass must not suppress the second reading.
     readings = []
-    for cutoff in (175, 195):
-        glyphs = ((lightness >= cutoff) & near_white).astype(np.uint8) * 255
-        if not glyphs.any() or glyphs[:, 0].any() or glyphs[:, -1].any():
-            diagnostics[cutoff] = "白字为空或触边"
-            return None
-        padded = np.pad(glyphs, 5)
+    observed = set()
+    evidence = diagnostics["两档补读"]
+    for cutoff, mask in zip(CUTOFFS, white_masks(row)):
+        spans = diagnostics.get("逐位", {}).get(cutoff, {}).get("范围")
+        if spans:
+            mask = mask[:, spans[0][0]:spans[-1][1]]
+        elif not mask.any() or mask[:, 0].any() or mask[:, -1].any():
+            evidence[cutoff] = "白字为空或触边"
+            continue
+        padded = np.pad(mask.astype(np.uint8) * 255, 5)
         view = np.repeat(padded[:, :, None], 3, axis=2)
         result = context.run_recognition_direct("OCR", JOCR(only_rec=True, threshold=0.9), view)
         if result is None:
-            diagnostics[cutoff] = "OCR 无结果"
-            return None
-        diagnostics[cutoff] = [(row.text, row.score) for row in result.all_results]
-        if not result.hit or len(result.filtered_results) != 1:
-            return None
-        text = result.filtered_results[0].text.strip()
-        value = _integer(text)
-        if value is None:
-            return None
-        readings.append(value)
-    return readings[0] if readings[0] == readings[1] else None
+            evidence[cutoff] = "OCR 无结果"
+            continue
+        evidence[cutoff] = [(r.text, round(r.score, 4)) for r in result.all_results]
+        observed.update(_integer(r.text) for r in result.all_results)
+        if result.hit and len(result.filtered_results) == 1:
+            value = _integer(result.filtered_results[0].text)
+            if value is not None:
+                readings.append(value)
+    if len(readings) == 2 and readings[0] == readings[1]:
+        return readings[0]
+    # Require two independent corroborations for a single usable mask.
+    if len(readings) == 1 and diagnostics["解析候选"] == readings and observed <= {None, readings[0]}:
+        if _isolated_stock_matches(context, row, readings[0], diagnostics):
+            return readings[0]
+    return None
 
 
 def _event_tier_three(tab, value):
@@ -260,40 +261,59 @@ def _event_tier_three(tab, value):
 
 def _stock_summary(item):
     ocr = item["stock_ocr"]
-    readings = [
-        [text for text, _ in result] if isinstance(result, list) else result
-        for result in ocr["两档补读"].values()
-    ]
+    templates = [detail.get("结果") for detail in ocr.get("逐位", {}).values()]
     isolated = f"，独立数字行{ocr['独立数字行']}" if "独立数字行" in ocr else ""
-    return f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，整栏{ocr['解析候选']}，补读{readings}{isolated}）"
+    return (
+        f"第{item['index'] + 1}格（加成{item['value'] or '未知'}，整栏{ocr['解析候选']}，"
+        f"逐位{templates}，补读{ocr['两档补读']}{isolated}）"
+    )
 
 
-def _resolve_stock(context, image, x, shift, item, tab):
+def _resolve_stock(context, image, x, shift, item, tab, matched=None):
     diagnostics = item["stock_ocr"]
     counts = diagnostics["解析候选"]
-    verify = _event_tier_three(tab, item["value"])
-    if not verify and len(counts) == 1:
-        return counts[0]
-    stock = _read_stock_fallback(context, image, x, shift, diagnostics["两档补读"])
-    if stock is None or not counts or stock in counts:
+    row = stock_row(image, x, shift)
+    if row is None or diagnostics.get("无限") or diagnostics.get("模板冲突"):
+        return None
+    if matched is not None and (not counts or counts == [matched]):
+        diagnostics["来源"] = "逐位模板"
+        return matched
+    stock = _read_stock_fallback(context, row, diagnostics)
+    if stock is None:
+        return None
+    # Don't let OCR overwrite even one complete, conflicting template reading.
+    for detail in diagnostics.get("逐位", {}).values():
+        text = detail.get("结果")
+        if (text and int(text.replace(",", "")) != stock) or detail.get("位数", len(str(stock))) != len(str(stock)):
+            diagnostics["模板冲突"] = True
+            return None
+    diagnostics["来源"] = "模板与局部OCR" if matched is not None else "局部OCR复核"
+    if not counts or stock in counts:
         return stock
-    # A single plausible OCR box can end before the last digit (e.g. 72 instead of 724).
-    # Accept the full crop only if both thresholds agree and the box missed white strokes.
-    if verify and len(counts) == 1 and str(stock).startswith(str(counts[0])):
+    if not _event_tier_three(tab, item["value"]) or len(counts) != 1:
+        return None
+    # An OCR box may miss the last digit (e.g. 72 instead of 724).
+    if str(stock).startswith(str(counts[0])):
         right = diagnostics["数字框右界"]
-        top = 1138 + shift
-        tail = image[top:top + 22, right + 2:x + 46]
-        if tail.size:
-            low = tail.min(axis=2)
-            if np.count_nonzero((low >= 195) & (tail.max(axis=2) - low <= 20)) >= 5:
-                diagnostics["整栏漏尾"] = True
-                return stock
-    if verify and len(counts) == 1:
-        top = 1138 + shift
-        row = image[top:top + 22, x - 42:x + 46]
-        if _isolated_stock_matches(context, row, stock, diagnostics):
+        tail = row[:, max(0, right + 2 - (x - 42)):]
+        if tail.size and np.count_nonzero(white_masks(tail)[-1]) >= 5:
+            diagnostics["整栏漏尾"] = True
             return stock
+    if _isolated_stock_matches(context, row, stock, diagnostics):
+        return stock
     return None
+
+
+def _record_stock_failure(session, image, shift, tab, item):
+    index = item["index"]
+    row = stock_row(image, CENTERS[index], shift)
+    if row is None:
+        return
+    try:
+        path = save_stock_sample(row, tab, index)
+    except OSError as error:
+        path = f"保存失败 {error}"
+    _log(session, f"库存取样 {path}，识别详情 {item['stock_ocr']!r}。")
 
 
 def _snapshot(context, image, tab, shift, session: TrainingSession):
@@ -316,6 +336,7 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
         return None
     rows = _ocr(context, image, (130, 1008 + shift, 450, 162))
     items = []
+    slots = []
     for index, x in enumerate(CENTERS):
         data = {"index": index, "value": None, "percent": None, "count": None, "selected": False}
         values, percents, counts = [], [], []
@@ -355,8 +376,12 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
         )
         if not data["forbidden"] and data["value"] is not None:
-            data["count"] = _resolve_stock(context, image, x, shift, data, tab)
+            slots.append((index, x, stock_ocr))
         items.append(data)
+    matched = read_stocks(context, image, shift, slots)
+    for index, x, _ in slots:
+        item = items[index]
+        item["count"] = _resolve_stock(context, image, x, shift, item, tab, matched.get(index))
     return {
         "tab": tab, "energy": energy_matches[0], "progress": percentages[0], "items": items, "rows": rows,
         "energy_ocr": energy_texts, "progress_ocr": progress_texts,
@@ -430,7 +455,7 @@ def _settlement_error(session, snapshot, reason):
         f"批次核对失败（{reason}）。第{session.room}房{tab}第{pending['index'] + 1}格，"
         f"计划{pending['planned']}次，已发送{pending['sent']}次，已等待{time.monotonic() - pending['time']:.2f}秒。"
         f"批前库存{pending['stock']}、点数{pending['energy']}、进度{pending['progress'] / 100:.2f}%，"
-        f"库存 OCR {pending['stock_ocr']!r}，点数 OCR {pending['energy_ocr']!r}，进度 OCR {pending['progress_ocr']!r}。"
+        f"库存识别 {pending['stock_ocr']!r}，点数 OCR {pending['energy_ocr']!r}，进度 OCR {pending['progress_ocr']!r}。"
     )
     if snapshot is not None:
         item = snapshot["items"][pending["index"]]
@@ -439,7 +464,7 @@ def _settlement_error(session, snapshot, reason):
         message += (
             f"批后{after_tab}栏同格加成{item['value']}、库存{item['count']}（差值{observed}）、"
             f"点数{snapshot['energy']}、进度{snapshot['progress'] / 100:.2f}%，"
-            f"库存 OCR {item['stock_ocr']!r}，点数 OCR {snapshot['energy_ocr']!r}，"
+            f"库存识别 {item['stock_ocr']!r}，点数 OCR {snapshot['energy_ocr']!r}，"
             f"进度 OCR {snapshot['progress_ocr']!r}。"
         )
     _log(session, message)
@@ -608,7 +633,12 @@ def _step(context, image, session):
         return
     session.read_failures = 0
     if session.pending:
-        _settle(session, snapshot, frame_time=frame_time)
+        try:
+            _settle(session, snapshot, frame_time=frame_time)
+        except SettlementError:
+            if session.pending and tab == session.pending["tab"]:
+                _record_stock_failure(session, image, shift, tab, snapshot["items"][session.pending["index"]])
+            raise
         return
     if session.stop or session.reenter:
         return
@@ -701,6 +731,9 @@ def _step(context, image, session):
                 cannot_fit = known_event_scores and bounds is not None and all(
                     item["value"] > item_limit for item in uncertain
                 )
+                if session.item_read_failures >= 6 and not cannot_fit:
+                    for unresolved in uncertain:
+                        _record_stock_failure(session, image, shift, tab, unresolved)
                 if known_event_scores and (cannot_fit or session.item_read_failures >= 6):
                     session.unresolved_tabs[tab] = f"{tab_label}栏{slots}"
                     session.item_read_failures = 0
@@ -712,6 +745,10 @@ def _step(context, image, session):
                 return
         session.item_read_failures = 0
     if not eligible:
+        if tier_values is None:
+            for unresolved in items:
+                if unresolved["count"] is None and unresolved["value"] is not None and unresolved["value"] <= item_limit:
+                    _record_stock_failure(session, image, shift, tab, unresolved)
         session.empty_tabs.add(tab)
         if session.item_tier == 3 and stocked:
             session.tier_has_stock_that_would_overflow = True
@@ -735,7 +772,7 @@ def _step(context, image, session):
         return
     session.selection_tries = 0
     if "独立数字行" in item["stock_ocr"]:
-        _log(session, f"活动栏{_stock_summary(item)}，按数字轮廓与独立复读确认库存{item['count']}。")
+        _log(session, f"{_stock_summary(item)}，按数字轮廓与独立复读确认库存{item['count']}。")
     finish_overflow = max(0, item["value"] - remaining)
     room_count = 1 if finish_overflow else remaining // item["value"]
     spendable_energy = snapshot["energy"] - ENERGY_RESERVE
@@ -768,7 +805,7 @@ def _step(context, image, session):
         f"第{session.room}房计划用{count}个{item_label}（单个+{item['value']}，合计+{gain}点）。"
         f"按计划用完后{after}。当前进度{snapshot['progress'] / 100:.2f}%，"
         f"上限估计{_estimate(bounds)}（整数范围{bounds[0]}–{bounds[1]}），"
-        f"库存{item['count']}，调教点{snapshot['energy']}。",
+        f"库存{item['count']}（{item['stock_ocr']['来源']}），调教点{snapshot['energy']}。",
     )
     # One bounded resource-input batch, never a page-navigation loop. This point
     # stays outside observed modal controls if a prompt arrives during the batch.
