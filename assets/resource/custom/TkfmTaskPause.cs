@@ -48,7 +48,7 @@ internal sealed class TkfmTaskPauseService : IDisposable
     private const string WrapAccountTaskKey = "TKFMaa.TaskPause.WrapAccountTask";
     private const string ContinueLabel = "继续任务";
     private const string NextTaskLabel = "下个任务";
-    private const string ContinueTooltip = "按列表顺序执行今天尚未完成的已勾选任务。";
+    private const string ContinueTooltip = "按列表顺序执行尚未完成的已勾选任务。每天 05:00 换日。";
     private const string NextTaskTooltip = "终止当前任务及其剩余重复次数，接着执行队列的下一项。";
     private const string ContinueButtonName = "TkfmContinueDailyTasksButton";
     private static bool TaskListBusy() =>

@@ -142,6 +142,9 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private static bool AccountSwitchSelected(MaaProcessor processor) =>
         (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.IsSelected") as Func<MaaProcessor, bool>)?.Invoke(processor) == true;
 
+    // Shift only the local calendar comparison. Keep recorded and displayed timestamps unchanged.
+    private static DateTime TaskDay(DateTime localTime) => localTime.AddHours(-5).Date;
+
     private List<DragItemViewModel> RemainingForToday(MaaProcessor processor)
     {
         var pending = new List<DragItemViewModel>();
@@ -149,7 +152,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             || processor.IsTaskRunActive || processor.TaskQueue.Count != 0 || processor.MaaTasker?.IsRunning == true
             || vm.IsRunning || !vm.ToggleEnable) return pending;
 
-        var today = DateTime.Today;
+        var now = DateTime.Now;
+        var taskDay = TaskDay(now);
         var controller = vm.GetCurrentControllerName();
         var history = RecordFor(processor);
         bool hasCompleted = false;
@@ -158,12 +162,12 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             if ((!item.IsChecked && item.IsCheckedWithNull.HasValue) || !item.SupportsResource(vm.CurrentResource)
                 || !item.SupportsController(controller) || HistoryKey(vm, item) is not { } key) continue;
             if (TaskKey(item) == GuildRewardTask && (!item.IsChecked
-                || (today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+                || (now.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
                     && item.InterfaceItem?.Option?.FirstOrDefault(option => option.Name == "仅在周六周日开启")?.Index != 1)))
                 continue;
 
             var record = history[key] as JObject;
-            if (record != null && ReadSuccessTime(record)?.ToLocalTime().Date == today)
+            if (record != null && ReadSuccessTime(record) is { } success && TaskDay(success.LocalDateTime) == taskDay)
                 hasCompleted = true;
             else
                 pending.Add(item);
@@ -179,7 +183,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             // Re-evaluate at click time because the selection, day, or queue may have changed.
             var pending = RemainingForToday(processor);
             if (pending.Count == 0) return;
-            processor.AddLog($"[继续任务] 按当前顺序执行今天剩余的 {pending.Count} 项任务。", changeColor: false);
+            processor.AddLog($"[继续任务] 按当前顺序执行本任务日剩余的 {pending.Count} 项任务（每日 05:00 换日）。", changeColor: false);
             processor.Start(pending);
         }
         catch (Exception ex) { processor.AddLog("[继续任务] " + ex.Message, "OrangeRed"); }
@@ -315,7 +319,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             var entry = MakeRecord(state, now);
             var succeededAt = state == TaskRunState.Succeeded ? now
                 : record[key] is JObject previous ? ReadSuccessTime(previous) : null;
-            if (succeededAt is { } success && success.ToLocalTime().Date == now.Date)
+            if (succeededAt is { } success && TaskDay(success.LocalDateTime) == TaskDay(now.LocalDateTime))
                 entry["succeeded_at"] = success.ToString("O", CultureInfo.InvariantCulture);
             record[key] = entry;
             processor.InstanceConfiguration.SetValue(Setting, record.ToString(Formatting.None));
@@ -473,10 +477,10 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         if (status == null) return null;
         if (ReadTime(record) is not { } at) return new StatusBadge(status, Prefix: prefix);
         var local = at.ToLocalTime();
-        var today = DateTime.Today;
-        var date = local.ToString(local.Year == today.Year ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture);
+        var now = DateTime.Now;
+        var date = local.ToString(local.Year == now.Year ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture);
         var timeAndStatus = local.ToString("HH:mm", CultureInfo.InvariantCulture) + " " + status;
-        if (local.Date != today) return new StatusBadge(" " + timeAndStatus, date, prefix);
+        if (TaskDay(local.DateTime) != TaskDay(now)) return new StatusBadge(" " + timeAndStatus, date, prefix);
         var color = state == nameof(TaskRunState.Succeeded) ? Brushes.SeaGreen : null;
         return new StatusBadge(date + " " + timeAndStatus, Prefix: prefix, Color: color);
     }
