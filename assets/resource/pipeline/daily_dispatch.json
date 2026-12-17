@@ -1659,8 +1659,7 @@
         "timeout": 8000,
         "rate_limit": 1000,
         "on_error": [
-            "DailyDispatchLaunchReady",
-            "DailyDispatchAbortWhenTeamNotReady"
+            "DailyDispatchRecheckBeforeAbort"
         ]
     },
     "__DailyDispatchRoomSelected": {
@@ -1733,7 +1732,7 @@
         ],
         "timeout": 8000,
         "rate_limit": 400,
-        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchRecheckBeforeAbort"],
         "focus": {
             "Node.Action.Starting": "派遣队伍暂时显示全空，点击前复查选房状态和五个空槽"
         }
@@ -1766,7 +1765,7 @@
         ],
         "timeout": 3000,
         "rate_limit": 300,
-        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"]
+        "on_error": ["DailyDispatchRecheckBeforeAbort"]
     },
     "__DailyDispatchFormationButtonBright": {
         "recognition": {
@@ -1850,8 +1849,7 @@
         "rate_limit": 300,
         "on_error": [
             "DailyDispatchLeaveFormation",
-            "DailyDispatchLaunchReady",
-            "DailyDispatchAbortWhenTeamNotReady"
+            "DailyDispatchRecheckBeforeAbort"
         ],
         "focus": {
             "Node.Action.Starting": "派遣编队，点击条件推荐"
@@ -1888,7 +1886,7 @@
         ],
         "timeout": 8000,
         "rate_limit": 400,
-        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchRecheckBeforeAbort"],
         "focus": {
             "Node.Action.Starting": "派遣编队，点击人员补充"
         }
@@ -1916,10 +1914,16 @@
         ],
         "timeout": 8000,
         "rate_limit": 500,
-        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchRecheckBeforeAbort"],
         "focus": {
             "Node.Action.Starting": "返回派遣选房页，重新检查队伍能否出发"
         }
+    },
+    "DailyDispatchRecheckBeforeAbort": {
+        "next": [
+            "DailyDispatchLaunchReady",
+            "DailyDispatchAbortWhenTeamNotReady"
+        ]
     },
     "DailyDispatchAbortWhenTeamNotReady": {
         "next": [
