@@ -1659,6 +1659,7 @@
         "timeout": 8000,
         "rate_limit": 1000,
         "on_error": [
+            "DailyDispatchLaunchReady",
             "DailyDispatchAbortWhenTeamNotReady"
         ]
     },
@@ -1694,39 +1695,47 @@
             }
         }
     },
+    "__DailyDispatchFirstEmptySlot": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/EmptySlot720.png",
+                "roi": [110, 945, 95, 105],
+                "threshold": 0.85
+            }
+        }
+    },
     "DailyDispatchOpenEmptyTeam": {
         "recognition": {
             "type": "And",
             "param": {
                 "all_of": [
                     "__DailyDispatchRoomSelected",
-                    "__DailyDispatchFiveEmptySlots"
-                ]
+                    "__DailyDispatchFiveEmptySlots",
+                    "__DailyDispatchFirstEmptySlot"
+                ],
+                "box_index": 2
             }
         },
         "action": {
-            "type": "Click",
-            "param": {"target": [
-                    154,
-                    993
-                ]}
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {"recheck_roi": [110, 945, 95, 105]}
+            }
         },
-        "pre_wait_freezes": {"time": 300, "target": [
-                120,
-                955,
-                70,
-                85
-            ], "timeout": 1500},
+        "pre_wait_freezes": {"time": 300, "target": [110, 945, 500, 105], "timeout": 1500},
         "max_hit": 3,
         "next": [
             "[JumpBack]CommonWaitLoading",
-            "DailyDispatchFormationEditor"
+            "DailyDispatchFormationEditor",
+            "DailyDispatchLaunchReady"
         ],
         "timeout": 8000,
         "rate_limit": 400,
-        "on_error": ["DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
         "focus": {
-            "Node.Action.Starting": "派遣队伍五个槽位均为空，进入编队"
+            "Node.Action.Starting": "派遣队伍暂时显示全空，点击前复查选房状态和五个空槽"
         }
     },
     "DailyDispatchFormationEditor": {
@@ -1757,7 +1766,7 @@
         ],
         "timeout": 3000,
         "rate_limit": 300,
-        "on_error": ["DailyDispatchAbortWhenTeamNotReady"]
+        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"]
     },
     "__DailyDispatchFormationButtonBright": {
         "recognition": {
@@ -1841,6 +1850,7 @@
         "rate_limit": 300,
         "on_error": [
             "DailyDispatchLeaveFormation",
+            "DailyDispatchLaunchReady",
             "DailyDispatchAbortWhenTeamNotReady"
         ],
         "focus": {
@@ -1878,7 +1888,7 @@
         ],
         "timeout": 8000,
         "rate_limit": 400,
-        "on_error": ["DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
         "focus": {
             "Node.Action.Starting": "派遣编队，点击人员补充"
         }
@@ -1906,7 +1916,7 @@
         ],
         "timeout": 8000,
         "rate_limit": 500,
-        "on_error": ["DailyDispatchAbortWhenTeamNotReady"],
+        "on_error": ["DailyDispatchLaunchReady", "DailyDispatchAbortWhenTeamNotReady"],
         "focus": {
             "Node.Action.Starting": "返回派遣选房页，重新检查队伍能否出发"
         }
