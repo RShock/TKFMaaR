@@ -11,6 +11,7 @@ from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
 from common import safe_json_loads
+from maa_ops import find_match
 
 DEFAULT_SWEEP_TICKET_ROI = (430, 605, 110, 70)
 DEFAULT_SWEEP_TICKET_MINIMUM = 20
@@ -228,3 +229,80 @@ class DailyStaminaSweepTicketState(CustomRecognition):
                 "roi": roi,
             },
         )
+
+
+def _preview_stamina(context, image, y):
+    # The left pill is stamina. Exclude its lightning icon and the ticket column.
+    result = context.run_recognition_direct(
+        "OCR", JOCR(roi=(249, y - 19, 99, 38), only_rec=True, threshold=0.6), image
+    )
+    if not result or len(result.filtered_results) != 1:
+        return None
+    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", result.filtered_results[0].text))
+    if re.fullmatch(r"[0-9]{1,6}|[0-9]{1,3},[0-9]{3}", text):
+        return int(text.replace(",", ""))
+    return None
+
+
+def _selected_sweeps(context, image, cost, before):
+    label = find_match(context, image, "__CustomStageScoreSweepCount")
+    count = None
+    if label:
+        if len(label.filtered_results) != 1:
+            return None
+        match = re.fullmatch(r"[扫掃][荡蕩]([1-9][0-9]*)次", re.sub(r"\s+", "", label.filtered_results[0].text))
+        if not match:
+            return None
+        count = int(match[1])
+    # The white quantity label can be faint. Use the preview difference when exact,
+    # and reject conflicting readings rather than interpreting a miss as one run.
+    if before is not None:
+        after = _preview_stamina(context, image, 730)
+        if after is not None:
+            used = before - after
+            if used <= 0 or used % cost or (count is not None and used != count * cost):
+                return None
+            return used // cost
+    return count
+
+
+@AgentServer.custom_recognition("CustomStageSweepBudget")
+class CustomStageSweepBudget(CustomRecognition):
+    def analyze(self, context, argv):
+        param = argv.custom_recognition_param
+        if isinstance(param, str):
+            param = safe_json_loads(param, {})
+        if not isinstance(param, dict):
+            return self._miss("invalid_budget")
+        cost, limit, mode = param.get("cost"), param.get("max_sweeps"), param.get("mode")
+        if type(cost) is not int or not 1 <= cost <= 999 or type(limit) is not int or limit < 1:
+            return self._miss("invalid_budget")
+        image = argv.image
+        if not find_match(context, image, "__DailyAffairsSettingsTitle"):
+            return self._miss("not_sweep_settings")
+        before = _preview_stamina(context, image, 648)
+        if mode == "max":
+            # MAX never needs more runs than the stamina currently available.
+            if before is None or not 2 <= before // cost <= limit:
+                return self._miss("keep_initial_selection", stamina=before, limit=limit)
+            button = find_match(context, image, "__DailyAffairsMaxDiamond")
+            count = before // cost
+        elif mode == "submit":
+            # A refill can resume directly at the start button. Check tickets here too.
+            button = find_match(context, image, "__DailyAffairsSweepStart")
+            if not button or not find_match(context, image, "DailyStaminaSweepTicketSufficient"):
+                return self._miss("start_or_tickets_missing")
+            count = _selected_sweeps(context, image, cost, before)
+            if count is None or count > limit or (before is not None and count * cost > before):
+                return self._miss("unconfirmed_or_excessive_count", count=count, stamina=before, limit=limit)
+        else:
+            return self._miss("invalid_mode")
+        if not button:
+            return self._miss("button_missing")
+        return CustomRecognition.AnalyzeResult(
+            box=tuple(button.box), detail={"count": count, "score_gain": count * cost * 10, "limit": limit}
+        )
+
+    @staticmethod
+    def _miss(reason, **detail):
+        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, **detail})

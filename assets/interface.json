@@ -365,7 +365,7 @@
         "防分数溢出": {
             "type": "switch",
             "default_case": "Yes",
-            "description": "仅用于有分数的自定义关卡。距离设置上限 3,000 分时停止刷图。",
+            "description": "按每点体力 10 分估算，整批可安全扫荡时使用 MAX，每批结束复查分数。距上限 3,000 分以内停刷。",
             "cases": [
                 {
                     "name": "Yes",

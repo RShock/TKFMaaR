@@ -397,7 +397,17 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         processor.AddLog("[自定义关卡] " + label + "分数："
             + (score?.ToString("N0", CultureInfo.InvariantCulture) ?? "未识别到分数"), changeColor: false);
 
-        bool nearLimit = protect && score is int current && current >= cutoff;
+        int cost = 0, maxSweeps = 0;
+        if (protect && score is int points && points < cutoff)
+        {
+            if (!context.GetNodeData("DailyStaminaPresetStaminaEnough", out var staminaRaw)) return false;
+            cost = (int?)JObject.Parse(staminaRaw)["recognition"]?["param"]?["custom_recognition_param"]?["cost"] ?? 0;
+            if (cost < 1 || cost > 999) return false;
+            int gain = cost * 10;
+            // Include the run that first reaches the stop line, without exceeding the actual cap.
+            maxSweeps = Math.Min((cutoff - points + gain - 1) / gain, (limit * 1000 - points) / gain);
+        }
+        bool nearLimit = protect && score != null && maxSweeps == 0;
         bool readingLost = protect && knownScore && score == null;
         if (nearLimit)
             processor.AddLog("分数快满了，不再执行消耗体力任务，可在设置关闭。", "OrangeRed");
@@ -410,6 +420,11 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         };
         if (phase == "before" && fromIntermediate)
             overrides["CustomStageReturnToActivityTab"] = new JObject { ["enabled"] = false };
+        if (maxSweeps > 0 && (phase == "before" || phase == "round"))
+        {
+            overrides["DailyStaminaClickSweepMax"] = ProtectedSweepNode("max", cost, maxSweeps);
+            overrides["DailyStaminaStartSweep"] = ProtectedSweepNode("submit", cost, maxSweeps);
+        }
         if (phase == "before" && protect && score != null && !nearLimit)
         {
             overrides["CustomStageScoreConfig"] = new JObject
@@ -444,28 +459,11 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 ["next"] = new JArray("DailyStaminaSweepTicketFallback", "DailyStaminaSweepTicketSufficient")
             };
             overrides["DailyStaminaSweepTicketFallback"] = new JObject { ["enabled"] = true };
-            // Score-protected sweeps retain the ticket-count guard but skip MAX because
-            // the custom-stage flow has already chosen its bounded sweep count.
+            // Try MAX before the initial selection. Both branches share the submission guard.
             overrides["DailyStaminaSweepTicketSufficient"] = new JObject
             {
                 ["enabled"] = true,
-                ["next"] = new JArray("DailyStaminaStartSweep")
-            };
-            overrides["DailyStaminaStartSweep"] = new JObject
-            {
-                ["recognition"] = new JObject
-                {
-                    ["type"] = "Custom",
-                    ["param"] = new JObject
-                    {
-                        ["custom_recognition"] = "TaskCompletionGuard",
-                        ["custom_recognition_param"] = new JObject
-                        {
-                            ["required"] = new JArray("__DailyAffairsSweepStart"),
-                            ["absent"] = new JArray("__CustomStageScoreMultipleSweepCount")
-                        }
-                    }
-                }
+                ["next"] = new JArray("DailyStaminaClickSweepMax", "DailyStaminaStartSweep")
             };
         }
         if (phase == "round" && !nearLimit && !readingLost)
@@ -477,6 +475,35 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         }
         return context.OverridePipeline(overrides.ToString(Formatting.None));
     }
+
+    private static JObject ProtectedSweepNode(string mode, int cost, int maxSweeps) => new JObject
+    {
+        ["recognition"] = new JObject
+        {
+            ["type"] = "Custom",
+            ["param"] = new JObject
+            {
+                ["custom_recognition"] = "CustomStageSweepBudget",
+                ["custom_recognition_param"] = new JObject
+                {
+                    ["mode"] = mode, ["cost"] = cost, ["max_sweeps"] = maxSweeps
+                }
+            }
+        },
+        ["focus"] = new JObject
+        {
+            ["Node.Action.Starting"] = mode == "max"
+                ? $"[自定义关卡] 每次消耗 {cost} 体力，预计获得 {cost * 10} 分。当前体力可用 MAX，选择后复核。"
+                : "[自定义关卡] 本批扫荡次数在分数保护范围内，提交后返回复查活动分数。"
+        },
+        ["action"] = new JObject
+        {
+            ["param"] = new JObject
+            {
+                ["custom_action_param"] = new JObject { ["recheck_roi"] = new JArray(0, 0, 720, 1280) }
+            }
+        }
+    };
 
     private static int? ReadActivityScore(IMaaContext context)
     {
