@@ -238,7 +238,7 @@
             "type": "Custom",
             "param": {
                 "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action_param": {"recheck_roi": [0, 45, 485, 720]}
             }
         },
         "pre_wait_freezes": {

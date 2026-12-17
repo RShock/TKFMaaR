@@ -268,6 +268,14 @@ class TkfmRecoveryPopup(CustomRecognition):
             result = context.run_recognition(target, argv.image)
             if result is None or not result.hit:
                 return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed")
+            # A dimmed STEP page can still match the generic back arrow under the modal.
+            if target == "TkfmRecoveryBackButtonTarget":
+                gift = context.run_recognition("__GameGiftPage", argv.image)
+                if gift and gift.hit:
+                    for name in ("TkfmRecoverySessionExpiredTitle", "TkfmRecoverySessionExpiredButton"):
+                        marker = context.run_recognition(name, argv.image)
+                        if marker is None or marker.hit:
+                            return self._miss("gift_prompt_covers_back")
             return CustomRecognition.AnalyzeResult(box=result.box, detail={"popup": target})
         except Exception as error:
             return CustomRecognition.AnalyzeResult(
