@@ -464,6 +464,7 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyDispatchNeedSelectRoom",
+            "DailyDispatchCorrectShortTime",
             "DailyDispatchLaunchReady",
             "DailyDispatchCheckPreconfiguredTeam",
             "DailyDispatchSelectLocationStart"
@@ -487,7 +488,7 @@
         "max_hit": 6,
         "rate_limit": 1000,
         "focus": {
-            "Node.Action.Starting": "派遣房间尚未选中，按优先级选择地点和时长"
+            "Node.Action.Starting": "派遣房间尚未选中，按地点优先级查找 22 小时档"
         }
     },
     "__DailyDispatchRoomLocked": {
@@ -526,19 +527,27 @@
         "recognition": {
             "type": "And",
             "param": {
+                "box_index": 0,
                 "all_of": [
                     "__DailyDispatchStartButton",
-                    "__DailyDispatchTeamFilledColor"
+                    "__DailyDispatchTeamFilledColor",
+                    "__DailyDispatchRoomSelected",
+                    "__DailyDispatchHours22Selected"
                 ]
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": [
-                    360,
-                    1145
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        270,
+                        1080,
+                        180,
+                        130
+                    ]
+                }
             }
         },
         "next": [
@@ -556,7 +565,10 @@
         "on_error": [
             "DailyDispatchReturnOverviewFromBusySelection"
         ],
-        "rate_limit": 1000
+        "rate_limit": 1000,
+        "focus": {
+            "Node.Action.Succeeded": "派遣：已复核选中 22 小时，点击出发，等待总览确认。"
+        }
     },
     "__DailyDispatchStartButton": {
         "recognition": {
@@ -619,7 +631,113 @@
         ],
         "rate_limit": 1000
     },
-    "DailyDispatchSelectBedroom": {
+    "__DailyDispatchHours22Available": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours22Available720.png",
+                "roi": [
+                    145,
+                    215,
+                    116,
+                    550
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyDispatchHours22Selected": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {"mode": "selected"}
+            }
+        }
+    },
+    "__DailyDispatchPurple22": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours22Selected720.png",
+                "roi": [
+                    145,
+                    215,
+                    116,
+                    550
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "__DailyDispatchShortSelectedClock": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/ShortSelectedClock720.png",
+                "roi": [
+                    253,
+                    215,
+                    310,
+                    550
+                ],
+                "threshold": 0.88
+            }
+        }
+    },
+    "DailyDispatchCorrectShortTime": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "saved"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
+            }
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
+        "max_hit": 6,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
+        ],
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：检测到上次保留的短时档，改选同一房间的 22 小时。"
+        }
+    },
+    "DailyDispatchHoursUnavailable": {
+        "next": [
+            "TkfmTaskFailure"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：未能确认选中 22 小时，不使用短时档出发。"
+        }
+    },
+    "__DailyDispatchTitleBedroom": {
         "recognition": {
             "type": "OCR",
             "param": {
@@ -633,266 +751,97 @@
                     560
                 ]
             }
-        },
-        "next": [
-            "DailyDispatchSelectBedroomTime1",
-            "DailyDispatchSelectBedroomTime2",
-            "DailyDispatchSelectBedroomTime3",
-            "DailyDispatchSelectBedroomTime4"
-        ],
-        "rate_limit": 1000
+        }
     },
-    "DailyDispatchSelectDungeon": {
+    "DailyDispatchSelectBedroom": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "地牢"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Bedroom"
+                }
             }
         },
         "next": [
-            "DailyDispatchSelectDungeonTime1",
-            "DailyDispatchSelectDungeonTime2",
-            "DailyDispatchSelectDungeonTime3",
-            "DailyDispatchSelectDungeonTime4"
+            "DailyDispatchSelectBedroomTime1"
         ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectTraining": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "训练所"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectTrainingTime1",
-            "DailyDispatchSelectTrainingTime2",
-            "DailyDispatchSelectTrainingTime3",
-            "DailyDispatchSelectTrainingTime4"
-        ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectTreasureVault": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "宝藏库"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectTreasureVaultTime1",
-            "DailyDispatchSelectTreasureVaultTime2",
-            "DailyDispatchSelectTreasureVaultTime3",
-            "DailyDispatchSelectTreasureVaultTime4"
-        ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectSealRoom": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectSealRoomTime1",
-            "DailyDispatchSelectSealRoomTime2",
-            "DailyDispatchSelectSealRoomTime3",
-            "DailyDispatchSelectSealRoomTime4"
-        ],
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectBedroomAfterSwipe": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "魔王寝室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Bedroom"
+                }
             }
         },
         "next": [
-            "DailyDispatchSelectBedroomTime1",
-            "DailyDispatchSelectBedroomTime2",
-            "DailyDispatchSelectBedroomTime3",
-            "DailyDispatchSelectBedroomTime4"
+            "DailyDispatchSelectBedroomTime1"
         ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectDungeonAfterSwipe": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "地牢"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectDungeonTime1",
-            "DailyDispatchSelectDungeonTime2",
-            "DailyDispatchSelectDungeonTime3",
-            "DailyDispatchSelectDungeonTime4"
-        ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectTrainingAfterSwipe": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "训练所"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectTrainingTime1",
-            "DailyDispatchSelectTrainingTime2",
-            "DailyDispatchSelectTrainingTime3",
-            "DailyDispatchSelectTrainingTime4"
-        ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectTreasureVaultAfterSwipe": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "宝藏库"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectTreasureVaultTime1",
-            "DailyDispatchSelectTreasureVaultTime2",
-            "DailyDispatchSelectTreasureVaultTime3",
-            "DailyDispatchSelectTreasureVaultTime4"
-        ],
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectSealRoomAfterSwipe": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchSelectSealRoomTime1",
-            "DailyDispatchSelectSealRoomTime2",
-            "DailyDispatchSelectSealRoomTime3",
-            "DailyDispatchSelectSealRoomTime4"
-        ],
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectBedroomTime1": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "魔王寝室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Bedroom"
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": true,
-                "target_offset": [
-                    -155,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
             }
         },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
             "timeout": 1500
         },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "max_hit": 6,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
+        ],
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：选择魔王寝室 22 小时。"
+        }
     },
-    "DailyDispatchSelectBedroomTime2": {
+    "DailyDispatchSelectBedroomTime2": {"enabled": false},
+    "DailyDispatchSelectBedroomTime3": {"enabled": false},
+    "DailyDispatchSelectBedroomTime4": {"enabled": false},
+    "__DailyDispatchTitleDungeon": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "expected": [
-                    "魔王寝室"
+                    "地牢"
                 ],
                 "roi": [
                     130,
@@ -901,150 +850,97 @@
                     560
                 ]
             }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    -50,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        }
     },
-    "DailyDispatchSelectBedroomTime3": {
+    "DailyDispatchSelectDungeon": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "魔王寝室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    55,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Dungeon"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectDungeonTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
-    "DailyDispatchSelectBedroomTime4": {
+    "DailyDispatchSelectDungeonAfterSwipe": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "魔王寝室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    160,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Dungeon"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectDungeonTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectDungeonTime1": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "地牢"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Dungeon"
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": true,
-                "target_offset": [
-                    -155,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
             }
         },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
             "timeout": 1500
         },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "max_hit": 6,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
+        ],
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：选择地牢 22 小时。"
+        }
     },
-    "DailyDispatchSelectDungeonTime2": {
+    "DailyDispatchSelectDungeonTime2": {"enabled": false},
+    "DailyDispatchSelectDungeonTime3": {"enabled": false},
+    "DailyDispatchSelectDungeonTime4": {"enabled": false},
+    "__DailyDispatchTitleTraining": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "expected": [
-                    "地牢"
+                    "训练所"
                 ],
                 "roi": [
                     130,
@@ -1053,151 +949,97 @@
                     560
                 ]
             }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    -50,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        }
     },
-    "DailyDispatchSelectDungeonTime3": {
+    "DailyDispatchSelectTraining": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "地牢"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    55,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Training"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectTrainingTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
-    "DailyDispatchSelectDungeonTime4": {
+    "DailyDispatchSelectTrainingAfterSwipe": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "地牢"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    160,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Training"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectTrainingTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectTrainingTime1": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "训练所"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "Training"
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": true,
-                "target_offset": [
-                    -155,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
             }
         },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam",
-            "DailyDispatchSelectTrainingTime2"
-        ],
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
             "timeout": 1500
         },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "max_hit": 6,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
+        ],
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：选择训练所 22 小时。"
+        }
     },
-    "DailyDispatchSelectTrainingTime2": {
+    "DailyDispatchSelectTrainingTime2": {"enabled": false},
+    "DailyDispatchSelectTrainingTime3": {"enabled": false},
+    "DailyDispatchSelectTrainingTime4": {"enabled": false},
+    "__DailyDispatchTitleTreasureVault": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "expected": [
-                    "训练所"
+                    "宝藏库"
                 ],
                 "roi": [
                     130,
@@ -1206,153 +1048,97 @@
                     560
                 ]
             }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    -50,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam",
-            "DailyDispatchSelectTrainingTime3"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        }
     },
-    "DailyDispatchSelectTrainingTime3": {
+    "DailyDispatchSelectTreasureVault": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "训练所"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    55,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "TreasureVault"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam",
-            "DailyDispatchSelectTrainingTime4"
+            "DailyDispatchSelectTreasureVaultTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
-    "DailyDispatchSelectTrainingTime4": {
+    "DailyDispatchSelectTreasureVaultAfterSwipe": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "训练所"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    160,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "TreasureVault"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam",
-            "DailyDispatchReturnOverviewFromSelection"
+            "DailyDispatchSelectTreasureVaultTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectTreasureVaultTime1": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "宝藏库"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "TreasureVault"
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": true,
-                "target_offset": [
-                    -155,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
             }
         },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
             "timeout": 1500
         },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "max_hit": 6,
+        "next": [
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
+        ],
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ],
+        "focus": {
+            "Node.Action.Starting": "派遣：选择宝藏库 22 小时。"
+        }
     },
-    "DailyDispatchSelectTreasureVaultTime2": {
+    "DailyDispatchSelectTreasureVaultTime2": {"enabled": false},
+    "DailyDispatchSelectTreasureVaultTime3": {"enabled": false},
+    "DailyDispatchSelectTreasureVaultTime4": {"enabled": false},
+    "__DailyDispatchTitleSealRoom": {
         "recognition": {
             "type": "OCR",
             "param": {
                 "expected": [
-                    "宝藏库"
+                    "封印密室"
                 ],
                 "roi": [
                     130,
@@ -1361,258 +1147,91 @@
                     560
                 ]
             }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    -50,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        }
     },
-    "DailyDispatchSelectTreasureVaultTime3": {
+    "DailyDispatchSelectSealRoom": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "宝藏库"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    55,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "SealRoom"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectSealRoomTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
-    "DailyDispatchSelectTreasureVaultTime4": {
+    "DailyDispatchSelectSealRoomAfterSwipe": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "宝藏库"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    160,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "SealRoom"
+                }
             }
         },
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "DailyDispatchSelectSealRoomTime1"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "timeout": 3500,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
+        ]
     },
     "DailyDispatchSelectSealRoomTime1": {
         "recognition": {
-            "type": "OCR",
+            "type": "Custom",
             "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
+                "custom_recognition": "DailyDispatchHours",
+                "custom_recognition_param": {
+                    "mode": "SealRoom"
+                }
             }
         },
         "action": {
-            "type": "Click",
+            "type": "Custom",
             "param": {
-                "target": true,
-                "target_offset": [
-                    -155,
-                    125,
-                    0,
-                    0
-                ]
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {
+                    "recheck_roi": [
+                        145,
+                        215,
+                        116,
+                        550
+                    ]
+                }
             }
         },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
         "pre_wait_freezes": {
             "time": 300,
             "target": true,
             "timeout": 1500
         },
-        "post_delay": 300,
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectSealRoomTime2": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    -50,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
+        "max_hit": 6,
         "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+            "[JumpBack]CommonWaitLoading",
+            "DailyDispatchCheckPreconfiguredTeam",
+            "DailyDispatchCorrectShortTime"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
-    },
-    "DailyDispatchSelectSealRoomTime3": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    55,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
+        "timeout": 4500,
+        "rate_limit": 400,
+        "on_error": [
+            "DailyDispatchHoursUnavailable"
         ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
+        "focus": {
+            "Node.Action.Starting": "派遣：选择封印密室 22 小时。"
+        }
     },
-    "DailyDispatchSelectSealRoomTime4": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "expected": [
-                    "封印密室"
-                ],
-                "roi": [
-                    130,
-                    200,
-                    470,
-                    560
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true,
-                "target_offset": [
-                    160,
-                    125,
-                    0,
-                    0
-                ]
-            }
-        },
-        "next": [
-            "DailyDispatchCheckPreconfiguredTeam"
-        ],
-        "pre_wait_freezes": {
-            "time": 300,
-            "target": true,
-            "timeout": 1500
-        },
-        "post_delay": 300,
-        "rate_limit": 1000
-    },
+    "DailyDispatchSelectSealRoomTime2": {"enabled": false},
+    "DailyDispatchSelectSealRoomTime3": {"enabled": false},
+    "DailyDispatchSelectSealRoomTime4": {"enabled": false},
     "DailyDispatchSwipeLocationListDown": {
         "recognition": {
             "type": "DirectHit"
@@ -1646,13 +1265,16 @@
             "type": "And",
             "param": {
                 "all_of": [
-                    "__DailyDispatchStartButton"
+                    "__DailyDispatchStartButton",
+                    "__DailyDispatchRoomSelected",
+                    "__DailyDispatchHours22Selected"
                 ]
             }
         },
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyDispatchNeedSelectRoom",
+            "DailyDispatchCorrectShortTime",
             "DailyDispatchLaunchReady",
             "DailyDispatchOpenEmptyTeam"
         ],
@@ -1711,7 +1333,8 @@
                 "all_of": [
                     "__DailyDispatchRoomSelected",
                     "__DailyDispatchFiveEmptySlots",
-                    "__DailyDispatchFirstEmptySlot"
+                    "__DailyDispatchFirstEmptySlot",
+                    "__DailyDispatchHours22Selected"
                 ],
                 "box_index": 2
             }
@@ -1720,10 +1343,26 @@
             "type": "Custom",
             "param": {
                 "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {"recheck_roi": [110, 945, 95, 105]}
+                "custom_action_param": {
+                    "recheck_roi": [
+                        110,
+                        945,
+                        95,
+                        105
+                    ]
+                }
             }
         },
-        "pre_wait_freezes": {"time": 300, "target": [110, 945, 500, 105], "timeout": 1500},
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": [
+                110,
+                945,
+                500,
+                105
+            ],
+            "timeout": 1500
+        },
         "max_hit": 3,
         "next": [
             "[JumpBack]CommonWaitLoading",
@@ -1732,7 +1371,9 @@
         ],
         "timeout": 8000,
         "rate_limit": 400,
-        "on_error": ["DailyDispatchRecheckBeforeAbort"],
+        "on_error": [
+            "DailyDispatchRecheckBeforeAbort"
+        ],
         "focus": {
             "Node.Action.Starting": "派遣队伍暂时显示全空，点击前复查选房状态和五个空槽"
         }
@@ -1904,17 +1545,26 @@
         },
         "action": {
             "type": "Click",
-            "param": {"target": true}
+            "param": {
+                "target": true
+            }
         },
-        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "pre_wait_freezes": {
+            "time": 300,
+            "target": true,
+            "timeout": 1500
+        },
         "max_hit": 3,
         "next": [
             "[JumpBack]CommonWaitLoading",
-            "DailyDispatchLaunchReady"
+            "DailyDispatchLaunchReady",
+            "DailyDispatchCorrectShortTime"
         ],
         "timeout": 8000,
         "rate_limit": 500,
-        "on_error": ["DailyDispatchRecheckBeforeAbort"],
+        "on_error": [
+            "DailyDispatchRecheckBeforeAbort"
+        ],
         "focus": {
             "Node.Action.Starting": "返回派遣选房页，重新检查队伍能否出发"
         }
