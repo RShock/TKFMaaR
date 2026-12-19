@@ -2144,6 +2144,7 @@ internal static class DispatchDevice
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         var wait = timeout.Token;
+        string pending = "等待管理程序返回所选实例";
         try
         {
             var instance = await ReadInstance(device, wait);
@@ -2186,29 +2187,38 @@ internal static class DispatchDevice
                 if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
                 if ((string)instance?["launchError"] is string error && (bool?)instance["running"] != true)
                     throw new InvalidOperationException("模拟器启动失败：" + error);
-                if ((bool?)instance?["running"] == true && !string.IsNullOrWhiteSpace((string)instance["serial"])
-                    && ((string)instance["vendor"] != "ld" || (int)instance["pid"] > 0) && await Ready(device, wait))
+                if (instance == null) pending = "管理程序暂未列出所选实例";
+                else if ((bool?)instance["running"] != true || ((string)instance["vendor"] == "ld" && (int)instance["pid"] <= 0))
+                    pending = "管理程序尚未确认实例进程已启动";
+                else if (string.IsNullOrWhiteSpace((string)instance["serial"]))
+                    pending = "管理程序未返回可用的 ADB 地址，请检查实例网络及 ADB 调试设置";
+                else
                 {
-                    var confirmed = await ReadInstance(device, wait, allowMissing: allowStart);
-                    wait.ThrowIfCancellationRequested();
-                    CheckTarget(processor, device);
-                    if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
-                    if ((bool?)confirmed?["running"] == true && (string)confirmed["serial"] == (string)device["serial"]
-                        && (int)instance["pid"] == (int)confirmed["pid"])
+                    pending = $"ADB {(string)device["serial"]} 未确认 Android 开机完成，请检查连接及调试授权";
+                    if (await Ready(device, wait))
                     {
-                        device["instance_info"] = confirmed;
-                        processor.AddLog(label + $"ADB 设备 {(string)device["serial"]} 已就绪。", changeColor: false);
-                        return;
+                        pending = "复核时实例状态、ADB 地址或进程未能确认";
+                        var confirmed = await ReadInstance(device, wait, allowMissing: allowStart);
+                        wait.ThrowIfCancellationRequested();
+                        CheckTarget(processor, device);
+                        if (sharedBusy()) throw new InvalidOperationException("设备正在执行其他任务");
+                        if ((bool?)confirmed?["running"] == true && (string)confirmed["serial"] == (string)device["serial"]
+                            && (int)instance["pid"] == (int)confirmed["pid"])
+                        {
+                            device["instance_info"] = confirmed;
+                            processor.AddLog(label + $"ADB 设备 {(string)device["serial"]} 已就绪。", changeColor: false);
+                            return;
+                        }
                     }
                 }
-                if (!allowStart) throw new InvalidOperationException("所选实例的 ADB 尚未就绪，自动启动模拟器已关闭");
+                if (!allowStart) throw new InvalidOperationException("自动启动模拟器已关闭：" + pending);
                 await Task.Delay(2000, wait);
                 instance = await ReadInstance(device, wait, allowMissing: true);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InvalidOperationException("等待所选模拟器就绪超过三分钟，请检查实例状态及 ADB 调试设置");
+            throw new InvalidOperationException("等待所选模拟器就绪超过三分钟：" + pending);
         }
     }
 

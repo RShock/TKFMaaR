@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -74,13 +75,15 @@ internal static class EmulatorInventory
             {
                 if (!int.TryParse(row["index"]?.ToString(), out int id) || id < 0 || (index != null && index != id)) continue;
                 bool? running = bool.TryParse(row["is_process_started"]?.ToString(), out bool started) ? started : null;
-                string serial = Endpoint(row["adb_host_ip"]?.ToString(), row["adb_port"]);
+                string serial = Endpoint(row);
                 if (index != null && running == true && serial.Length == 0)
                 {
                     var endpoints = ParseMuMu(await Run(manager, ["adb", "--vmindex", argument], Encoding.UTF8, token));
                     var address = endpoints is JsonObject endpointsObject && endpointsObject[argument] is JsonObject child
                         ? child : endpoints as JsonObject;
-                    serial = Endpoint(address?["adb_host"]?.ToString(), address?["adb_port"]);
+                    // Some versions return a single row, others a map keyed by instance number.
+                    if (address != null && (address["index"] == null || address["index"]!.ToString() == argument))
+                        serial = Endpoint(address);
                 }
                 string? error = int.TryParse(row["launch_err_code"]?.ToString(), out int errorCode) && errorCode != 0
                     ? row["launch_err_msg"]?.ToString() ?? errorCode.ToString(CultureInfo.InvariantCulture) : null;
@@ -111,10 +114,30 @@ internal static class EmulatorInventory
         return JsonSerializer.Serialize(instances, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
     }
 
-    private static string Endpoint(string? host, JsonNode? portNode) =>
-        (host is "127.0.0.1" or "localhost" or "::1" or "[::1]")
-        && int.TryParse(portNode?.ToString(), out int port) && port is > 0 and <= 65535
-            ? $"{(host == "::1" ? "[::1]" : host)}:{port.ToString(CultureInfo.InvariantCulture)}" : "";
+    private static string Endpoint(JsonObject row)
+    {
+        if (!int.TryParse(row["adb_port"]?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            || port is <= 0 or > 65535) return "";
+
+        // MuMu reports the guest's LAN address in bridge mode instead of a loopback port.
+        // Accept only literal private IPv4 addresses from this instance, never arbitrary DNS names.
+        foreach (var field in new[] { "adb_host_ip", "adb_host" })
+        {
+            string? host = row[field]?.ToString().Trim();
+            if (string.IsNullOrEmpty(host)) continue;
+            if (host is "::1" or "[::1]") host = "[::1]";
+            else if (host is not ("127.0.0.1" or "localhost"))
+            {
+                if (!IPAddress.TryParse(host, out var ip) || ip.ToString() != host) continue;
+                var bytes = ip.GetAddressBytes();
+                if (bytes.Length != 4 || !(bytes[0] == 10
+                    || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+                    || (bytes[0] == 192 && bytes[1] == 168))) continue;
+            }
+            return $"{host}:{port.ToString(CultureInfo.InvariantCulture)}";
+        }
+        return "";
+    }
 
     private static IEnumerable<JsonObject> MuMuRows(string output) => ParseMuMu(output) switch
     {

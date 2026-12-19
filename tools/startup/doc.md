@@ -16,6 +16,7 @@
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
 - `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
 - `EmulatorInventory.cs` 读取 Windows 安装记录，调用 MuMu 和雷电的只读管理命令枚举实例。用户补录的管理程序由前端传入，单次查询有超时。
+- MuMu 的 `info` 与指定实例的 `adb` 查询都读取 `adb_host_ip` / `adb_host` 和 `adb_port`。保留回环地址，桥接仅接受标准私网 IPv4 和有效端口；不用任意主机名、公网地址或其他实例的结果。
 
 ## 约束
 
