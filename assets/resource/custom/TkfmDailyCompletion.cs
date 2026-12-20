@@ -93,7 +93,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<DragItemViewModel, (long RunId, string Reason)> guildRewardSkips = new();
     private readonly TkfmFailureIcon failureIcon = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
-    private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "", IBrush? Color = null);
+    private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "",
+        IBrush? Color = null, string? Warning = null);
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, string Value, bool Failed)> accountLabels = new();
     private bool reportedError;
 
@@ -517,6 +518,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             if (badge.Color != null) run.Foreground = badge.Color;
             inlines.Add(run);
         }
+        if (badge.Warning is { } warning)
+            inlines.Add(new Run("  " + warning) { Foreground = Brushes.Red });
         labels[title] = (label.Column, label.Text, badge);
     }
 
