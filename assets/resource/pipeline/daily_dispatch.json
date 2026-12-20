@@ -488,7 +488,7 @@
         "max_hit": 6,
         "rate_limit": 1000,
         "focus": {
-            "Node.Action.Starting": "派遣房间尚未选中，按地点优先级查找 22 小时档"
+            "Node.Action.Starting": "派遣房间尚未选中，按地点优先级查找 最高已解锁档"
         }
     },
     "__DailyDispatchRoomLocked": {
@@ -567,7 +567,7 @@
         ],
         "rate_limit": 1000,
         "focus": {
-            "Node.Action.Succeeded": "派遣：已复核选中 22 小时，点击出发，等待总览确认。"
+            "Node.Action.Succeeded": "派遣：已复核选中 最高已解锁档，点击出发，等待总览确认。"
         }
     },
     "__DailyDispatchStartButton": {
@@ -643,6 +643,46 @@
                     550
                 ],
                 "threshold": 0.88
+            }
+        }
+    },
+    "__DailyDispatchHours6Label": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours6Label720.png",
+                "roi": [145, 215, 116, 550],
+                "threshold": 0.82
+            }
+        }
+    },
+    "__DailyDispatchHours9Label": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours9Label720.png",
+                "roi": [145, 215, 116, 550],
+                "threshold": 0.82
+            }
+        }
+    },
+    "__DailyDispatchHours12Label": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours12Label720.png",
+                "roi": [145, 215, 116, 550],
+                "threshold": 0.82
+            }
+        }
+    },
+    "__DailyDispatchHours22Label": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "DailyDispatch/Hours22Label720.png",
+                "roi": [460, 215, 116, 550],
+                "threshold": 0.82
             }
         }
     },
@@ -726,7 +766,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：检测到上次保留的短时档，改选同一房间的 22 小时。"
+            "Node.Action.Starting": "派遣：检测到上次保留的短时档，改选同一房间的 最高已解锁档。"
         }
     },
     "DailyDispatchHoursUnavailable": {
@@ -734,7 +774,7 @@
             "TkfmTaskFailure"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：未能确认选中 22 小时，不使用短时档出发。"
+            "Node.Action.Starting": "派遣：未能确认房间最高已解锁档，不出发。"
         }
     },
     "__DailyDispatchTitleBedroom": {
@@ -830,7 +870,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：选择魔王寝室 22 小时。"
+            "Node.Action.Starting": "派遣：选择魔王寝室 最高已解锁档。"
         }
     },
     "DailyDispatchSelectBedroomTime2": {"enabled": false},
@@ -929,7 +969,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：选择地牢 22 小时。"
+            "Node.Action.Starting": "派遣：选择地牢 最高已解锁档。"
         }
     },
     "DailyDispatchSelectDungeonTime2": {"enabled": false},
@@ -1028,7 +1068,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：选择训练所 22 小时。"
+            "Node.Action.Starting": "派遣：选择训练所 最高已解锁档。"
         }
     },
     "DailyDispatchSelectTrainingTime2": {"enabled": false},
@@ -1127,7 +1167,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：选择宝藏库 22 小时。"
+            "Node.Action.Starting": "派遣：选择宝藏库 最高已解锁档。"
         }
     },
     "DailyDispatchSelectTreasureVaultTime2": {"enabled": false},
@@ -1226,7 +1266,7 @@
             "DailyDispatchHoursUnavailable"
         ],
         "focus": {
-            "Node.Action.Starting": "派遣：选择封印密室 22 小时。"
+            "Node.Action.Starting": "派遣：选择封印密室 最高已解锁档。"
         }
     },
     "DailyDispatchSelectSealRoomTime2": {"enabled": false},
