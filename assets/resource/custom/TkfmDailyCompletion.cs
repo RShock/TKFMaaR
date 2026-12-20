@@ -428,6 +428,10 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                         var showElapsed = !hasBadge && task.IsRunElapsedVisible;
                         if (elapsed != null && elapsed.IsVisible != showElapsed)
                             elapsed.SetCurrentValue(Visual.IsVisibleProperty, showElapsed);
+                        // Add the notice after deciding timer visibility; it is not a task state.
+                        if (task.InterfaceItem?.Entry == "DailyDispatchStart"
+                            && vm.Processor.InstanceConfiguration.GetValue("TkfmDispatchSpreadWarningV2", false))
+                            text = (text ?? new StatusBadge("")) with { Warning = "需要人工干预" };
                         if (title == null || text == null) continue;
                         shown.Add(title);
                         Show(title, text.Value);

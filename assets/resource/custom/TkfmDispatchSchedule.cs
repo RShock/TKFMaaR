@@ -200,6 +200,7 @@ public sealed class TkfmDispatchSchedule : IMaaCustomAction
                 int longest = seconds.Max();
                 var due = observedAt.AddSeconds(longest + 5);
                 clock.RecordCountdown(processor, due.ToString("O"));
+                ReportDispatchSpread(processor, seconds, longest);
                 if (fromDrawer)
                     processor.AddLog("[智能派遣] 左侧三队均在派遣中，本轮已完成。", changeColor: false);
             }
@@ -210,6 +211,29 @@ public sealed class TkfmDispatchSchedule : IMaaCustomAction
             if (fromDrawer) return false;
         }
         return !context.IsCancellationRequested;
+    }
+
+    // Advisory only: never change the reservation, task result or recovery path.
+    private static void ReportDispatchSpread(MaaProcessor processor, List<int> seconds, int longest)
+    {
+        // The old three-minute flag has no duration and cannot be reclassified.
+        const string key = "TkfmDispatchSpreadWarningV2";
+        const int warningSeconds = 2 * 60 * 60;
+        try
+        {
+            int shortest = seconds.Min();
+            int spread = longest - shortest;
+            bool warn = spread > warningSeconds;
+            if (warn)
+            {
+                string gap = TimeSpan.FromSeconds(spread).ToString("c", CultureInfo.InvariantCulture);
+                processor.AddLog($"[每日派遣] 需要人工干预：第{seconds.IndexOf(shortest) + 1}队最早完成，"
+                    + $"与最晚完成的队伍相差 {gap}。请留意提前完成的队伍，任务继续执行。", Brushes.Red);
+            }
+            var config = processor.InstanceConfiguration;
+            if (config.GetValue(key, false) != warn) config.SetValue(key, warn);
+        }
+        catch (Exception ex) { LoggerHelper.Error("TKFMaa 派遣时间差提醒：" + ex.Message); }
     }
 
     private static bool Succeeded(IMaaContext context, string entry, JObject overrides) =>
