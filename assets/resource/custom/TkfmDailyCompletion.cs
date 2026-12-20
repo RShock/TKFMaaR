@@ -27,6 +27,7 @@ using SkiaSharp;
 
 public sealed class TkfmDailyCompletion : IMaaCustomAction
 {
+    internal const string TrainingNoticeKey = "TkfmTrainingNoItemsV1";
     private const string ServiceKey = "TKFMaa.DailyCompletion.Service";
     public string Name { get; set; } = "TkfmDailyCompletion";
 
@@ -41,9 +42,24 @@ public sealed class TkfmDailyCompletion : IMaaCustomAction
 
     public bool Run<T>(T context, in RunArgs args, in RunResults results) where T : IMaaContext
     {
-        if (args.NodeName != "DailyGuildRewardStart") return true;
+        bool noItems = args.NodeName == "DailyTrainingNoItemsNotice";
+        bool trainingNotice = noItems || args.NodeName == "DailyTrainingClearItemsNotice";
+        if (!trainingNotice && args.NodeName != "DailyGuildRewardStart") return true;
         var processor = MaaProcessor.Processors.ToArray().FirstOrDefault(p => context.Tasker.Equals(p.MaaTasker));
-        if (processor == null || context.IsCancellationRequested) return false;
+        if (context.IsCancellationRequested) return false;
+        if (processor == null) return trainingNotice;
+        if (trainingNotice)
+        {
+            // Inventory exhaustion is advisory, never a queue or recovery failure.
+            try
+            {
+                if (noItems) processor.AddLog("[调教] 无调教道具，已返回主页，继续下一项。", Brushes.Red);
+                var config = processor.InstanceConfiguration;
+                if (config.GetValue(TrainingNoticeKey, false) != noItems) config.SetValue(TrainingNoticeKey, noItems);
+            }
+            catch (Exception ex) { LoggerHelper.Error("TKFMaa 调教道具提醒：" + ex.Message); }
+            return true;
+        }
         try
         {
             if (!context.GetNodeData(args.NodeName, out var raw)) return false;
@@ -432,6 +448,9 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                         if (task.InterfaceItem?.Entry == "DailyDispatchStart"
                             && vm.Processor.InstanceConfiguration.GetValue("TkfmDispatchSpreadWarningV2", false))
                             text = (text ?? new StatusBadge("")) with { Warning = "需要人工干预" };
+                        if (task.InterfaceItem?.Entry == "DailyTrainingStart"
+                            && vm.Processor.InstanceConfiguration.GetValue(TkfmDailyCompletion.TrainingNoticeKey, false))
+                            text = (text ?? new StatusBadge("")) with { Warning = "无调教道具" };
                         if (title == null || text == null) continue;
                         shown.Add(title);
                         Show(title, text.Value);

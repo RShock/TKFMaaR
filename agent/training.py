@@ -19,7 +19,7 @@ from maa.pipeline import JOCR
 
 from common import safe_json_loads
 from maa_ops import android_back, box_center, click_point, find_match
-from training_digits import CUTOFFS, read_stocks, save_stock_sample, stock_row, white_masks
+from training_digits import CUTOFFS, read_stocks, save_item_sample, save_stock_sample, stock_row, white_masks
 
 
 PREFIX = "__DailyTraining"
@@ -78,6 +78,8 @@ class TrainingSession:
     energy_reserve_reached: bool = False
     room: int = 3
     capacity: tuple[int, int] | None = None
+    no_items: bool = False
+    empty_tiers: dict[str, set[int | None]] = field(default_factory=dict)
     empty_tabs: set[str] = field(default_factory=set)
     unresolved_tabs: dict[str, str] = field(default_factory=dict)
     item_tier: int | None = None
@@ -85,6 +87,7 @@ class TrainingSession:
     item_read_failures: int = 0
     selection: tuple | None = None
     selection_tries: int = 0
+    selection_probe: tuple | None = None
     zero_batches: int = 0
     finish_probe_until: float = 0.0
     finish_deadline: float | None = None
@@ -316,6 +319,26 @@ def _record_stock_failure(session, image, shift, tab, item):
     _log(session, f"库存取样 {path}，识别详情 {item['stock_ocr']!r}。")
 
 
+def _selection_mark(context, image, x, shift):
+    # The two cyan pointers sit outside the item rim. Restrict the template to
+    # the left pointer: blue item art and the opposite corner are not anchors.
+    top = 1060 + shift
+    corner = bool(_find(context, image, "SelectedCorner", (x - 54, top, 32, 34)))
+    b, g, r = np.moveaxis(image[top:top + 30, x - 52:x + 52, :3].astype(np.int16), -1, 0)
+    cyan = (b >= 155) & (g >= 140) & (b - r >= 43) & (g - r >= 32) & (np.abs(b - g) <= 38)
+    left = np.count_nonzero(cyan[8:27, 2:21])
+    right = np.count_nonzero(cyan[8:27, 83:102])
+    # The selected halo is above the normal blue rim. Require a broad, thin
+    # arc rather than a single bright patch in the animated background.
+    arc = np.count_nonzero(cyan[:12, 31:73].any(axis=0))
+    paired = left >= 20 and right >= 20
+    if corner and (paired or arc >= 25):
+        return "template"
+    if paired and arc >= 25:
+        return "halo"
+    return None
+
+
 def _snapshot(context, image, tab, shift, session: TrainingSession):
     energy_texts = [text for text, _ in _ocr(context, image, ENERGY_ROI)]
     progress_texts = [text for text, _ in _ocr(context, image, PROGRESS_ROI)]
@@ -368,12 +391,19 @@ def _snapshot(context, image, tab, shift, session: TrainingSession):
         for name, candidates in (("value", values), ("percent", percents), ("count", counts)):
             if len(candidates) == 1:
                 data[name] = candidates[0]
-        data["selected"] = bool(_find(context, image, "SelectedCorner", (x - 54, 1060 + shift, 108, 40)))
+        if not session.pending:
+            data["selected"] = _selection_mark(context, image, x, shift)
         # Legacy allow-rare preferences never override this hard prohibition.
         data["forbidden"] = (
             (tab == "common" and index == 3)
             or (data["value"] is not None and data["value"] >= 2000)
             or bool(_find(context, image, "ForbiddenFruit", (x - 54, 1070 + shift, 108, 98)))
+        )
+        # An unfilled event slot has a plus sign, not a zero inventory label.
+        data["vacant"] = (
+            not session.pending and tab == "event" and not data["forbidden"]
+            and data["value"] is None and data["percent"] is None and data["count"] is None
+            and bool(_find(context, image, "VacantItem", (x - 30, 1088 + shift, 60, 60)))
         )
         if not data["forbidden"] and data["value"] is not None:
             slots.append((index, x, stock_ocr))
@@ -601,11 +631,58 @@ def _finish_room(session, energy):
     _log(session, f"第{session.room}房已满，{budget}。{outcome}。")
 
 
+def _empty_tiers(items):
+    """Only cache negative evidence. None denotes the whole usable tab."""
+    if any(item["value"] is None and item["count"] != 0 for item in items):
+        return set()
+    empty = {
+        tier for tier, values in TIER_VALUES.items()
+        if all(item["count"] == 0 for item in items if item["value"] in values)
+    }
+    if all(item["count"] == 0 for item in items):
+        empty.add(None)
+    return empty
+
+
+def _preferred_tab(session):
+    return next((
+        name for name in session.tabs
+        if name not in session.empty_tabs and name not in session.unresolved_tabs
+        and session.item_tier not in session.empty_tiers.get(name, ())
+    ), None)
+
+
+def _advance_tier(session):
+    tier = session.item_tier
+    if session.mode == "fallback":
+        session.stop = "通用栏没有库存足够且不会溢出的最低级素材"
+    elif session.unresolved_tabs:
+        details = "、".join(session.unresolved_tabs.values())
+        session.stop = f"没有可安全使用的{tier}级道具，仍有库存未确认，停止调教。{details}"
+    elif session.tier_has_stock_that_would_overflow:
+        session.stop = f"{tier}级道具仍有库存，剩余进度无法安全容纳，停止调教"
+    elif all(None in session.empty_tiers.get(name, ()) for name in session.tabs):
+        session.no_items = True
+        session.stop = "无调教道具：通用、活动两栏可用道具均已耗尽，返回主页继续下一项"
+    elif tier in (3, 2) and all(tier in session.empty_tiers.get(name, ()) for name in session.tabs):
+        session.item_tier = tier - 1
+        session.empty_tabs.clear()
+        session.selection_probe = None
+        session.item_read_failures = 0
+        low, high = TIER_VALUES[tier - 1]
+        _log(session, f"两栏{tier}级道具已用完，改用{low}／{high}分的{tier - 1}级道具。")
+        return
+    else:
+        session.stop = "允许的两栏均无可明确使用且不会溢出的道具"
+    _log(session, session.stop)
+
+
 def _step(context, image, session):
     # Measure stability between fresh screenshots, excluding variable OCR time.
     frame_time = time.monotonic()
     page = _page(context, image)
     if page is None:
+        session.selection_probe = None
         if session.pending:
             session.pending.pop("last_count", None)
             if time.monotonic() >= _settlement_deadline(session):
@@ -620,6 +697,7 @@ def _step(context, image, session):
         session.finish_deadline = time.monotonic() + ROOM_FINISH_WAIT
         _log(session, "房间进度已达100%，等待结束动画与剧情邀请。")
     if snapshot is None:
+        session.selection_probe = None
         session.read_failures += 1
         if session.pending:
             session.pending.pop("last_count", None)
@@ -659,33 +737,25 @@ def _step(context, image, session):
     if _stop_at_budget(session, snapshot["energy"]):
         _log(session, f"{session.stop}；当前剩余调教点{snapshot['energy']}，房间进度{snapshot['progress'] / 100:.2f}%。")
         return
-    preferred = next(
-        (name for name in session.tabs if name not in session.empty_tabs and name not in session.unresolved_tabs), None
-    )
-    if preferred is None:
-        if session.mode == "fallback":
-            session.stop = "通用栏没有库存足够且不会溢出的最低级素材"
-            _log(session, session.stop)
-        elif session.unresolved_tabs:
-            details = "、".join(session.unresolved_tabs.values())
-            session.stop = f"没有可安全使用的{session.item_tier}级道具，仍有库存未确认，停止调教。{details}"
-            _log(session, session.stop)
-        elif session.item_tier == 3 and not session.tier_has_stock_that_would_overflow:
-            session.item_tier = 2
-            session.empty_tabs.clear()
-            _log(session, "两栏三级道具已用完，改用200／240分的二级道具。")
-        else:
-            session.stop = (
-                "三级道具仍有库存，剩余进度无法安全容纳，停止调教"
-                if session.item_tier == 3 else "允许的两栏均无可明确使用且不会溢出的道具"
-            )
-            _log(session, session.stop)
-        return
-
     items = [
         item for item in snapshot["items"]
-        if not item["forbidden"] and (session.mode != "fallback" or (tab == "common" and item["index"] == 0))
+        if not item["forbidden"] and not item.get("vacant")
+        and (session.mode != "fallback" or (tab == "common" and item["index"] == 0))
     ]
+    # This is a complete, non-settlement frame. Cache neither the usable count
+    # nor the selected slot: both must come from the current screen before input.
+    session.empty_tiers[tab] = _empty_tiers(items)
+    preferred = _preferred_tab(session)
+    if preferred is None:
+        _advance_tier(session)
+        return
+    if tab != preferred:
+        session.selection_probe = None
+        result = _find(context, image, "CommonTab" if preferred == "common" else "EventTab")
+        if result:
+            _log(session, f"切换到{'通用' if preferred == 'common' else '活动'}栏检查可用道具。")
+            _click(context, _center(result.box))
+        return
     tier_values = TIER_VALUES.get(session.item_tier)
     stocked = [
         item for item in items
@@ -693,18 +763,13 @@ def _step(context, image, session):
         and (tier_values is None or item["value"] in tier_values)
     ]
     bounds = session.capacity
-    if tier_values is None or (tab == preferred and stocked):
+    if stocked:
         bounds = _capacity(snapshot, bounds)
         if bounds is None:
             session.stop = "无法用实际加成和百分比约束房间上限，停止消耗"
             _log(session, session.stop)
             return
         session.capacity = bounds
-    if tab != preferred:
-        result = _find(context, image, "CommonTab" if preferred == "common" else "EventTab")
-        if result:
-            _click(context, _center(result.box))
-        return
     remaining, max_remaining = _remaining_range(snapshot["progress"], bounds) if bounds is not None else (0, 0)
     eligible = [item for item in stocked if item["value"] <= remaining]
     item_limit = remaining if session.finishing_item_used else min(max_remaining, remaining + FINISH_OVERFLOW_LIMIT)
@@ -715,8 +780,7 @@ def _step(context, image, session):
         uncertain = [
             item for item in items
             if (item["value"] in tier_values and item["count"] is None)
-            or (item["value"] is None and item["count"] != 0
-                and (item["count"] is not None or item["percent"] is not None))
+            or (item["value"] is None and item["count"] != 0)
         ]
         # An unreadable event stock is neither zero nor usable. It must not block
         # a verified peer, authorize a tier change, or mask an unknown score.
@@ -750,26 +814,47 @@ def _step(context, image, session):
                 if unresolved["count"] is None and unresolved["value"] is not None and unresolved["value"] <= item_limit:
                     _record_stock_failure(session, image, shift, tab, unresolved)
         session.empty_tabs.add(tab)
-        if session.item_tier == 3 and stocked:
+        if session.item_tier is not None and stocked:
             session.tier_has_stock_that_would_overflow = True
         tab_label = "通用" if tab == "common" else "活动"
         tier_label = f"{session.item_tier}级" if session.item_tier is not None else ""
         if session.mode != "fallback":
-            _log(session, f"{tab_label}栏无安全可用的{tier_label}道具，尝试备用栏。")
+            _log(session, f"{tab_label}栏无安全可用的{tier_label}道具。")
         return
     item = min(eligible, key=lambda data: (data["value"], data["index"]))
     selected = [data["index"] for data in snapshot["items"] if data["selected"]]
     selection = (tab, item["index"])
+    # A three-part halo can survive a template miss on a different background.
+    # Confirm that fallback on a fresh frame before authorizing resource input.
+    if selected == [item["index"]] and item["selected"] == "halo":
+        if session.selection_probe != selection:
+            session.selection_probe = selection
+            return
+    else:
+        session.selection_probe = None
     if selected != [item["index"]]:
         if selection != session.selection:
             session.selection, session.selection_tries = selection, 0
-        session.selection_tries += 1
-        if session.selection_tries > 3:
-            session.stop = "三次选物后仍无法确认选中标记，未执行调教"
-            _log(session, session.stop)
+        target = f"{'通用' if tab == 'common' else '活动'}第{item['index'] + 1}格（+{item['value']}）"
+        seen = "、".join(f"第{i + 1}格" for i in selected) or "无"
+        if session.selection_tries >= 3:
+            session.stop = f"三次选择{target}后仍无法唯一确认选中标记（识别到：{seen}），停止消耗"
+            try:
+                strip = image[1008 + shift:1170 + shift, 130:590, :3]
+                path = save_item_sample(strip, tab, item["index"], "Selection")
+                _log(session, f"{session.stop}。道具栏取样：{path}")
+            except OSError as error:
+                _log(session, f"{session.stop}。道具栏取样失败：{error}")
             return
-        _click(context, (CENTERS[item["index"]], 1120 + shift))
+        session.selection_tries += 1
+        _log(session, f"选择{target}，当前选中：{seen}，第{session.selection_tries}/3次。")
+        point = (CENTERS[item["index"]], 1120 + shift)
+        if session.selection_tries == 1:
+            _click(context, point)
+        elif not click_point(context, point, hold_ms=150):
+            raise RuntimeError(f"选物输入未确认：{point}")
         return
+    session.selection_probe = None
     session.selection_tries = 0
     if "独立数字行" in item["stock_ocr"]:
         _log(session, f"{_stock_summary(item)}，按数字轮廓与独立复读确认库存{item['count']}。")
@@ -868,7 +953,7 @@ class DailyTrainingInitialize(CustomAction):
                 f"本轮计划{plan}，跨房间累计，预留{ENERGY_RESERVE}点调教点。"
                 "按画面计算安全连点批次，核对实际消耗后补漏点。"
                 "禁用桃子与高价值道具，禁止购买及补充能量。"
-                + ("优先使用500／600分三级道具，耗尽后改用200／240分二级道具。" if prefer_tier_three else ""),
+                + ("按三级、二级、一级顺序使用道具，确认两栏同级耗尽后再降档。" if prefer_tier_three else ""),
             )
             return True
         except Exception as error:
@@ -886,7 +971,7 @@ class DailyTrainingPrepareFailureResume(CustomAction):
         if session.stop == RETRYABLE_READ_STOP:
             session.stop = ""
             session.read_failures = 0
-        if session.stop and not (session.goal_met or session.energy_reserve_reached):
+        if session.stop and not (session.goal_met or session.energy_reserve_reached or session.no_items):
             _log(session, f"继续任务：安全停止条件仍有效。{session.stop}")
             return False
         _log(session, f"继续任务：保留本轮已确认{session.confirmed}次、已发出{session.issued}次及原目标。")
@@ -900,9 +985,13 @@ class DailyTrainingState(CustomRecognition):
             session = _session(context)
             mode = _param(argv.custom_recognition_param).get("mode", "active")
             stopped = bool(session.stop) and (session.pending is None or session.settlement_abandoned)
-            queue_can_continue = session.goal_met or session.energy_reserve_reached or session.mode == "fallback"
+            queue_can_continue = session.goal_met or session.energy_reserve_reached or session.no_items or session.mode == "fallback"
             if mode == "finished":
                 hit = stopped or session.reenter
+            elif mode == "no_items":
+                hit = session.no_items and session.pending is None
+            elif mode == "items_used":
+                hit = session.confirmed > 0 and not session.no_items
             elif mode == "goal_met":
                 hit = stopped and queue_can_continue
             elif mode == "incomplete":
@@ -960,9 +1049,11 @@ class DailyTrainingEnterRoom(CustomAction):
             _, y = _center(argv.box)
             session.room = min(3, max(1, (y - 120 + 85) // 170 + 1))
             session.capacity = None
+            session.empty_tiers.clear()
             session.empty_tabs.clear()
             session.unresolved_tabs.clear()
             session.selection = None
+            session.selection_probe = None
             session.selection_tries = 0
             session.finish_probe_until = 0.0
             session.finish_deadline = None

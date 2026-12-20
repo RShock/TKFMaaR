@@ -1457,6 +1457,52 @@
                 "custom_action": "DailyTrainingReportResult",
                 "custom_action_param": {}
             }
+        },
+        "next": [
+            "DailyTrainingNoItemsNotice",
+            "DailyTrainingClearItemsNotice",
+            "DailyTrainingKeepItemsNotice"
+        ]
+    },
+    "DailyTrainingNoItemsNotice": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "no_items"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
+            }
+        }
+    },
+    "DailyTrainingClearItemsNotice": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyTrainingState",
+                "custom_recognition_param": {
+                    "mode": "items_used"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
+            }
+        }
+    },
+    "DailyTrainingKeepItemsNotice": {
+        "action": {
+            "type": "DoNothing"
         }
     },
     "DailyTrainingReportFailure": {
@@ -1541,6 +1587,23 @@
                     1060,
                     450,
                     40
+                ],
+                "threshold": 0.85
+            }
+        }
+    },
+    "__DailyTrainingVacantItem": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": [
+                    "DailyTraining/VacantItem720.png"
+                ],
+                "roi": [
+                    130,
+                    1088,
+                    450,
+                    60
                 ],
                 "threshold": 0.85
             }

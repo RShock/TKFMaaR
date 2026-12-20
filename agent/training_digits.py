@@ -35,13 +35,17 @@ def stock_row(image, x, shift):
 
 
 def save_stock_sample(row, tab, index):
-    """Keep only the original 88x22 BGR crop. Both masks can be regenerated from it."""
+    return save_item_sample(row, tab, index, "Stock")
+
+
+def save_item_sample(row, tab, index, kind):
+    """Keep just the BGR diagnostic crop, not the full game screen."""
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
 
     folder = Path("debug/on_error")
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"TrainingStock-{time.time_ns()}-{tab}-{index + 1}.png"
+    path = folder / f"Training{kind}-{time.time_ns()}-{tab}-{index + 1}.png"
     header = struct.pack(">2I5B", row.shape[1], row.shape[0], 8, 2, 0, 0, 0)
     rgb = b"".join(b"\0" + line[:, ::-1].tobytes() for line in row)
     path.write_bytes(
