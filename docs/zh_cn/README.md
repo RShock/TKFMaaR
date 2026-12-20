@@ -5,6 +5,7 @@
 - [功能流程总览](tasks/README.md)：按功能查看流程图、选项、限制和实现映射。
 - [安装与使用](../../README.md)：查看下载方式、设备要求和功能介绍。
 - [前端扩展与设置](../../assets/resource/custom/doc.md)：查看开发者选单、日志保留、更新源和更新渠道说明。
+- [2.9.1 更新公告](release_notes/2.9.1.md)
 - [2.9.0 更新公告](release_notes/2.9.0.md)
 - [2.8.9 更新公告](release_notes/2.8.9.md)
 - [2.8.8 更新公告](release_notes/2.8.8.md)
