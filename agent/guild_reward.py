@@ -13,8 +13,8 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
-from common import param_mode
-from maa_ops import box_center, click_point, find_match
+from common import ControllerSessions, StableRead, param_mode
+from maa_ops import box_center, capture_frame, click_point, find_match
 
 
 TIERS = {50: 212, 120: 308, 350: 403, 500: 498, 650: 594}
@@ -30,22 +30,14 @@ HALO = (_R2 >= 36**2) & (_R2 <= 41**2) & _ARC
 @dataclass
 class GuildScan:
     submitted: set[int] = field(default_factory=set)
-    last_row: tuple | None = None
-    frames: int = 0
-    since: float = 0.0
+    stable_row: StableRead = field(default_factory=StableRead)
 
     def settled(self, row, dim):
-        now = time.monotonic()
-        if self.last_row != row:
-            self.last_row = row
-            self.since = now
-            self.frames = 0
-        self.frames += 1
-        # A dim phase is inconclusive. Give the next Pipeline frames a chance to light up.
-        return self.frames >= 2 if not dim else self.frames >= 4 and now - self.since >= 1.2
+        # A dim phase is inconclusive. Give the ring time to light up again.
+        return self.stable_row.observe(row, time.monotonic(), frames=4 if dim else 2, seconds=1.2 if dim else 0.0)
 
 
-_SCANS: dict[str, GuildScan] = {}
+_SCANS = ControllerSessions[GuildScan]()
 
 
 def _progress(image, x):
@@ -87,7 +79,7 @@ def _read_row(context, image):
 class DailyGuildRewardState(CustomRecognition):
     def analyze(self, context, argv):
         try:
-            scan = _SCANS[context.tasker.controller.uuid]
+            scan = _SCANS.require(context)
             mode = param_mode(argv.custom_recognition_param)
             image = argv.image
             # On a quiet frame the following empty-state node owns the full scan.
@@ -97,7 +89,7 @@ class DailyGuildRewardState(CustomRecognition):
                 return self._miss("no_lit_milestone")
             row = _read_row(context, image)
             if row is None:
-                scan.last_row = None
+                scan.stable_row.reset()
                 return self._miss("waiting_for_guild_row")
             reached, checked, lit = row
             detail = {"reached": reached, "checked": checked, "lit": lit}
@@ -105,7 +97,7 @@ class DailyGuildRewardState(CustomRecognition):
             # A fading halo on the previous tier must not block a different tier or the exit.
             available = tuple(tier for tier in lit if tier not in scan.submitted)
             if available:
-                scan.last_row = None
+                scan.stable_row.reset()
                 if mode == "claim":
                     x = TIERS[available[-1]]
                     return CustomRecognition.AnalyzeResult(box=(x - 10, ICON_Y - 10, 20, 20), detail=detail)
@@ -133,21 +125,20 @@ class DailyGuildRewardState(CustomRecognition):
 class DailyGuildRewardInteract(CustomAction):
     def run(self, context, argv):
         try:
-            key = context.tasker.controller.uuid
             mode = param_mode(argv.custom_action_param)
             if mode == "initialize":
-                _SCANS[key] = GuildScan()
+                _SCANS.start(context, GuildScan())
                 return True
             if mode != "claim":
                 return False
-            scan = _SCANS[key]
+            scan = _SCANS.require(context)
             point = box_center(argv.box)
             tier = next((t for t, x in TIERS.items() if point == (x, ICON_Y)), None)
             if tier is None or tier in scan.submitted:
                 return False
             # The highlight can rotate away during the local freeze wait. Recheck
             # the static prerequisites and blockers, not the same animation phase.
-            image = context.tasker.controller.post_screencap().wait().get()
+            image = capture_frame(context)
             if image is None or not find_match(context, image, "__DailyGuildRewardReady", strict=True):
                 return False
             row = _read_row(context, image)

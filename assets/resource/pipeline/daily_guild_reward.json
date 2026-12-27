@@ -13,6 +13,7 @@
                 "custom_action": "TkfmRunWithRecovery",
                 "custom_action_param": {
                     "entry": "DailyGuildRewardRoute",
+                    "initialize": "DailyGuildRewardInitialize",
                     "label": "领取协会奖励",
                     "home_retry_prefix": "DailyGuildReward",
                     "non_retryable_hit": "DailyGuildRewardClaim",
@@ -22,11 +23,13 @@
             }
         }
     },
-    "DailyGuildRewardRoute": {
+    "DailyGuildRewardInitialize": {
         "action": {
             "type": "Custom",
             "param": {"custom_action": "DailyGuildRewardInteract", "custom_action_param": {"mode": "initialize"}}
-        },
+        }
+    },
+    "DailyGuildRewardRoute": {
         "next": [
             "[JumpBack]CommonWaitLoading",
             "DailyGuildRewardPanel",
