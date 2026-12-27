@@ -11,20 +11,17 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 import numpy as np
 
-from common import param_mode, safe_json_loads
+from common import ControllerSessions, param_dict, param_mode
 from interaction import ClickRecognitionCenter
+from maa_ops import android_back, capture_frame, check_frame
+from recovery_policy import (
+    COMMON_RECOVERY_LIMIT, LOGIN_RECOVERY_LIMIT, LOGIN_RECOVERY_SECONDS, NO_RECOVERY_TARGET,
+    RESOURCE_WAIT_SECONDS, LoadFrame, LoadingWindow, LoginRecovery, RecoveryBudget,
+)
 
 
 COMMON_RECOVERY_ANCHOR = "TkfmCommonRecoveryState"
-COMMON_RECOVERY_LIMIT = 4
-NO_RECOVERY_TARGET = "unrecognized"
-
-_LOGIN_DEADLINES: dict[str, float] = {}
-_RESTORED_RECRUITMENT_PENDING: dict[str, dict] = {}
-LOGIN_RECOVERY_LIMIT = 2
-LOGIN_RECOVERY_SECONDS = 90
-LOADING_WAIT_SECONDS = 60
-LOADING_CLEAR_SECONDS = 0.5
+_LOGINS = ControllerSessions[LoginRecovery]()
 LOADING_POLL_SECONDS = 0.25
 LOADING_STRIP = (200, 1212, 320, 28)
 LOADING_GLYPHS = (
@@ -33,7 +30,7 @@ LOADING_GLYPHS = (
 )
 
 
-def loading_state(context, image):
+def loading_state(context, image, *, strict=False):
     if image is None or image.ndim != 3 or image.shape[2] < 3 or not image.size:
         return None
 
@@ -56,6 +53,8 @@ def loading_state(context, image):
     mask = np.repeat((bright.astype(np.uint8) * 255)[..., None], 3, axis=2)
     for node, state in LOADING_GLYPHS:
         result = context.run_recognition(node, mask)
+        if result is None and strict:
+            raise RuntimeError(f"加载字形识别未能启动：{node}")
         if result is not None and result.hit:
             left, top, w, h = result.box
             return state, (x + left, y + top, w, h)
@@ -74,40 +73,49 @@ class TkfmLoadingState(CustomRecognition):
             return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "loading_recognition_error", "error": str(error)})
 
 
+def _load_frame(context, image):
+    if image is None or image.ndim != 3 or image.shape[2] < 3:
+        return LoadFrame.UNKNOWN
+    # Resource text can outlive the loading glyphs, or appear just as they vanish.
+    # This extra check is scoped to an already active wait, never the general scan.
+    resource = context.run_recognition("GameWaitResourceCheck", image)
+    if resource is None:
+        return LoadFrame.UNKNOWN
+    if resource.hit:
+        return LoadFrame.RESOURCE
+    if loading_state(context, image, strict=True) is not None:
+        return LoadFrame.LOADING
+    return LoadFrame.CLEAR
+
+
+def _loading_window(context, mode):
+    started = time.monotonic()
+    if mode in ("login", "login_resource_check"):
+        login = _LOGINS.require(context)
+        if not login.active(started):
+            raise RuntimeError("登录接管时限未初始化或已结束")
+        return LoadingWindow(started, login_deadline=login.deadline)
+    return LoadingWindow(started, extended=mode == "resource_check")
+
+
 @AgentServer.custom_action("TkfmWaitForLoading")
 class TkfmWaitForLoading(CustomAction):
     def run(self, context, argv):
         try:
-            deadline = time.monotonic() + LOADING_WAIT_SECONDS
-            mode = param_mode(argv.custom_action_param)
-            if mode in ("login", "login_resource_check"):
-                login_deadline = _LOGIN_DEADLINES.get(context.tasker.controller.uuid)
-                if login_deadline is None:
-                    return False
-                deadline = min(deadline, login_deadline)
-
-            clear_since = None
-            while not context.tasker.stopping and time.monotonic() < deadline:
-                job = context.tasker.controller.post_screencap().wait()
-                image = job.get() if job.succeeded else None
-                now = time.monotonic()
-                if now >= deadline:
+            window = _loading_window(context, param_mode(argv.custom_action_param))
+            while not context.tasker.stopping and time.monotonic() < window.deadline:
+                image = capture_frame(context)
+                if context.tasker.stopping or time.monotonic() >= window.deadline:
                     break
-                valid_capture = image is not None and image.size > 0
-                is_loading = valid_capture and loading_state(context, image) is not None
-                if valid_capture and not is_loading and mode in ("resource_check", "login_resource_check"):
-                    resource_check = context.run_recognition("GameWaitResourceCheck", image)
-                    is_loading = resource_check is not None and resource_check.hit
-                if not valid_capture or is_loading:
-                    clear_since = None
-                elif clear_since is None:
-                    clear_since = now
-                elif now - clear_since >= LOADING_CLEAR_SECONDS:
-                    return True
-                delay = min(LOADING_POLL_SECONDS, deadline - time.monotonic())
-                if delay > 0:
+                frame = _load_frame(context, image)
+                extended = window.extended
+                if window.cleared(frame, time.monotonic()):
+                    return not context.tasker.stopping
+                if not extended and window.extended:
+                    print(f"[异常恢复] 检测到资源下载或检查，等待上限延长至 {RESOURCE_WAIT_SECONDS} 秒。", flush=True)
+                delay = min(LOADING_POLL_SECONDS, window.deadline - time.monotonic())
+                if delay > 0 and not context.tasker.stopping:
                     time.sleep(delay)
-
             if not context.tasker.stopping:
                 print("[异常恢复] 加载等待已达上限，进入故障处理。", flush=True)
             return False
@@ -117,12 +125,14 @@ class TkfmWaitForLoading(CustomAction):
 
 
 def recovered_recruitment_pending(context, pending):
-    evidence = _RESTORED_RECRUITMENT_PENDING.get(context.tasker.controller.uuid, {})
-    return bool(evidence.get("complete") and evidence.get("pending") == pending)
+    login = _LOGINS.get(context)
+    return login is not None and login.confirms(pending)
 
 
 def clear_recovered_recruitment_pending(context):
-    _RESTORED_RECRUITMENT_PENDING.pop(context.tasker.controller.uuid, None)
+    login = _LOGINS.get(context)
+    if login is not None:
+        login.pending = None
 
 
 @AgentServer.custom_recognition("TkfmRecoveryLoginState")
@@ -132,20 +142,22 @@ class TkfmRecoveryLoginState(CustomRecognition):
         try:
             mode = param_mode(argv.custom_recognition_param)
             used = context.get_hit_count("TkfmRecoveryLoginBegin")
-            deadline = _LOGIN_DEADLINES.get(context.tasker.controller.uuid)
+            login = _LOGINS.get(context)
+            now = time.monotonic()
+            active = login is not None and login.active(now)
             if mode == "available":
                 hit = used < LOGIN_RECOVERY_LIMIT
             elif mode == "expired":
                 # Missing initialization must fail closed inside a login subtask.
-                hit = deadline is None or time.monotonic() >= deadline
+                hit = not active
             elif mode == "active":
-                hit = deadline is not None and time.monotonic() < deadline
+                hit = active
             else:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_login_mode"})
             return CustomRecognition.AnalyzeResult(
                 box=(0, 0, 720, 1280) if hit else None,
                 detail={"mode": mode, "attempts": used, "limit": LOGIN_RECOVERY_LIMIT,
-                        "remaining_seconds": max(0, deadline - time.monotonic()) if deadline else 0},
+                        "remaining_seconds": login.deadline - now if active else 0},
             )
         except Exception as error:
             return CustomRecognition.AnalyzeResult(
@@ -159,30 +171,23 @@ class TkfmRecoveryLoginBookkeeping(CustomAction):
     def run(self, context, argv):
         try:
             mode = param_mode(argv.custom_action_param)
-            key = context.tasker.controller.uuid
             if mode == "begin":
                 # Recognition runs before the native hit increment. The action
                 # sees the current attempt already counted, including the last one.
                 attempt = context.get_hit_count("TkfmRecoveryLoginBegin")
                 if not 1 <= attempt <= LOGIN_RECOVERY_LIMIT:
                     return False
-                _LOGIN_DEADLINES[key] = time.monotonic() + LOGIN_RECOVERY_SECONDS
-                _RESTORED_RECRUITMENT_PENDING[key] = {
-                    "pending": context.get_anchor("TkfmRecruitmentPending"), "complete": False
-                }
+                _LOGINS.start(context, LoginRecovery(
+                    deadline=time.monotonic() + LOGIN_RECOVERY_SECONDS,
+                    pending=context.get_anchor("TkfmRecruitmentPending"),
+                ))
                 print(f"[异常恢复] 接管登录，第{attempt}/{LOGIN_RECOVERY_LIMIT}次，"
                       f"本次最多{LOGIN_RECOVERY_SECONDS}秒；保留当前任务及资源账目。", flush=True)
                 return True
             if mode in ("finish", "finish_member"):
-                deadline = _LOGIN_DEADLINES.get(key)
-                # The member action has its own wait for manual verification and
-                # homepage confirmation. Only its successful route enters finish_member.
-                if deadline is None or (mode == "finish" and time.monotonic() >= deadline):
+                login = _LOGINS.require(context)
+                if not login.finish(time.monotonic(), member=mode == "finish_member"):
                     return False
-                _LOGIN_DEADLINES.pop(key, None)
-                evidence = _RESTORED_RECRUITMENT_PENDING.get(key)
-                if evidence is not None:
-                    evidence["complete"] = True
                 print("[异常恢复] 已确认无遮挡主页，登录恢复完成；交回中断任务继续，回主页不代表任务完成。", flush=True)
                 return True
             return False
@@ -247,10 +252,7 @@ class TkfmRecoveryWebPageUnavailable(CustomRecognition):
 class TkfmRecoveryPopup(CustomRecognition):
     def analyze(self, context, argv):
         try:
-            param = argv.custom_recognition_param
-            if isinstance(param, str):
-                param = safe_json_loads(param, {})
-            target = param.get("target") if isinstance(param, dict) else None
+            target = (param_dict(argv.custom_recognition_param) or {}).get("target")
             if target not in (
                 "TkfmRecoveryReturnTitleTarget",
                 "GameCloseGift",
@@ -270,12 +272,15 @@ class TkfmRecoveryPopup(CustomRecognition):
                 return self._miss("popup_not_found" if result is not None else "capture_or_recognition_failed")
             # A dimmed STEP page can still match the generic back arrow under the modal.
             if target == "TkfmRecoveryBackButtonTarget":
+                if not check_frame(context, argv.image, absent=("__GameSignInTouchScreen",)).passed:
+                    return self._miss("reward_covers_back")
                 gift = context.run_recognition("__GameGiftPage", argv.image)
-                if gift and gift.hit:
-                    for name in ("TkfmRecoverySessionExpiredTitle", "TkfmRecoverySessionExpiredButton"):
-                        marker = context.run_recognition(name, argv.image)
-                        if marker is None or marker.hit:
-                            return self._miss("gift_prompt_covers_back")
+                if gift is None:
+                    return self._miss("capture_or_recognition_failed")
+                if gift.hit and not check_frame(
+                    context, argv.image, absent=("TkfmRecoverySessionExpiredTitle", "TkfmRecoverySessionExpiredButton")
+                ).passed:
+                    return self._miss("gift_prompt_covers_back")
             return CustomRecognition.AnalyzeResult(box=result.box, detail={"popup": target})
         except Exception as error:
             return CustomRecognition.AnalyzeResult(
@@ -287,44 +292,54 @@ class TkfmRecoveryPopup(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason})
 
 
+def _recovery_state(context):
+    return RecoveryBudget.parse(context.get_anchor(COMMON_RECOVERY_ANCHOR))
+
+
+@AgentServer.custom_recognition("TkfmRecoveryCanReobserve")
+class TkfmRecoveryCanReobserve(CustomRecognition):
+    def analyze(self, context, argv):
+        try:
+            budget = _recovery_state(context)
+            allowed = not context.tasker.stopping and budget.can_reobserve
+            return CustomRecognition.AnalyzeResult(box=[0, 0, 1, 1] if allowed else None, detail={"used": budget.used})
+        except Exception as error:
+            return CustomRecognition.AnalyzeResult(box=None, detail={"reason": str(error)})
+
+
+def _record_recovery(context, target, mode, entry):
+    current = _recovery_state(context)
+    updated = current.advance(target, mode)
+    if updated is None:
+        print(f"[异常恢复] {target}：无进展次数已达 {current.used}/{COMMON_RECOVERY_LIMIT}，停止{mode}。", flush=True)
+        return False
+    if not context.set_anchor(COMMON_RECOVERY_ANCHOR, updated.encode()):
+        return False
+    if updated.used != current.used:
+        print(f"[异常恢复] {entry} / {mode} / {target}：无进展次数 {updated.used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
+    return True
+
+
 @AgentServer.custom_action("TkfmRecoveryCommonAction")
 class TkfmRecoveryCommonAction(CustomAction):
     def run(self, context, argv):
         try:
-            mode = param_mode(argv.custom_action_param)
+            param = param_dict(argv.custom_action_param) or {}
+            mode = param.get("mode")
             if mode == "reset":
-                return context.set_anchor(COMMON_RECOVERY_ANCHOR, "0:")
-
-            param = argv.custom_action_param
-            if isinstance(param, str):
-                param = safe_json_loads(param, {})
-            target = NO_RECOVERY_TARGET if mode in ("system_back", "unhandled") else param.get("target")
+                return context.set_anchor(COMMON_RECOVERY_ANCHOR, RecoveryBudget().encode())
+            if mode not in ("click", "system_back", "reobserve", "unhandled") or context.tasker.stopping:
+                return False
+            target = param.get("target") if mode == "click" else NO_RECOVERY_TARGET
             if not isinstance(target, str) or not target:
                 return False
-
-            saved = context.get_anchor(COMMON_RECOVERY_ANCHOR) or "0:"
-            used_text, previous = saved.split(":", 1)
-            used = int(used_text)
-            # Record only a selected recovery action or an explicit unmatched fallback.
-            # Candidate probes on the same screenshot never mutate the count.
-            stalled = target == NO_RECOVERY_TARGET or target == previous
-            if stalled and used >= COMMON_RECOVERY_LIMIT:
-                print(f"[异常恢复] {target}：无进展次数已达 {used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
+            if not _record_recovery(context, target, mode, argv.task_detail.entry):
                 return False
-            if stalled:
-                used += 1
-                print(f"[异常恢复] {target}：无进展次数 {used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
-            if not context.set_anchor(COMMON_RECOVERY_ANCHOR, f"{used}:{target}"):
-                return False
-
-            if mode == "unhandled":
-                return True
-            if mode == "system_back":
-                job = context.tasker.controller.post_click_key(4).wait()
-                return job.succeeded
             if mode == "click":
                 return ClickRecognitionCenter().run(context, argv)
-            return False
+            if mode == "system_back":
+                return android_back(context)
+            return True  # Pipeline chooses re-observation or the terminal route; no input here.
         except Exception as error:
             print(f"[异常恢复] {argv.node_name}：记录或执行恢复失败：{error}", flush=True)
             return False

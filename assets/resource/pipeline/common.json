@@ -52,7 +52,7 @@
                         "GameCloseGift",
                         "GameCloseAnnouncement",
                         "GameCloseEventSignIn",
-                        "TkfmRecoveryMonthlyCardTarget",
+                        "__GameSignInTouchScreen",
                         "TkfmRecoveryExitGameTarget"
                     ]
                 }

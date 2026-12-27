@@ -27,6 +27,7 @@
                 "TkfmRecoveryEventSignIn",
                 "TkfmRecoverySignIn",
                 "GameCloseSignIn",
+                "GameLoginWaitTapScreen",
                 "TkfmRecoveryBackButton",
                 "TkfmRecoveryReturnCastle",
                 "TkfmRecoveryReturnMap",
@@ -198,6 +199,28 @@
                     110
                 ],
                 "threshold": 0.94
+            }
+        }
+    },
+    "__TkfmRecoveryProgressLockReason": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [70, 585, 580, 85],
+                "expected": ["(?:主[线線]|活[动動])[进進]度\\s*需完成.{1,40}[后後][开開][启啟]"]
+            }
+        }
+    },
+    "TkfmRecoveryProgressLockTarget": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "TkfmRecoverySessionExpiredTitle",
+                    "TkfmRecoverySessionExpiredButton",
+                    "__TkfmRecoveryProgressLockReason"
+                ],
+                "box_index": 1
             }
         }
     },
@@ -675,7 +698,7 @@
                         "GameCloseGift",
                         "GameCloseAnnouncement",
                         "GameCloseEventSignIn",
-                        "TkfmRecoveryMonthlyCardTarget"
+                        "__GameSignInTouchScreen"
                     ]
                 }
             }
@@ -727,6 +750,7 @@
                     ],
                     "absent": [
                         "CommonMainReady",
+                        "__GameSignInTouchScreen",
                         "TkfmRecoveryLoginTarget",
                         "TkfmRecoveryMemberLoginTarget",
                         "CommonWaitLoading",
@@ -775,7 +799,7 @@
         },
         "on_error": ["TkfmTaskFailure"],
         "focus": {
-            "Node.Action.Starting": "检测到游戏加载，暂停点击并等待画面恢复，最多 60 秒。"
+            "Node.Action.Starting": "检测到游戏加载，暂停点击并等待画面恢复；普通加载最多 60 秒，资源检查或资源下载最多 20 分钟。"
         }
     },
     "TkfmRecoveryLoginWaitLoading": {
@@ -798,6 +822,7 @@
             "TkfmRecoveryReturnHomeConfirmed",
             "TkfmRecoveryWebPageUnavailable",
             "[JumpBack]TkfmRecoveryReturnTitle",
+            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]TkfmRecoveryReturnMap",
             "[JumpBack]TkfmRecoveryReturnCastle",
             "[JumpBack]TkfmRecoverySystemBack"
@@ -850,6 +875,18 @@
         "focus": {
             "Node.Action.Starting": "异常恢复：已识别会员表单和验证对勾，复核登入按钮位置。"
         }
+    },
+    "TkfmRecoveryReobserve": {
+        "recognition": {
+            "type": "Custom",
+            "param": {"custom_recognition": "TkfmRecoveryCanReobserve"}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "TkfmRecoveryCommonAction", "custom_action_param": {"mode": "reobserve"}}
+        },
+        "post_delay": 750,
+        "on_error": ["TkfmTaskFailure"]
     },
     "TkfmRecoveryUnhandled": {
         "recognition": {
@@ -916,7 +953,10 @@
                 "any_of": [
                     "AccountSwitchFormReady",
                     "AccountSwitchChooseMember",
-                    "AccountSwitchOpenProviders"
+                    "AccountSwitchOpenProviders",
+                    "ErolabsSelectorAccount",
+                    "ErolabsAccountFormTitle",
+                    "ErolabsCaptchaTitle"
                 ]
             }
         }
@@ -1085,12 +1125,12 @@
             "TkfmRecoveryLoginAdvertisement",
             "TkfmRecoveryLoginEventSignIn",
             "TkfmRecoveryLoginMonthlyCard",
+            "GameLoginWaitTapScreen",
             "TkfmRecoveryLoginTapTitle",
             "TkfmRecoveryReturnMap",
             "TkfmRecoveryReturnCastle",
             "TkfmRecoveryBackButton",
-            "TkfmRecoveryLoginSucceeded",
-            "GameLoginWaitTapScreen"
+            "TkfmRecoveryLoginSucceeded"
         ],
         "timeout": 10000,
         "max_hit": 200,

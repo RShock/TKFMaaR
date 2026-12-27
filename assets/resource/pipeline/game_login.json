@@ -66,10 +66,10 @@
             "GameCloseGift",
             "[JumpBack]GameCloseEventSignIn",
             "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]GameTapTitleScreen",
             "[JumpBack]CommonReturnMainFromStaminaStageList",
             "GameMainReady",
-            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]TkfmRecoveryReturnCastle",
             "GameLoginBackFallback"
         ],
@@ -94,9 +94,12 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
-                "custom_action_param": {}
+                "custom_action": "TkfmRecoveryCommonAction",
+                "custom_action_param": {"mode": "click", "target": "__GameSignInTouchScreen"}
             }
+        },
+        "focus": {
+            "Node.Action.Starting": "识别到非月卡 TOUCH SCREEN，点击提示后重新判断当前页面。"
         },
         "pre_delay": 0,
         "post_delay": 1000,
@@ -504,7 +507,7 @@
                         "GameCloseGift",
                         "GameCloseAnnouncement",
                         "GameCloseEventSignIn",
-                        "TkfmRecoveryMonthlyCardTarget",
+                        "__GameSignInTouchScreen",
                         "TkfmRecoveryExitGameTarget"
                     ]
                 }
@@ -657,11 +660,11 @@
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginExistingGiftFallback",
             "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]GameTapTitleScreen",
             "[JumpBack]TkfmRecoveryReturnCastle",
             "GameLoginBackFallback",
-            "GameMainReady",
-            "[JumpBack]GameLoginWaitTapScreen"
+            "GameMainReady"
         ],
         "on_error": [
             "GameLoginStopAfterTimeout"
@@ -718,6 +721,7 @@
             "[JumpBack]GameCloseEventSignIn",
             "GameLoginExistingGiftFallback",
             "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]GameTapTitleScreen",
             "[JumpBack]TkfmRecoveryReturnCastle",
             "GameLoginBackFallback",
