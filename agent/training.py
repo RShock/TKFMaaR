@@ -17,8 +17,8 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
-from common import safe_json_loads
-from maa_ops import android_back, box_center, click_point, find_match
+from common import ControllerSessions, param_dict
+from maa_ops import android_back, box_center, capture_frame, click_point, find_match
 from training_digits import CUTOFFS, read_stocks, save_item_sample, save_stock_sample, stock_row, white_masks
 
 
@@ -99,16 +99,15 @@ class TrainingSession:
     last_log: str = ""
 
 
-_SESSIONS: dict[str, TrainingSession] = {}
+_SESSIONS = ControllerSessions[TrainingSession]()
 
 
 def _session(context):
-    return _SESSIONS[context.tasker.controller.uuid]
+    return _SESSIONS.require(context)
 
 
 def _param(raw):
-    value = safe_json_loads(raw, {}) if isinstance(raw, str) else raw
-    return value if isinstance(value, dict) else {}
+    return param_dict(raw) or {}
 
 
 def _log(session, message):
@@ -946,7 +945,7 @@ class DailyTrainingInitialize(CustomAction):
                 tabs=("common", "event") if common_first else ("event", "common"),
                 item_tier=3 if prefer_tier_three else None,
             )
-            _SESSIONS[context.tasker.controller.uuid] = session
+            _SESSIONS.start(context, session)
             plan = "使用可消耗的点数（次数待首次读取点数后确定）" if all_points else f"调教{limit}次"
             _log(
                 session,
@@ -1025,7 +1024,7 @@ class DailyTrainingStep(CustomAction):
     def run(self, context, argv):
         session = _session(context)
         try:
-            image = context.tasker.controller.post_screencap().wait().get()
+            image = capture_frame(context)
             if image is None:
                 raise RuntimeError("截图失败")
             _step(context, image, session)
@@ -1196,7 +1195,7 @@ class DailyTrainingConfirmGroupFilter(CustomAction):
             box = argv.box
             if active:
                 # The confirm button can stay still while the group controls change.
-                image = context.tasker.controller.post_screencap().wait().get()
+                image = capture_frame(context)
                 match = None if image is None else find_match(context, image, "DailyTrainingApplyNotMax", strict=True)
                 if not match:
                     _log(session, "提交前未能确认仅选中指定分组、排除未标记角色且进度为可调教，取消提交。")
@@ -1261,7 +1260,9 @@ class DailyTrainingClosePrompt(CustomAction):
             kind = _param(argv.custom_action_param).get("kind")
             if kind in {"energy", "shortage"}:
                 session.stop = "点数不足" if kind == "energy" else "道具不足或出现购买提示"
-                image = context.tasker.controller.post_screencap().wait().get()
+                image = capture_frame(context)
+                if image is None:
+                    return False
                 close = _find(context, image, "SafeModalClose")
                 if close:
                     _click(context, _center(close.box))
