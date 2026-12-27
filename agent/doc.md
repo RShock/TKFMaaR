@@ -1,5 +1,12 @@
 # Agent 模块要求
 
+## 业务控制公共约定
+
+- `common.ControllerSessions` 每个业务独立建表，按控制器 UUID 隔离。只有业务入口可以 `start` 发放额度；重试、跳回、识别和结算只能读已有账目。征才按任务更新临时画面证据，不重置 Anchor 中的提交账目。
+- `common.param_dict` 统一读取 JSON 字符串或字典，无效参数返回 `None`。`maa_ops.recognition_detail` 解析命中帧回执，不把回执当作下一次点击许可。
+- `maa_ops.check_frame` 按顺序检查同一张图的必需与排除目标；识别未启动不算排除通过。`capture_frame` 在停止、截图失败或空帧时返回 `None`，不得据此点击、返回或认定页面已消失。
+- `common.StableRead` 只累积相同的观察结果；各业务自行规定帧数、最短时间和允许间隔。红点、协会档位、征才总览、加载清空不能互借证据。
+
 仅需读取动作或识别参数 `mode` 时使用 `common.param_mode`，兼容字典和 JSON 字符串；缺失或无效参数由各任务按原规则处理。
 
 `maa_ops.py` 共用同帧识图、识别框中点、精确点击／按住及安卓返回。调用任务继续管理重试和资源账目，输入发送后按各自流程确认画面。需要区分识别未启动与未命中时使用 `find_match(..., strict=True)`。

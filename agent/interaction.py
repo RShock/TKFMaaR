@@ -8,7 +8,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 from common import safe_json_loads
-from maa_ops import box_center, click_point, find_match
+from maa_ops import box_center, capture_frame, click_point, find_match
 
 
 @AgentServer.custom_action("DailyShopClickCenter")
@@ -56,8 +56,8 @@ class ClickRecognitionCenter(CustomAction):
             return None
 
         # Re-run the node's page guards after the stability wait and use only their fresh box.
-        image = context.tasker.controller.post_screencap().wait().get()
-        match = find_match(context, image, argv.node_name) if image is not None and image.size else None
+        image = capture_frame(context)
+        match = find_match(context, image, argv.node_name) if image is not None else None
         if match is not None:
             x, y, width, height = map(int, match.box)
             if rx <= x < x + width <= rx + rw and ry <= y < y + height <= ry + rh:
