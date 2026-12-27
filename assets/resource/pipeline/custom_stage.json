@@ -19,8 +19,7 @@
     "CustomStageScoreConfig": {
         "attach": {
             "enabled": true,
-            "limit_thousands": 150,
-            "known_score": false
+            "limit_thousands": 150
         }
     },
     "__CustomStageScoreText": {

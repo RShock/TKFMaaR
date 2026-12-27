@@ -10,7 +10,7 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
-from common import safe_json_loads
+from common import param_dict
 from maa_ops import find_match
 
 DEFAULT_SWEEP_TICKET_ROI = (430, 605, 110, 70)
@@ -111,7 +111,9 @@ def _parse_stamina_text(text):
 @AgentServer.custom_recognition("DailyStaminaCompare")
 class DailyStaminaCompare(CustomRecognition):
     def analyze(self, context, argv):
-        param = safe_json_loads(argv.custom_recognition_param, {})
+        param = param_dict(argv.custom_recognition_param)
+        if param is None:
+            return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_parameters"})
         mode = param.get("mode", "enough")
         cost = int(param.get("cost", 0))
         reserve = int(param.get("reserve", 0))
@@ -165,9 +167,7 @@ class DailyStaminaCompare(CustomRecognition):
 @AgentServer.custom_recognition("DailyStaminaSweepTicketState")
 class DailyStaminaSweepTicketState(CustomRecognition):
     def analyze(self, context, argv):
-        param = safe_json_loads(argv.custom_recognition_param, {})
-        if not isinstance(param, dict):
-            param = {}
+        param = param_dict(argv.custom_recognition_param) or {}
         mode = param.get("mode", "fallback")
         minimum = _sweep_ticket_minimum(param.get("min_tickets", DEFAULT_SWEEP_TICKET_MINIMUM))
         roi = _sweep_ticket_roi(param.get("roi", DEFAULT_SWEEP_TICKET_ROI))
@@ -269,9 +269,7 @@ def _selected_sweeps(context, image, cost, before):
 @AgentServer.custom_recognition("CustomStageSweepBudget")
 class CustomStageSweepBudget(CustomRecognition):
     def analyze(self, context, argv):
-        param = argv.custom_recognition_param
-        if isinstance(param, str):
-            param = safe_json_loads(param, {})
+        param = param_dict(argv.custom_recognition_param)
         if not isinstance(param, dict):
             return self._miss("invalid_budget")
         cost, limit, mode = param.get("cost"), param.get("max_sweeps"), param.get("mode")

@@ -88,165 +88,23 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         if (processor == null) return false;
         try
         {
-            if (context.IsCancellationRequested) return false;
+            if (Cancelled(context, processor)) return false;
             var parameters = JObject.Parse(string.IsNullOrWhiteSpace(args.ActionParam) ? "{}" : args.ActionParam);
-            if ((string)parameters["mode"] == "confirm_selection")
-                return CustomStageUI.ConfirmSelection(context, processor);
-            if ((string)parameters["mode"] == "random_search") return RunRandomSearchBatch(context, processor);
-            if ((string)parameters["mode"] == "direct") return RunDirectBattle(context, processor);
-            if ((string)parameters["mode"] == "score")
-                return CheckActivityScore(context, processor, (string)parameters["phase"],
-                    (bool?)parameters["from_intermediate"] == true);
-            if ((string)parameters["mode"] == "score_direct")
-                return context.OverridePipeline(DirectBattleOverrides(scoreProtected: true).ToString(Formatting.None));
-            var config = ReadConfig(processor);
-            if (!context.GetNodeData("CustomStageConfig", out var raw))
-                throw new InvalidOperationException("缺少自定义关卡配置节点");
-            var node = JObject.Parse(raw);
-            string mergedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
-            string requested = ((string)node["attach"]?["profile_name"] ?? "").Trim();
-            string requestedId = mergedId;
-            if (context.GetNodeData("DailyStaminaExpectedCase", out var selectionRaw))
+            return (string)parameters["mode"] switch
             {
-                var expectedStage = JObject.Parse(selectionRaw)["attach"];
-                if (!string.IsNullOrEmpty((string)expectedStage?["case_name"])
-                    && ((string)expectedStage["case_name"] != CustomStageUI.CaseName || requestedId.Length == 0
-                        || (string)expectedStage["profile_id"] != requestedId))
-                    throw new InvalidOperationException("关卡配置已变化，请重新选择体力消耗关卡");
-            }
-            if (requestedId.Length == 0 && requested.Length == 0)
-                throw new InvalidOperationException("当前消耗体力步骤没有指定自定义关卡，请重新选择");
-            var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
-            var matches = requestedId.Length > 0
-                ? profiles.Where(p => (string)p["id"] == requestedId).ToArray()
-                : profiles.Where(p => string.Equals((string)p["name"], requested, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (matches.Length != 1)
-                throw new InvalidOperationException(requested.Length == 0
-                    ? "所选自定义关卡未配置或已删除，请在消耗体力中重新选择关卡"
-                    : "找不到唯一的配置“" + requested + "”，请检查配置名");
-            var profile = matches[0];
-            string resource = ResourceRoot(processor);
-            string entry = TemplatePath(resource, (string)profile["entry"]);
-            string stage = (string)profile["stage"];
-            int cost = (int?)profile["cost"] ?? 0;
-            if (cost < 1 || cost > 999) throw new InvalidOperationException("请填写关卡每次消耗的体力（1-999）");
-            bool randomStage = string.IsNullOrWhiteSpace(stage);
-            string intermediate = (string)profile["intermediate"];
-            string page = (string)profile["page"];
-            bool hasIntermediate = !string.IsNullOrWhiteSpace(intermediate);
-            bool imageRoute = !randomStage && (hasIntermediate || string.IsNullOrWhiteSpace(page));
-            if (randomStage && !SupportsStageCost(cost))
-                throw new InvalidOperationException(UnsupportedStageCostMessage(cost));
-            if (randomStage) ResetRandomSearchState(context);
-            var listPage = randomStage
-                ? new JObject
-                {
-                    ["enabled"] = true,
-                    ["recognition"] = new JObject
-                    {
-                        ["type"] = "And", ["param"] = new JObject
-                        {
-                            ["all_of"] = new JArray("__CustomStageListBack", "__CustomStageEventExchange"), ["box_index"] = 0
-                        }
-                    }
-                }
-                : imageRoute
-                    ? new JObject { ["enabled"] = true, ["recognition"] = AllOf("CustomStageTargetImage") }
-                    : ImageRecognition(TemplatePath(resource, page), new JArray(50, 60, 600, 80));
-            var target = randomStage
-                ? ImageRecognition($"CustomStage/Cost{cost}720.png", new JArray(0, 232, 720, 916), 0.94)
-                : ImageRecognition(TemplatePath(resource, stage), new JArray(0, 160, 720, 1000));
-            if (randomStage) target["recognition"]["param"]["order_by"] = "Random";
-            var overrides = new JObject
-            {
-                // After the score check and daily affairs, resume the verified list or reopen the activity.
-                ["DailyStaminaBattleStartAttempt"] = new JObject
-                {
-                    ["next"] = new JArray("CustomStageScoreResumeList", "CustomStageActivityRouter")
-                },
-                ["DailyStaminaPresetRouteStart"] = new JObject { ["next"] = new JArray("CustomStageActivityRouter") },
-                ["CustomStageOpenLimitedActivities"] = new JObject { ["enabled"] = true },
-                ["CustomStageEntryImage"] = ImageRecognition(entry, new JArray(0, 160, 720, 1000)),
-                ["__CustomStageEntryBannerMatch"] = ImageRecognition(entry, new JArray(70, 252, 580, 397)),
-                ["__CustomStageEntrySelectedTitleMatch"] = ImageRecognition(entry, new JArray(70, 750, 580, 100)),
-                ["__CustomStageEntryFirstCardMatch"] = ImageRecognition(entry, new JArray(70, 653, 194, 103)),
-                ["CustomStageTargetImage"] = target,
-                ["CustomStageListPage"] = listPage,
-                ["DailyStaminaReturnMainFromStageList"] = new JObject
-                {
-                    ["recognition"] = new JObject
-                    {
-                        ["type"] = "And", ["param"] = new JObject
-                        {
-                            ["all_of"] = new JArray("CustomStageListPage", "CommonReturnMainByBackButton"), ["box_index"] = 1
-                        }
-                    },
-                    ["action"] = new JObject { ["param"] = new JObject { ["target"] = true } }
-                },
-                // Finish this nested task naturally; StopTask would also stop the wrapper.
-                ["CommonStopOnMain"] = new JObject
-                {
-                    ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
-                }
+                "confirm_selection" => CustomStageUI.ConfirmSelection(context, processor),
+                "random_search" => RunRandomSearchBatch(context, processor),
+                "direct" => RunDirectBattle(context, processor),
+                "score" => CheckActivityScore(context, processor, (string)parameters["phase"],
+                    (bool?)parameters["from_intermediate"] == true),
+                "score_direct" => context.OverridePipeline(DirectBattleOverrides(scoreProtected: true).ToString(Formatting.None)),
+                null or "" => StartStage(context, processor),
+                _ => throw new InvalidOperationException("未知自定义关卡动作，拒绝开始刷图")
             };
-            if (hasIntermediate)
-            {
-                overrides["CustomStageIntermediateImage"] = ImageRecognition(
-                    TemplatePath(resource, intermediate), new JArray(0, 160, 720, 1000));
-                overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
-            }
-            if (imageRoute) ApplyImageRoute(overrides, hasIntermediate);
-            if (string.Equals(entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
-                ApplyChristmasNormalEntry(overrides, resource);
-            if (randomStage)
-            {
-                overrides["CustomStageScoreResumeList"] = new JObject
-                {
-                    ["next"] = new JArray("CustomStageRandomSearchBatch")
-                };
-                overrides["CustomStageScoreSelect"] = new JObject
-                {
-                    ["next"] = new JArray(
-                        "[JumpBack]CommonWaitLoading",
-                        "CustomStageOpenTarget",
-                        "CustomStageRandomSearchBatch"),
-                    ["timeout"] = 60000
-                };
-                overrides["CustomStageStageNotFound"] = new JObject
-                {
-                    ["focus"] = new JObject
-                    {
-                        ["Node.Recognition.Succeeded"] = $"自定义关卡：已完成24次随机截断搜索，未找到可选中的 {cost} 体力关卡。"
-                    }
-                };
-            }
-            PrependRoute(context, overrides, "DailyStaminaDone", "CustomStageScoreAfter");
-            PrependRoute(context, overrides, "DailyStaminaBattleExitToMain", "CustomStageScoreAfter");
-            foreach (string name in new[] { "DailyStaminaPresetStaminaEnough", "DailyStaminaPresetStaminaLow" })
-            {
-                if (!context.GetNodeData(name, out var data)) throw new InvalidOperationException("缺少体力判断节点");
-                var staminaNode = JObject.Parse(data);
-                staminaNode["recognition"]["param"]["custom_recognition_param"]["cost"] = cost;
-                overrides[name] = staminaNode;
-            }
-            string selection = randomStage ? $"寻找 {cost} 体力关卡" : "寻找关卡截图";
-            string searchMode = imageRoute
-                ? "按当前画面识别中间入口或目标关卡，超时交由任务异常恢复处理"
-                : randomStage
-                    ? "按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别"
-                    : "按右2、下6、左2、上6、右2、下6搜索，每步识别";
-            processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={entry}" +
-                $"，中间入口={(string.IsNullOrWhiteSpace((string)profile["intermediate"]) ? "无" : (string)profile["intermediate"])}" +
-                $"，关卡={(string.IsNullOrWhiteSpace(stage) ? "随机搜索" : stage)}。{selection}，{searchMode}。",
-                changeColor: false);
-            var result = context.RunTask("CustomStageWithRecovery", overrides.ToString(Formatting.None));
-            if (context.IsCancellationRequested) return false;
-            if (result == null)
-                throw new InvalidOperationException("MaaFramework 未返回选关子任务，请查看底层日志中的运行时节点覆盖错误");
-            return result.Status == MaaJobStatus.Succeeded;
         }
         catch (Exception ex)
         {
+            if (Cancelled(context, processor)) return false;
             processor.AddLog("[自定义关卡] " + ex.Message + "。未能完成关卡任务。", "OrangeRed");
             // Configuration errors are caught before recovery, so missing images never restart the game.
             var activeAccount = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveAccount") as Func<MaaProcessor, string>;
@@ -254,6 +112,201 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 && !processor.InstanceConfiguration.GetValue(ConfigurationKeys.ContinueRunningWhenError, false))
                 processor.TaskQueue.Clear();
             return false;
+        }
+    }
+
+    private static JObject ResolveStageProfile(IMaaContext context, MaaProcessor processor)
+    {
+        var config = ReadConfig(processor);
+        if (!context.GetNodeData("CustomStageConfig", out var raw))
+            throw new InvalidOperationException("缺少自定义关卡配置节点");
+        var node = JObject.Parse(raw);
+        string requestedId = ((string)node["attach"]?["profile_id"] ?? "").Trim();
+        string requested = ((string)node["attach"]?["profile_name"] ?? "").Trim();
+        if (context.GetNodeData("DailyStaminaExpectedCase", out var selectionRaw))
+        {
+            var expectedStage = JObject.Parse(selectionRaw)["attach"];
+            if (!string.IsNullOrEmpty((string)expectedStage?["case_name"])
+                && ((string)expectedStage["case_name"] != CustomStageUI.CaseName || requestedId.Length == 0
+                    || (string)expectedStage["profile_id"] != requestedId))
+                throw new InvalidOperationException("关卡配置已变化，请重新选择体力消耗关卡");
+        }
+        if (requestedId.Length == 0 && requested.Length == 0)
+            throw new InvalidOperationException("当前消耗体力步骤没有指定自定义关卡，请重新选择");
+        var profiles = (config["profiles"] as JArray ?? new JArray()).OfType<JObject>().ToArray();
+        var matches = requestedId.Length > 0
+            ? profiles.Where(p => (string)p["id"] == requestedId).ToArray()
+            : profiles.Where(p => string.Equals((string)p["name"], requested, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException(requested.Length == 0
+                ? "所选自定义关卡未配置或已删除，请在消耗体力中重新选择关卡"
+                : "找不到唯一的配置“" + requested + "”，请检查配置名");
+        return matches[0];
+    }
+
+    private enum StageRoute { ByCost, ByImage, LegacyList }
+
+    private sealed class StagePlan
+    {
+        internal readonly string Resource, Entry, Stage, Page, Intermediate;
+        internal readonly int Cost;
+        internal readonly StageRoute Route;
+        internal bool HasIntermediate => !string.IsNullOrWhiteSpace(Intermediate);
+
+        internal StagePlan(MaaProcessor processor, JObject profile)
+        {
+            Resource = ResourceRoot(processor);
+            Entry = TemplatePath(Resource, (string)profile["entry"]);
+            Stage = (string)profile["stage"];
+            Page = (string)profile["page"];
+            Intermediate = (string)profile["intermediate"];
+            Cost = (int?)profile["cost"] ?? 0;
+            Route = SelectRoute();
+            if (!ValidStageCost(Cost)) throw new InvalidOperationException("请填写关卡每次消耗的体力（1-999）");
+            if (Route == StageRoute.ByCost && !SupportsStageCost(Cost))
+                throw new InvalidOperationException(UnsupportedStageCostMessage(Cost));
+        }
+
+        private StageRoute SelectRoute()
+        {
+            if (string.IsNullOrWhiteSpace(Stage)) return StageRoute.ByCost;
+            if (HasIntermediate || string.IsNullOrWhiteSpace(Page)) return StageRoute.ByImage;
+            return StageRoute.LegacyList;
+        }
+
+        internal string Description => Route switch
+        {
+            StageRoute.ByCost => $"寻找 {Cost} 体力关卡，按右2、下6、左2、上6、右2、下6顺序随机截断，截断后识别",
+            StageRoute.ByImage => "寻找关卡截图，按当前画面识别中间入口或目标关卡，超时交由任务异常恢复处理",
+            _ => "寻找关卡截图，按右2、下6、左2、上6、右2、下6搜索，每步识别"
+        };
+    }
+
+    private static bool StartStage(IMaaContext context, MaaProcessor processor)
+    {
+        var profile = ResolveStageProfile(context, processor);
+        var plan = new StagePlan(processor, profile);
+        var overrides = ActivityEntryOverrides(plan.Entry);
+        if (plan.HasIntermediate)
+        {
+            overrides["CustomStageIntermediateImage"] = StageImage(plan.Resource, plan.Intermediate);
+            overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
+        }
+        ApplySelectionRoute(context, overrides, plan);
+        if (string.Equals(plan.Entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
+            ApplyChristmasNormalEntry(overrides, plan.Resource);
+        ApplyStaminaRules(context, overrides, plan.Cost);
+        processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={plan.Entry}" +
+            $"，中间入口={(plan.HasIntermediate ? plan.Intermediate : "无")}，关卡={(plan.Route == StageRoute.ByCost ? "随机搜索" : plan.Stage)}。" +
+            plan.Description + "。", changeColor: false);
+        return RunStageTask(context, processor, "CustomStageWithRecovery", overrides);
+    }
+
+    private static bool RunStageTask(IMaaContext context, MaaProcessor processor, string entry, JObject overrides)
+    {
+        if (Cancelled(context, processor)) return false;
+        var result = context.RunTask(entry, overrides.ToString(Formatting.None));
+        if (Cancelled(context, processor)) return false;
+        if (result == null)
+            throw new InvalidOperationException("MaaFramework 未返回子任务 " + entry + "，请查看底层日志中的运行时节点覆盖错误");
+        return result.Status == MaaJobStatus.Succeeded;
+    }
+
+    private static JObject ActivityEntryOverrides(string entry)
+    {
+        return new JObject
+        {
+            // After the score check, resume the verified list or reopen the activity.
+            ["DailyStaminaBattleStartAttempt"] = new JObject
+            {
+                ["next"] = new JArray("CustomStageScoreResumeList", "CustomStageActivityRouter")
+            },
+            ["DailyStaminaPresetRouteStart"] = new JObject { ["next"] = new JArray("CustomStageActivityRouter") },
+            ["CustomStageOpenLimitedActivities"] = new JObject { ["enabled"] = true },
+            ["CustomStageEntryImage"] = ImageRecognition(entry, new JArray(0, 160, 720, 1000)),
+            ["__CustomStageEntryBannerMatch"] = ImageRecognition(entry, new JArray(70, 252, 580, 397)),
+            ["__CustomStageEntrySelectedTitleMatch"] = ImageRecognition(entry, new JArray(70, 750, 580, 100)),
+            ["__CustomStageEntryFirstCardMatch"] = ImageRecognition(entry, new JArray(70, 653, 194, 103)),
+            ["DailyStaminaReturnMainFromStageList"] = new JObject
+            {
+                ["recognition"] = new JObject
+                {
+                    ["type"] = "And", ["param"] = new JObject
+                    {
+                        ["all_of"] = new JArray("CustomStageListPage", "CommonReturnMainByBackButton"), ["box_index"] = 1
+                    }
+                },
+                ["action"] = new JObject { ["param"] = new JObject { ["target"] = true } }
+            },
+            // Finish this nested task naturally; StopTask would also stop the wrapper.
+            ["CommonStopOnMain"] = new JObject
+            {
+                ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
+            }
+        };
+    }
+
+    private static JObject StageImage(string resource, string path) =>
+        ImageRecognition(TemplatePath(resource, path), new JArray(0, 160, 720, 1000));
+
+    private static void ApplySelectionRoute(IMaaContext context, JObject overrides, StagePlan plan)
+    {
+        if (plan.Route == StageRoute.ByCost)
+        {
+            ResetRandomSearchState(context);
+            ApplyCostSearch(overrides, plan.Cost);
+            return;
+        }
+        overrides["CustomStageTargetImage"] = StageImage(plan.Resource, plan.Stage);
+        if (plan.Route == StageRoute.LegacyList)
+        {
+            overrides["CustomStageListPage"] = ImageRecognition(TemplatePath(plan.Resource, plan.Page), new JArray(50, 60, 600, 80));
+            return;
+        }
+        overrides["CustomStageListPage"] = new JObject { ["enabled"] = true, ["recognition"] = AllOf("CustomStageTargetImage") };
+        ApplyImageRoute(overrides, plan.HasIntermediate);
+    }
+
+    private static void ApplyCostSearch(JObject overrides, int cost)
+    {
+        overrides["CustomStageListPage"] = new JObject
+        {
+            ["enabled"] = true, ["recognition"] = AllOf("__CustomStageListBack", "__CustomStageEventExchange")
+        };
+        var target = ImageRecognition($"CustomStage/Cost{cost}720.png", new JArray(0, 232, 720, 916), 0.94);
+        target["recognition"]["param"]["order_by"] = "Random";
+        overrides["CustomStageTargetImage"] = target;
+        overrides["CustomStageScoreResumeList"] = new JObject
+        {
+            ["next"] = new JArray("CustomStageRandomSearchBatch")
+        };
+        overrides["CustomStageScoreSelect"] = new JObject
+        {
+            ["next"] = new JArray(
+                "[JumpBack]CommonWaitLoading",
+                "CustomStageOpenTarget",
+                "CustomStageRandomSearchBatch"),
+            ["timeout"] = 60000
+        };
+        overrides["CustomStageStageNotFound"] = new JObject
+        {
+            ["focus"] = new JObject
+            {
+                ["Node.Recognition.Succeeded"] = $"自定义关卡：已完成24次随机截断搜索，未找到可选中的 {cost} 体力关卡。"
+            }
+        };
+    }
+
+    private static void ApplyStaminaRules(IMaaContext context, JObject overrides, int cost)
+    {
+        PrependRoute(context, overrides, "DailyStaminaDone", "CustomStageScoreAfter");
+        PrependRoute(context, overrides, "DailyStaminaBattleExitToMain", "CustomStageScoreAfter");
+        foreach (string name in new[] { "DailyStaminaPresetStaminaEnough", "DailyStaminaPresetStaminaLow" })
+        {
+            if (!context.GetNodeData(name, out var data)) throw new InvalidOperationException("缺少体力判断节点");
+            var staminaNode = JObject.Parse(data);
+            staminaNode["recognition"]["param"]["custom_recognition_param"]["cost"] = cost;
+            overrides[name] = staminaNode;
         }
     }
 
@@ -271,9 +324,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         overrides[node] = new JObject { ["next"] = next };
     }
 
-    private static JObject AllOf(string node) => new JObject
+    private static JObject AllOf(params string[] nodes) => new JObject
     {
-        ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(node), ["box_index"] = 0 }
+        ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(nodes), ["box_index"] = 0 }
     };
 
     private static void ApplyChristmasNormalEntry(JObject overrides, string resource)
@@ -387,93 +440,98 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         if (!context.GetNodeData("CustomStageScoreConfig", out var raw)) return false;
         var settings = JObject.Parse(raw)["attach"];
         bool protect = (bool?)settings?["enabled"] ?? true;
-        bool knownScore = (bool?)settings?["known_score"] ?? false;
         int limit = (int?)settings?["limit_thousands"] ?? 150;
         if (limit < 1 || limit > 999) limit = 150;
-        int cutoff = limit * 1000 - 3000;
         int? score = ReadActivityScore(context);
-        if (context.IsCancellationRequested) return false;
+        if (Cancelled(context, processor)) return false;
         string label = phase == "before" ? "刷取前" : "刷取后";
         processor.AddLog("[自定义关卡] " + label + "分数："
-            + (score?.ToString("N0", CultureInfo.InvariantCulture) ?? "未识别到分数"), changeColor: false);
+            + (score?.ToString("N0", CultureInfo.InvariantCulture) ?? "未识别到分数，本次不设分数上限"), changeColor: false);
 
-        int cost = 0, maxSweeps = 0;
-        if (protect && score is int points && points < cutoff)
+        // A scoreless start uses the normal battle/sweep route. A protected round must
+        // replace the previous budget even when the current screen has no readable score.
+        int cost = 0;
+        int? maxSweeps = null;
+        if (protect && (score.HasValue || phase == "round"))
         {
             if (!context.GetNodeData("DailyStaminaPresetStaminaEnough", out var staminaRaw)) return false;
             cost = (int?)JObject.Parse(staminaRaw)["recognition"]?["param"]?["custom_recognition_param"]?["cost"] ?? 0;
-            if (cost < 1 || cost > 999) return false;
-            int gain = cost * 10;
-            // Include the run that first reaches the stop line, without exceeding the actual cap.
-            maxSweeps = Math.Min((cutoff - points + gain - 1) / gain, (limit * 1000 - points) / gain);
+            if (!ValidStageCost(cost)) return false;
+            maxSweeps = ScoreSweepLimit(score, limit * 1000, cost);
         }
-        bool nearLimit = protect && score != null && maxSweeps == 0;
-        bool readingLost = protect && knownScore && score == null;
+        bool nearLimit = maxSweeps == 0;
         if (nearLimit)
             processor.AddLog("分数快满了，不再执行消耗体力任务，可在设置关闭。", "OrangeRed");
-        else if (readingLost)
-            processor.AddLog("[自定义关卡] 本轮已读到过分数，复查未识别到分数，已停止刷图。", "OrangeRed");
 
         var overrides = new JObject
         {
-            ["CustomStageScoreStop"] = new JObject { ["enabled"] = nearLimit || readingLost }
+            ["CustomStageScoreStop"] = new JObject { ["enabled"] = nearLimit }
         };
         if (phase == "before" && fromIntermediate)
             overrides["CustomStageReturnToActivityTab"] = new JObject { ["enabled"] = false };
-        if (maxSweeps > 0 && (phase == "before" || phase == "round"))
+        if (maxSweeps is int budget && budget > 0 && (phase == "before" || phase == "round"))
         {
-            overrides["DailyStaminaClickSweepMax"] = ProtectedSweepNode("max", cost, maxSweeps);
-            overrides["DailyStaminaStartSweep"] = ProtectedSweepNode("submit", cost, maxSweeps);
+            overrides["DailyStaminaClickSweepMax"] = ProtectedSweepNode("max", cost, budget);
+            overrides["DailyStaminaStartSweep"] = ProtectedSweepNode("submit", cost, budget);
+            if (phase == "before") EnableScoreRechecks(context, overrides);
         }
-        if (phase == "before" && protect && score != null && !nearLimit)
-        {
-            overrides["CustomStageScoreConfig"] = new JObject
-            {
-                ["attach"] = new JObject
-                {
-                    ["enabled"] = protect, ["limit_thousands"] = limit, ["known_score"] = true
-                }
-            };
-            overrides["CustomStageScoreBattleReturn"] = new JObject { ["enabled"] = true };
-            overrides["DailyStaminaBattleContinueWhenEnough"] = new JObject { ["enabled"] = false };
-            // Protected rounds reenter the same pipeline. Do not create a nested task for each battle.
-            foreach (string node in new[] { "DailyStaminaNormalBattle", "CustomStageDirectBattle" })
-                overrides[node] = new JObject
-                {
-                    ["action"] = new JObject
-                    {
-                        ["type"] = "Custom",
-                        ["param"] = new JObject
-                        {
-                            ["custom_action"] = "TkfmCustomStage",
-                            ["custom_action_param"] = new JObject { ["mode"] = "score_direct" }
-                        }
-                    },
-                    ["next"] = new JArray("CustomStageDirectInitial")
-                };
-            overrides["CustomStageScoreSweepReturn"] = new JObject { ["enabled"] = true };
-            PrependRoute(context, overrides, "DailyStaminaWaitBattleResult", "CustomStageScoreBattleReturn");
-            overrides["DailyStaminaStageDetailAfterSweep"] = new JObject { ["next"] = new JArray("CustomStageScoreSweepReturn") };
-            overrides["DailyStaminaSweepDialog"] = new JObject
-            {
-                ["next"] = new JArray("DailyStaminaSweepTicketFallback", "DailyStaminaSweepTicketSufficient")
-            };
-            overrides["DailyStaminaSweepTicketFallback"] = new JObject { ["enabled"] = true };
-            // Try MAX before the initial selection. Both branches share the submission guard.
-            overrides["DailyStaminaSweepTicketSufficient"] = new JObject
-            {
-                ["enabled"] = true,
-                ["next"] = new JArray("DailyStaminaClickSweepMax", "DailyStaminaStartSweep")
-            };
-        }
-        if (phase == "round" && !nearLimit && !readingLost)
-        {
-            // Each subsequent selection starts with the current screen and gets a fresh search budget.
-            foreach (string node in StageSearchNodes)
-                if (context.GetHitCount(node, out var hits) && hits > 0 && !context.ClearHitCount(node)) return false;
-            ResetRandomSearchState(context);
-        }
+        if (phase == "round" && !nearLimit && !ResetStageSearch(context)) return false;
         return context.OverridePipeline(overrides.ToString(Formatting.None));
+    }
+
+    private static bool ResetStageSearch(IMaaContext context)
+    {
+        // A new round renews navigation only, not stamina consumption or purchase quotas.
+        foreach (string node in StageSearchNodes)
+            if (context.GetHitCount(node, out var hits) && hits > 0 && !context.ClearHitCount(node)) return false;
+        ResetRandomSearchState(context);
+        return true;
+    }
+
+    private static int ScoreSweepLimit(int? score, int limit, int cost)
+    {
+        // The agent compares this bound to the selected count; it never requests this many runs.
+        if (score is not int points) return int.MaxValue;
+        int cutoff = limit - 3000;
+        if (points >= cutoff) return 0;
+        int gain = cost * 10;
+        // Include the run that first reaches the stop line, without exceeding the actual cap.
+        return Math.Min((cutoff - points + gain - 1) / gain, (limit - points) / gain);
+    }
+
+    private static void EnableScoreRechecks(IMaaContext context, JObject overrides)
+    {
+        overrides["CustomStageScoreBattleReturn"] = new JObject { ["enabled"] = true };
+        overrides["DailyStaminaBattleContinueWhenEnough"] = new JObject { ["enabled"] = false };
+        // Protected rounds reenter the same pipeline. Do not create a nested task for each battle.
+        foreach (string node in new[] { "DailyStaminaNormalBattle", "CustomStageDirectBattle" })
+            overrides[node] = new JObject
+            {
+                ["action"] = new JObject
+                {
+                    ["type"] = "Custom",
+                    ["param"] = new JObject
+                    {
+                        ["custom_action"] = "TkfmCustomStage",
+                        ["custom_action_param"] = new JObject { ["mode"] = "score_direct" }
+                    }
+                },
+                ["next"] = new JArray("CustomStageDirectInitial")
+            };
+        overrides["CustomStageScoreSweepReturn"] = new JObject { ["enabled"] = true };
+        PrependRoute(context, overrides, "DailyStaminaWaitBattleResult", "CustomStageScoreBattleReturn");
+        overrides["DailyStaminaStageDetailAfterSweep"] = new JObject { ["next"] = new JArray("CustomStageScoreSweepReturn") };
+        overrides["DailyStaminaSweepDialog"] = new JObject
+        {
+            ["next"] = new JArray("DailyStaminaSweepTicketFallback", "DailyStaminaSweepTicketSufficient")
+        };
+        overrides["DailyStaminaSweepTicketFallback"] = new JObject { ["enabled"] = true };
+        // Try MAX before the initial selection. Both branches share the submission guard.
+        overrides["DailyStaminaSweepTicketSufficient"] = new JObject
+        {
+            ["enabled"] = true,
+            ["next"] = new JArray("DailyStaminaClickSweepMax", "DailyStaminaStartSweep")
+        };
     }
 
     private static JObject ProtectedSweepNode(string mode, int cost, int maxSweeps) => new JObject
@@ -492,9 +550,13 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         },
         ["focus"] = new JObject
         {
-            ["Node.Action.Starting"] = mode == "max"
-                ? $"[自定义关卡] 每次消耗 {cost} 体力，预计获得 {cost * 10} 分。当前体力可用 MAX，选择后复核。"
-                : "[自定义关卡] 本批扫荡次数在分数保护范围内，提交后返回复查活动分数。"
+            ["Node.Action.Starting"] = (mode, maxSweeps) switch
+            {
+                ("max", int.MaxValue) => "[自定义关卡] 本批不设分数上限，按可用体力选择 MAX。",
+                (_, int.MaxValue) => "[自定义关卡] 已复核扫荡次数和扫荡券，提交后重新读取分数。",
+                ("max", _) => $"[自定义关卡] 每次消耗 {cost} 体力，预计获得 {cost * 10} 分。当前体力可用 MAX，选择后复核。",
+                _ => "[自定义关卡] 本批扫荡次数在分数保护范围内，提交后返回复查活动分数。"
+            }
         },
         ["action"] = new JObject
         {
@@ -565,7 +627,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         for (int index = state.NextIndex; index < end; index++)
         {
-            if (SearchCancelled(context, processor)) return false;
+            if (Cancelled(context, processor)) return false;
             var step = RandomSearchSwipes[index];
             int beginX = step.BeginX * width / 720;
             int beginY = step.BeginY * height / 1280;
@@ -587,8 +649,15 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         return true;
     }
 
-    private static bool SearchCancelled(IMaaContext context, MaaProcessor processor) =>
-        context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
+    private static bool Cancelled(IMaaContext context, MaaProcessor processor)
+    {
+        var interrupted = AppDomain.CurrentDomain.GetData("TKFMaa.Runtime.Cancelled.v1")
+            as Func<IMaaContext, MaaProcessor, bool>;
+        // The native stop signals still work during resource loading or extension teardown.
+        return interrupted?.Invoke(context, processor) ?? (context.IsCancellationRequested
+            || processor.CancellationTokenSource?.IsCancellationRequested == true
+            || processor.MaaTasker?.IsStopping == true);
+    }
 
     private sealed class RandomSearchState
     {
@@ -611,8 +680,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         {
             var overrides = DirectBattleOverrides(scoreProtected: false);
             processor.AddLog("[自定义关卡] 已识别开始页，直接战斗；战斗后复用再次挑战和体力不足返回。", changeColor: false);
-            var result = context.RunTask("CustomStageDirectInitial", overrides.ToString(Formatting.None));
-            return !context.IsCancellationRequested && result?.Status == MaaJobStatus.Succeeded;
+            return RunStageTask(context, processor, "CustomStageDirectInitial", overrides);
         }
         catch (Exception ex)
         {
@@ -661,6 +729,8 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             };
         return overrides;
     }
+
+    internal static bool ValidStageCost(int cost) => cost is >= 1 and <= 999;
 
     internal static bool SupportsStageCost(int cost) => cost is 15 or 25 or 35;
 
@@ -1583,7 +1653,7 @@ internal sealed class CustomStageEditor : Window
         bool hasScreenshot = current?.HasStageScreenshot == true;
         stagePreview.IsVisible = clearStage.IsVisible = hasScreenshot;
         randomStageHint.IsVisible = current != null && !hasScreenshot;
-        bool validCost = int.TryParse(cost.Text, out int value) && value is >= 1 and <= 999;
+        bool validCost = int.TryParse(cost.Text, out int value) && TkfmCustomStage.ValidStageCost(value);
         string label = validCost ? $"{value} 体力" : "上方填写的体力";
         randomStageHint.Text = $"如果不设置关卡截图，程序会自动寻找随机一关消耗 {label} 的关卡并游玩。";
         unsupportedCost.IsVisible = randomStageHint.IsVisible && validCost && !TkfmCustomStage.SupportsStageCost(value);
@@ -1815,7 +1885,7 @@ internal sealed class CustomStageEditor : Window
                     if (label.Length == 0 || label.Length > 64 || label.Any(char.IsControl))
                         throw new InvalidOperationException("配置名称须为 1-64 字，且不能包含控制字符");
                     if (!int.TryParse((string)item["cost_text"] ?? draft.StoredCostText, out var value)
-                        || value < 1 || value > 999)
+                        || !TkfmCustomStage.ValidStageCost(value))
                         throw new InvalidOperationException($"“{label}”的体力消耗须为1-999的整数");
                     item["name"] = label;
                     item["cost"] = value;
