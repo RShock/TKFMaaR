@@ -107,7 +107,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<INotifyCollectionChanged, MaaProcessor> collections =
         new Dictionary<INotifyCollectionChanged, MaaProcessor>();
     private readonly Dictionary<DragItemViewModel, (long RunId, string Reason)> guildRewardSkips = new();
-    private readonly TkfmFailureIcon failureIcon = new();
+    private readonly TkfmFailureAlerts failureAlerts = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
     private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "",
         IBrush? Color = null, string? Warning = null);
@@ -277,7 +277,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         if (args.PropertyName != nameof(DragItemViewModel.RunState) || sender is not DragItemViewModel task
             || !tasks.TryGetValue(task, out var processor) || TaskKey(task) is not { Length: > 0 } key) return;
         var state = task.RunState;
-        failureIcon.Observe(processor, task.RunId, state);
+        failureAlerts.Observe(processor, task.RunId, state);
         if (key == GuildRewardTask)
         {
             // Wait for the schedule decision before replacing the last actual run.
@@ -400,15 +400,13 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         try
         {
             TrackTasks();
-            failureIcon.Refresh();
+            failureAlerts.Refresh();
             if (TaskListBusy()) return;
 
             var shown = new HashSet<Grid>();
             var shownAccountLabels = new HashSet<Grid>();
-            var accountProgress = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ProgressText")
-                as Func<MaaProcessor, string>;
-            var accountFailures = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.FailureCount")
-                as Func<MaaProcessor, int>;
+            var accountProgress = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.Progress.v1")
+                as Func<MaaProcessor, (string Text, int Failed)>;
             if (Instances.TopLevel is { } root)
             {
                 foreach (var view in root.GetVisualDescendants().OfType<TaskQueueView>().ToArray())
@@ -422,13 +420,11 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                     {
                         if (row.DataContext is not DragItemViewModel task) continue;
                         var title = row.Children.OfType<Grid>().FirstOrDefault(grid => Grid.GetColumn(grid) == 1);
-                        string accountText = title == null || task.InterfaceItem?.Entry != "AccountSwitchStart"
-                            ? null
-                            : accountProgress?.Invoke(vm.Processor);
-                        if (title != null && !string.IsNullOrWhiteSpace(accountText))
+                        if (title != null && task.InterfaceItem?.Entry == "AccountSwitchStart"
+                            && accountProgress?.Invoke(vm.Processor) is { } progress && !string.IsNullOrWhiteSpace(progress.Text))
                         {
                             shownAccountLabels.Add(title);
-                            ShowAccountProgress(title, accountText, accountFailures?.Invoke(vm.Processor) > 0);
+                            ShowAccountProgress(title, progress.Text, progress.Failed > 0);
                         }
                         var lastRun = HistoryKey(vm, task) is { } key ? record[key] as JObject : null;
                         bool taskFailurePaused = failurePaused && task.RunState == TaskRunState.Running;
@@ -603,7 +599,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         AppDomain.CurrentDomain.SetData(GuildSkipKey, null);
         timer.Stop();
         timer.Tick -= Refresh;
-        failureIcon.Dispose();
+        failureAlerts.Dispose();
         foreach (var collection in collections.Keys) collection.CollectionChanged -= OnCollectionChanged;
         collections.Clear();
         foreach (var task in tasks.Keys) task.PropertyChanged -= OnTaskChanged;
@@ -622,20 +618,22 @@ internal sealed class TkfmDailyCompletionService : IDisposable
 }
 
 // Observe the same task transitions as history, including when the main window is hidden.
-internal sealed class TkfmFailureIcon : IDisposable
+internal sealed class TkfmFailureAlerts : IDisposable
 {
-    private readonly Dictionary<MaaProcessor, (long Id, object? Queue)> failures = new();
-    private WindowIcon? alert;
-    private Window? window;
-    private WindowIcon? windowIcon;
-    private TrayIcon? tray;
-    private WindowIcon? trayIcon;
+    // A row id can repeat across queues and two pauses may occur between UI refreshes.
+    // Acknowledgements refer to a single occurrence, never to the processor or row alone.
+    private readonly Dictionary<MaaProcessor, (long Id, object? Queue, object Occurrence)> failures = new();
+    private readonly record struct Incident(MaaProcessor Processor, bool Paused, object Occurrence);
+    private readonly HashSet<Incident> acknowledged = new();
+    private HashSet<Incident> previousActive = new();
+    private readonly TkfmFailureIcon icons = new();
+    private readonly TkfmFailureReminder reminder = new();
     private bool reported;
 
     internal void Observe(MaaProcessor processor, long runId, TaskRunState state)
     {
         if (state == TaskRunState.Failed)
-            failures[processor] = (runId, processor.CancellationTokenSource);
+            failures[processor] = (runId, processor.CancellationTokenSource, new object());
         else if (state == TaskRunState.Running && failures.TryGetValue(processor, out var previous))
         {
             var queue = processor.CancellationTokenSource;
@@ -645,48 +643,181 @@ internal sealed class TkfmFailureIcon : IDisposable
         }
     }
 
+    private HashSet<Incident> ActiveIncidents()
+    {
+        var processors = MaaProcessor.Processors.Where(p => !p.IsClosed).ToHashSet();
+        foreach (var processor in failures.Keys.Where(p => !processors.Contains(p)).ToArray())
+            failures.Remove(processor);
+        var paused = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.FailureIncident.v1") as Func<MaaProcessor, object?>;
+        var active = failures.Select(pair => new Incident(pair.Key, false, pair.Value.Occurrence)).ToHashSet();
+        foreach (var processor in processors)
+            if (paused?.Invoke(processor) is { } occurrence) active.Add(new Incident(processor, true, occurrence));
+        return active;
+    }
+
     internal void Refresh()
     {
         try
         {
-            var processors = MaaProcessor.Processors.ToArray();
-            foreach (var processor in failures.Keys.Where(p => p.IsClosed || !processors.Contains(p)).ToArray())
-                failures.Remove(processor);
-            var paused = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.IsFailurePaused") as Func<MaaProcessor, bool>;
-            if (failures.Count == 0 && !processors.Any(p => !p.IsClosed && paused?.Invoke(p) == true))
-            {
-                Restore();
-                return;
-            }
+            var active = ActiveIncidents();
+            bool newIncident = !active.IsSubsetOf(previousActive);
+            previousActive = active;
+            acknowledged.IntersectWith(active);
+            var pending = active.Except(acknowledged).ToArray();
+            long now = Environment.TickCount64;
+            bool pulse = pending.Length > 0 && now / 700 % 2 != 0;
+            icons.Refresh(active.Count > 0, pulse);
+            if (pending.Length == 0) { reminder.Reset(); return; }
+            int paused = pending.Count(i => i.Paused);
+            int failed = pending.Length - paused;
+            reminder.Refresh(now, pulse, newIncident, paused, failed, () => acknowledged.UnionWith(pending));
+        }
+        catch (Exception ex)
+        {
+            if (reported) return;
+            reported = true;
+            LoggerHelper.Warning("TKFMaa 任务提醒异常：" + ex.Message);
+        }
+    }
 
-            alert ??= CreateIcon();
+    public void Dispose()
+    {
+        failures.Clear();
+        acknowledged.Clear();
+        previousActive.Clear();
+        try { reminder.Reset(); }
+        finally { icons.Dispose(); }
+    }
+}
+
+// One non-modal window across instances. Acknowledgement never calls queue or pause controls.
+internal sealed class TkfmFailureReminder
+{
+    private const long RepeatMs = 60_000;
+    private const long VisibleMs = 20_000;
+    private Window? popup;
+    private TextBlock? summary;
+    private TextBlock? badge;
+    private Action? acknowledge;
+    private long nextAt;
+    private long hideAt;
+
+    internal void Refresh(long now, bool pulse, bool newIncident, int paused, int failed, Action onAcknowledge)
+    {
+        acknowledge = onAcknowledge;
+        if (popup != null && now >= hideAt) popup.Close();
+        if (newIncident || (popup == null && now >= nextAt))
+        {
+            nextAt = now + RepeatMs;
+            hideAt = now + VisibleMs;
+            if (popup == null) Show();
+        }
+        if (popup == null) return;
+        badge!.Foreground = pulse ? Brushes.DarkOrange : Brushes.Crimson;
+        summary!.Text = $"故障暂停 {paused} 个实例  ·  任务失败 {failed} 个实例";
+    }
+
+    private void Show()
+    {
+        badge = new TextBlock { Text = "!", FontSize = 44, FontWeight = FontWeight.Bold, Foreground = Brushes.Crimson };
+        summary = new TextBlock { FontSize = 16, FontWeight = FontWeight.SemiBold };
+        var view = new Button { Content = "查看任务", Padding = new Thickness(18, 8) };
+        var done = new Button { Content = "已知晓，不再提醒", Padding = new Thickness(14, 8) };
+        var notice = new Window
+        {
+            Title = "TKFMaa · 任务需要处理", Width = 422, SizeToContent = SizeToContent.Height,
+            CanResize = false, ShowInTaskbar = false, Topmost = true, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(24, 16, 24, 22), Spacing = 14,
+                Children =
+                {
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children =
+                    {
+                        badge,
+                        new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4, Children =
+                        {
+                            new TextBlock { Text = "任务需要处理", FontSize = 21, FontWeight = FontWeight.Bold },
+                            summary
+                        }}
+                    }},
+                    new TextBlock { Text = "请检查任务日志，避免体力满溢。关闭后每分钟再次提醒，确认不会改变任务状态。",
+                        TextWrapping = TextWrapping.Wrap, FontSize = 14 },
+                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 10, Children = { done, view } }
+                }
+            }
+        };
+        done.Click += (_, _) => { acknowledge?.Invoke(); notice.Close(); };
+        view.Click += (_, _) =>
+        {
+            notice.Close();
+            if (Instances.TopLevel is not Window main) return;
+            if (!main.IsVisible) Instances.RootViewModel.IsWindowVisible = true;
+            if (main.WindowState == WindowState.Minimized) main.WindowState = WindowState.Normal;
+            main.Activate();
+        };
+        notice.Closed += (_, _) => { popup = null; badge = summary = null; };
+        notice.Show();
+        popup = notice;
+    }
+
+    internal void Reset()
+    {
+        nextAt = 0;
+        acknowledge = null;
+        popup?.Close();
+    }
+}
+
+internal sealed class TkfmFailureIcon : IDisposable
+{
+    private WindowIcon? alert;
+    private WindowIcon? alternate;
+    private Window? window;
+    private WindowIcon? windowIcon;
+    private TrayIcon? tray;
+    private WindowIcon? trayIcon;
+    private bool reported;
+
+    internal void Refresh(bool active, bool pulse)
+    {
+        try
+        {
+            if (!active) { Restore(); return; }
+            alert ??= CreateIcon(new SKColor(220, 28, 43));
+            alternate ??= CreateIcon(new SKColor(255, 143, 0));
+            var icon = pulse ? alternate : alert;
             var main = Instances.TopLevel as Window;
             var currentTray = Application.Current is { } app ? TrayIcon.GetIcons(app)?.FirstOrDefault() : null;
             if (!ReferenceEquals(window, main) || !ReferenceEquals(tray, currentTray)) Restore();
-            if (main != null && !ReferenceEquals(main.Icon, alert))
+            if (main != null && !ReferenceEquals(main.Icon, icon))
             {
                 window = main;
-                windowIcon = main.Icon;
-                main.SetCurrentValue(Window.IconProperty, alert);
+                if (!IsAlert(main.Icon)) windowIcon = main.Icon;
+                main.SetCurrentValue(Window.IconProperty, icon);
             }
-            if (currentTray != null && !ReferenceEquals(currentTray.Icon, alert))
+            if (currentTray != null && !ReferenceEquals(currentTray.Icon, icon))
             {
                 tray = currentTray;
-                trayIcon = currentTray.Icon;
-                currentTray.SetCurrentValue(TrayIcon.IconProperty, alert);
+                if (!IsAlert(currentTray.Icon)) trayIcon = currentTray.Icon;
+                currentTray.SetCurrentValue(TrayIcon.IconProperty, icon);
             }
         }
         catch (Exception ex) { Report(ex); }
     }
 
-    private static WindowIcon CreateIcon()
+    private bool IsAlert(WindowIcon? icon) => icon != null && (ReferenceEquals(icon, alert) || ReferenceEquals(icon, alternate));
+
+    private static WindowIcon CreateIcon(SKColor color)
     {
         using var bitmap = new SKBitmap(64, 64);
         using var canvas = new SKCanvas(bitmap);
         using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
         canvas.Clear(SKColors.Transparent);
         canvas.DrawCircle(32, 32, 31, paint);
-        paint.Color = new SKColor(220, 28, 43);
+        paint.Color = color;
         canvas.DrawCircle(32, 32, 29, paint);
         paint.Color = SKColors.White;
         canvas.DrawRoundRect(new SKRect(27, 12, 37, 38), 4, 4, paint);
@@ -700,9 +831,9 @@ internal sealed class TkfmFailureIcon : IDisposable
 
     private void Restore()
     {
-        if (window != null && ReferenceEquals(window.Icon, alert))
+        if (window != null && IsAlert(window.Icon))
             window.SetCurrentValue(Window.IconProperty, windowIcon);
-        if (tray != null && ReferenceEquals(tray.Icon, alert))
+        if (tray != null && IsAlert(tray.Icon))
             tray.SetCurrentValue(TrayIcon.IconProperty, trayIcon);
         window = null;
         tray = null;
@@ -718,7 +849,6 @@ internal sealed class TkfmFailureIcon : IDisposable
 
     public void Dispose()
     {
-        failures.Clear();
         try { Restore(); }
         catch (Exception ex) { Report(ex); }
     }

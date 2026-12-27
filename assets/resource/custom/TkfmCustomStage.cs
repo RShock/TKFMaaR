@@ -918,8 +918,10 @@ internal sealed class CustomStageUI : IDisposable
     {
         try
         {
-            var task = (AppDomain.CurrentDomain.GetData("TKFMaa.ActiveStaminaItem")
+            var task = (AppDomain.CurrentDomain.GetData("TKFMaa.Runtime.ActiveItem.v1")
                 as Func<MaaProcessor, DragItemViewModel?>)?.Invoke(processor);
+            if (task?.InterfaceItem?.Entry is not ("DailyStaminaStart" or "CustomStageStart"))
+                throw new InvalidOperationException("无法确认当前运行的体力任务行");
             var option = StageOption(task);
             string name = Field(option, StaminaCaseDataKey), id = Field(option, ProfileDataKey);
             var saved = ReadSelection(processor, option);

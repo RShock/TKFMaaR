@@ -25,42 +25,10 @@ public sealed class TkfmStaminaPotionExpiry : IMaaCustomAction
             const string key = "TKFMaa.StaminaPotionExpiry.Service";
             (AppDomain.CurrentDomain.GetData(key) as IDisposable)?.Dispose();
             AppDomain.CurrentDomain.SetData(key, new TkfmStaminaPotionExpiryService());
-            AppDomain.CurrentDomain.SetData("TKFMaa.TrackActiveStaminaTask",
-                (Func<MaaProcessor, MFATask, Action?>)TkfmStaminaQueueFailure.Track);
-            AppDomain.CurrentDomain.SetData("TKFMaa.ActiveStaminaItem",
-                (Func<MaaProcessor, DragItemViewModel?>)TkfmStaminaQueueFailure.ActiveItem);
-            AppDomain.CurrentDomain.SetData("TKFMaa.ContinueQueueFailure",
-                (Func<MaaProcessor, bool>)TkfmStaminaQueueFailure.ContinueAfterFailure);
         });
     }
 
     public bool Run<T>(T context, in RunArgs args, in RunResults results) where T : IMaaContext => true;
-}
-
-internal static class TkfmStaminaQueueFailure
-{
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<MaaProcessor, MFATask> Active = new();
-
-    internal static Action? Track(MaaProcessor processor, MFATask task)
-    {
-        string? entry = task.SourceItem?.InterfaceItem?.Entry;
-        if (entry != "DailyStaminaStart" && entry != "CustomStageStart") return null;
-        if (!Active.TryAdd(processor, task)) return null;
-        return () => Active.TryRemove(processor, out _);
-    }
-
-    internal static DragItemViewModel? ActiveItem(MaaProcessor processor) =>
-        Active.TryGetValue(processor, out var task) ? task.SourceItem : null;
-
-    internal static bool ContinueAfterFailure(MaaProcessor processor)
-    {
-        if (!Active.TryGetValue(processor, out var task)) return false;
-        // MFATask reads both properties after MaaAction resolves. End repeats and
-        // let it return a failed result with ContinueQueue set for this row.
-        task.Count = 0;
-        task.ContinueOnError = true;
-        return true;
-    }
 }
 
 internal sealed class TkfmStaminaPotionExpiryService : IDisposable
@@ -125,9 +93,7 @@ internal sealed class TkfmStaminaPotionExpiryService : IDisposable
                         if (await Task.Run(() => RecognizeExpiry(processor)))
                             RememberAfterTask(processor, item, runId);
                     }
-                    var release = TkfmStaminaQueueFailure.Track(processor, task);
-                    try { return await original(); }
-                    finally { release?.Invoke(); }
+                    return await original();
                 };
             }
             return false;
