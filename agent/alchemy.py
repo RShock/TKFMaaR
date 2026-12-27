@@ -12,8 +12,8 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
-from common import safe_json_loads
-from maa_ops import box_center, click_point
+from common import ControllerSessions, param_dict
+from maa_ops import box_center, capture_frame, click_point
 
 
 @dataclass
@@ -24,7 +24,7 @@ class AlchemySession:
     navigation_clicked_at: dict[str, float] = field(default_factory=dict)
 
 
-_SESSIONS: dict[str, AlchemySession] = {}
+_SESSIONS = ControllerSessions[AlchemySession]()
 ATTEMPT_LIMIT = 3
 # Maa context actions use the project's 720x1280 logical screen and scale to
 # the device. Manual observation opened the drawer at (45, 628); this is
@@ -34,7 +34,7 @@ DRAWER_POINT = tuple(round(ratio * size) for ratio, size in zip(DRAWER_POINT_RAT
 
 
 def _session(context):
-    return _SESSIONS[context.tasker.controller.uuid]
+    return _SESSIONS.require(context)
 
 
 def _hit(context, image, node):
@@ -94,7 +94,7 @@ def _delivery(context, image):
 class DailyAlchemyInitialize(CustomAction):
     def run(self, context, argv):
         try:
-            _SESSIONS[context.tasker.controller.uuid] = AlchemySession()
+            _SESSIONS.start(context, AlchemySession())
             return True
         except Exception as error:
             print(f"[炼金] 初始化失败：{error}", flush=True)
@@ -125,17 +125,14 @@ class DailyAlchemyOrderTarget(CustomRecognition):
 class DailyAlchemyClickCurrent(CustomAction):
     def run(self, context, argv):
         try:
-            raw = argv.custom_action_param
-            param = safe_json_loads(raw, {}) if isinstance(raw, str) else raw
-            target = param.get("target") if isinstance(param, dict) else None
+            target = (param_dict(argv.custom_action_param) or {}).get("target")
             if target not in ("DailyAlchemyOrdersOpenAlchemy", "DailyAlchemyOrdersOpenDrawer", "delivery"):
                 return False
             # Reuse the active controller, including its configured capture method.
             # The page may have changed during the native pre-click stability wait.
-            capture = context.tasker.controller.post_screencap().wait()
-            if not capture.succeeded:
+            image = capture_frame(context)
+            if image is None:
                 return False
-            image = context.tasker.controller.cached_image
             if target == "delivery":
                 box, detail = _delivery(context, image)
             elif target == "DailyAlchemyOrdersOpenDrawer":
