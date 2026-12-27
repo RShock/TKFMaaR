@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -35,21 +36,22 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     internal const string TaskEntry = "AccountSwitchStart";
     internal const string WarningText =
         "多账号模式下停用最速派遣。常驻门票按账号和副本分别计算两天扫荡间隔。";
-    internal const string ServerText = "目前仅支持工口服（没有E服账号测试）";
+    internal const string ServerText = "支持工口服和 erolab 服务器，请先选择对应资源类型。";
     internal const string SingleAccountHint = "只有一个账号的无需配置";
     internal const string NoSelectedAccountHint = "未选中账号时，不切换账号，直接执行后续。";
     private const string ServiceKey = "TKFMaa.AccountSwitch.UI";
-    private const string ProgressTextKey = "TKFMaa.AccountSwitch.ProgressText";
-    private const string FailureCountKey = "TKFMaa.AccountSwitch.FailureCount";
-    private const string GamePackage = "com.pinkcore.tkfm";
-    private const string UnityActivity = GamePackage + "/com.unity3d.player.UnityPlayerActivity";
-    private const string WebLoginActivity = GamePackage + "/games.coresdk.util.WebViewController";
+    private const string ProgressKey = "TKFMaa.AccountSwitch.Progress.v1";
+    private const string OfficialGamePackage = "com.pinkcore.tkfm";
+    private const string ErolabsGamePackage = "com.pinkcore.tkfm.erolabs";
+    private const string UnityActivitySuffix = "/com.unity3d.player.UnityPlayerActivity";
+    private const string OfficialWebLoginActivity = OfficialGamePackage + "/games.coresdk.util.WebViewController";
     private const string StartupEntry = "GameLoginStart";
     private const int SliderSwipeDurationMs = 800;
     private const int SliderMoveDurationMs = 700;
     private const int MaxSliderAttempts = 50;
 
     private enum AccountRecoveryResult { Unconfirmed, BlankForm, LoginFailed }
+    private enum ErolabsPage { Unknown, Selector, Form, Captcha }
     // The left puzzle piece and handle are static. These are their centers in the 720x1280 baseline.
     // The target coordinates use the square body's bottom-right corner, not the handle center.
     private const int SliderHandleCenterX = 268;
@@ -85,9 +87,79 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     // while the ring gain rejects similarly shaped contrast inside the artwork.
     private const double SliderPuzzleMinimumInnerMean = 190;
     private const double SliderPuzzleMinimumRingGain = 10;
-    private static readonly ConcurrentDictionary<string, AccountProfile> CurrentAccounts = new();
-    private static readonly ConcurrentDictionary<string, AccountRunProgress> AccountProgress = new();
-    private static readonly ConcurrentDictionary<string, string> GlobalFaults = new();
+    // Erolabs 图像验证：720 基准下拼图块右缘固定在 x≈249，手柄右移量约按 0.875 映射到拼图块位移。
+    // 结束时略微上移 2 像素，确保浏览器收到的纵向轨迹不是全零。
+    private const double ErolabsSliderHandleCenterX = 200;
+    private const double ErolabsSliderHandleCenterY = 866;
+    private const double ErolabsSliderHandleEndY = 864;
+    private const double ErolabsSliderSourceRightX = 249;
+    private const double ErolabsSliderPieceTravelRatio = 0.875;
+    private const double ErolabsSliderRightCompensationX = 5;
+    private const int ErolabsSliderSearchMinX = 330;
+    private const int ErolabsSliderSearchMaxX = 525;
+    private const int ErolabsSliderSearchMinY = 620;
+    private const int ErolabsSliderSearchMaxY = 780;
+    private const int ErolabsSliderDetectionMinX = 300;
+    private const int ErolabsMaxSliderAttempts = 8;
+    // Queue ownership is not the persisted instance id. Only the display snapshot
+    // can outlive a run; credentials and faults belong to that run's cancellation source.
+    private static readonly ConditionalWeakTable<MaaProcessor, ConditionalWeakTable<CancellationTokenSource, AccountExecution>> Executions = new();
+    private static readonly ConditionalWeakTable<MaaProcessor, AccountDisplay> Displays = new();
+
+    private sealed class AccountDisplay
+    {
+        internal volatile AccountRunProgress Progress;
+    }
+
+    private sealed class AccountExecution
+    {
+        internal readonly CancellationTokenSource Queue;
+        internal readonly CancellationToken Token;
+        internal readonly MaaTasker Tasker;
+        internal volatile AccountProfile Profile;
+        private string fault;
+        internal string Fault => Volatile.Read(ref fault);
+
+        internal AccountExecution(MaaProcessor processor, CancellationTokenSource queue)
+        {
+            Queue = queue;
+            Token = queue.Token;
+            Tasker = processor.MaaTasker;
+        }
+
+        internal bool Owns(MaaProcessor processor) => ReferenceEquals(Queue, processor.CancellationTokenSource)
+            && ReferenceEquals(Tasker, processor.MaaTasker);
+
+        internal void Stop(string reason) => Interlocked.CompareExchange(ref fault, reason, null);
+
+        internal void ClearPending(MaaProcessor processor)
+        {
+            if (Owns(processor) && !Token.IsCancellationRequested) processor.TaskQueue.Clear();
+        }
+
+        internal void Check(MaaProcessor processor)
+        {
+            Token.ThrowIfCancellationRequested();
+            if (!Owns(processor)) throw new AccountGlobalFaultException("队列或设备已更换，停止旧的账号流程");
+            if (Fault is { } reason) throw new AccountGlobalFaultException(reason);
+        }
+    }
+
+    private static AccountExecution Execution(MaaProcessor processor, bool create = false)
+    {
+        var queue = processor.CancellationTokenSource;
+        if (queue == null || queue.IsCancellationRequested) return null;
+        if (create) return Executions.GetValue(processor, _ => new ConditionalWeakTable<CancellationTokenSource, AccountExecution>())
+            .GetValue(queue, current => new AccountExecution(processor, current));
+        return Executions.TryGetValue(processor, out var runs) && runs.TryGetValue(queue, out var execution) ? execution : null;
+    }
+
+    private static AccountProfile CurrentAccount(MaaProcessor processor)
+    {
+        var execution = Execution(processor);
+        return execution != null && execution.Owns(processor) ? execution.Profile : null;
+    }
+
     private static readonly ConcurrentDictionary<string, Lazy<SliderPuzzleMask>> SliderPuzzleMasks =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, double> SliderLayoutScales = new();
@@ -128,20 +200,19 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         {
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.ActiveAccount",
                 (Func<MaaProcessor, string>)(processor =>
-                    CurrentAccounts.TryGetValue(processor.InstanceId, out var account) ? account.Id : null));
+                    CurrentAccount(processor)?.Id));
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SkipGuildReward",
                 (Func<MaaProcessor, bool>)(processor =>
-                    CurrentAccounts.TryGetValue(processor.InstanceId, out var account) && account.SkipGuildReward));
-            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SessionRecoveryFailed",
-                (Action<MaaProcessor>)MarkSessionRecoveryFailed);
+                    CurrentAccount(processor)?.SkipGuildReward == true));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SessionRecoveryFailed.v1",
+                (Action<MaaProcessor, CancellationTokenSource>)MarkSessionRecoveryFailed);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.HasGlobalFault",
                 (Func<MaaProcessor, bool, bool, bool>)HasGlobalFault);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.CanRecoverMemberLogin",
                 (Func<MaaProcessor, bool>)CanRecoverMemberLogin);
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.IsSelected",
                 (Func<MaaProcessor, bool>)IsAccountSwitchSelected);
-            AppDomain.CurrentDomain.SetData(ProgressTextKey, (Func<MaaProcessor, string>)AccountProgressText);
-            AppDomain.CurrentDomain.SetData(FailureCountKey, (Func<MaaProcessor, int>)AccountFailureCount);
+            AppDomain.CurrentDomain.SetData(ProgressKey, (Func<MaaProcessor, (string Text, int Failed)>)ReadProgress);
             (AppDomain.CurrentDomain.GetData(ServiceKey) as IDisposable)?.Dispose();
             AppDomain.CurrentDomain.SetData(ServiceKey, new TkfmAccountSwitchUI());
         });
@@ -150,25 +221,28 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     public bool Run<T>(T context, in RunArgs args, in RunResults results) where T : IMaaContext
     {
         var processor = MaaProcessor.Processors.ToArray().FirstOrDefault(p => context.Tasker.Equals(p.MaaTasker));
-        if (processor == null) return false;
+        if (processor == null || Cancelled(context, processor)) return false;
+        AccountExecution execution = null;
         try
         {
+            execution = Execution(processor, create: true);
+            if (execution == null || !execution.Owns(processor) || execution.Fault != null) return false;
             return (string)JObject.Parse(args.ActionParam)["mode"] switch
             {
-                "startup" => PrepareStartup(context, processor),
-                "queue" => PrepareAccountQueue(processor),
+                "startup" => PrepareStartup(context, processor, execution),
+                "queue" => PrepareAccountQueue(processor, execution),
                 "authenticate" => Authenticate(context, processor),
                 "launch_game" => LaunchGame(processor),
                 "drag_slider" => DragSlider(context, processor, args),
                 "drag_slider_retry" => RunSliderRetry(context, processor),
-                "login_error" => LoginError(processor),
+                "login_error" => LoginError(processor, execution),
                 "recover_member_login" => RecoverMemberLogin(context, processor),
                 _ => false
             };
         }
         catch (AccountGlobalFaultException ex)
         {
-            GlobalFaults[processor.InstanceId] = ex.Message;
+            execution?.Stop(ex.Message);
             if (!Cancelled(context, processor))
                 processor.AddLog("[切换账号] 全局设备故障：" + ex.Message, "OrangeRed");
             return false;
@@ -176,7 +250,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         catch (Exception)
         {
             if (!Cancelled(context, processor))
-                processor.AddLog("[切换账号] 当前步骤失败，请检查工口服、账号格式和 ADB 连接。", "OrangeRed");
+                processor.AddLog("[切换账号] 当前步骤失败，请检查所选服务器、账号格式和 ADB 连接。", "OrangeRed");
             return false;
         }
     }
@@ -187,7 +261,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static bool IsAccountSwitchSelected(MaaProcessor processor)
     {
         var vm = processor.ViewModel;
-        if (vm?.CurrentResource != "官服" || !vm.TaskItemViewModels.Any(IsSelectedTask)) return false;
+        string resource = vm?.CurrentResource;
+        if ((resource != "官服" && resource != "erolab服务器") || !vm.TaskItemViewModels.Any(IsSelectedTask)) return false;
 
         try { return ReadAccounts(processor).OfType<JObject>().Any(IsAccountSelected); }
         catch (Exception)
@@ -197,7 +272,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         }
     }
 
-    private static bool PrepareStartup(IMaaContext context, MaaProcessor processor)
+    private static bool PrepareStartup(IMaaContext context, MaaProcessor processor, AccountExecution execution)
     {
         DragItemViewModel queuedRow = null;
         if (!processor.TaskQueue.Any(task =>
@@ -212,7 +287,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         catch (Exception)
         {
             processor.AddLog("[切换账号] 账号配置读取失败，队列已停止。", "OrangeRed");
-            processor.TaskQueue.Clear();
+            execution.ClearPending(processor);
             return false;
         }
         if (profiles.Length == 0) return true;
@@ -227,11 +302,26 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         // The account queue owns opening the title and provider pages before any normal daily task.
         if (!context.OverridePipeline(overrides.ToString(Formatting.None)))
         {
-            processor.TaskQueue.Clear();
+            execution.ClearPending(processor);
             return false;
         }
-        return PrepareAccountQueue(processor, queuedRow, profiles);
+        return PrepareAccountQueue(processor, execution, queuedRow, profiles);
     }
+
+    private static bool IsErolabs(MaaProcessor processor) =>
+        processor.ViewModel?.CurrentResource == "erolab服务器";
+
+    private static bool IsSupportedResource(MaaProcessor processor)
+    {
+        string resource = processor.ViewModel?.CurrentResource;
+        return resource == "官服" || resource == "erolab服务器";
+    }
+
+    private static string GamePackage(MaaProcessor processor) =>
+        IsErolabs(processor) ? ErolabsGamePackage : OfficialGamePackage;
+
+    private static string UnityActivity(MaaProcessor processor) =>
+        GamePackage(processor) + UnityActivitySuffix;
 
     private static AccountProfile[] ReadProfiles(MaaProcessor processor, int minimumCount = 1)
     {
@@ -249,11 +339,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             string password = (string)item["password"] ?? "";
             if (!Guid.TryParseExact(id, "N", out var uid) || !ids.Add(uid)
                 || !ValidEmail(email) || password.Length > 256 || !ValidInput(password))
-                throw new InvalidOperationException("无效的工口会员账号配置");
+                throw new InvalidOperationException("无效的游戏账号配置");
             profiles.Add(new AccountProfile(uid.ToString("N"), email, password, SkipsGuildReward(item)));
         }
         if (profiles.Count != selectedCount || profiles.Count < minimumCount)
-            throw new InvalidOperationException("已勾选的工口会员账号配置不完整");
+            throw new InvalidOperationException("已勾选的账号配置不完整");
         return profiles.ToArray();
     }
 
@@ -264,26 +354,25 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     internal static bool ValidInput(string text) => text.Length > 0 && text.All(c => c >= ' ' && c <= '~')
         && !text.Contains("%s", StringComparison.Ordinal);
 
-    private static string AccountProgressText(MaaProcessor processor)
+    // One immutable snapshot supplies both label and color, even if the account changes mid-refresh.
+    private static (string Text, int Failed) ReadProgress(MaaProcessor processor)
     {
-        if (!AccountProgress.TryGetValue(processor.InstanceId, out var progress)) return null;
+        if (!Displays.TryGetValue(processor, out var display) || display.Progress is not { } progress) return default;
         string text = $"当前账号：{progress.Account}  {progress.Current}/{progress.Total}";
-        return progress.Failed > 0 ? text + $" 失败{progress.Failed}" : text;
+        return (progress.Failed > 0 ? text + $" 失败{progress.Failed}" : text, progress.Failed);
     }
 
-    private static int AccountFailureCount(MaaProcessor processor) =>
-        AccountProgress.TryGetValue(processor.InstanceId, out var progress) ? progress.Failed : 0;
-
-    private static bool PrepareAccountQueue(MaaProcessor processor, DragItemViewModel queuedRow = null,
-        AccountProfile[] queuedProfiles = null)
+    private static bool PrepareAccountQueue(MaaProcessor processor, AccountExecution execution,
+        DragItemViewModel queuedRow = null, AccountProfile[] queuedProfiles = null)
     {
-        AccountProgress.TryRemove(processor.InstanceId, out _);
+        execution.Check(processor);
+        Displays.Remove(processor);
         AccountProfile[] profiles;
         try { profiles = queuedProfiles ?? ReadProfiles(processor, minimumCount: 0); }
         catch (Exception)
         {
             processor.AddLog("[切换账号] 已勾选的账号配置不完整，队列已停止。", "OrangeRed");
-            processor.TaskQueue.Clear();
+            execution.ClearPending(processor);
             return false;
         }
         if (profiles.Length == 0)
@@ -292,10 +381,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             return true;
         }
 
-        if (processor.ViewModel?.CurrentResource != "官服" || processor.ViewModel.CurrentController != MaaControllerTypes.Adb)
+        if (!IsSupportedResource(processor) || processor.ViewModel.CurrentController != MaaControllerTypes.Adb)
         {
-            processor.AddLog("[切换账号] 仅支持通过 ADB 连接的工口服务器，已停止队列。", "OrangeRed");
-            processor.TaskQueue.Clear();
+            processor.AddLog("[切换账号] 仅支持通过 ADB 连接的工口服和 erolab 服务器，已停止队列。", "OrangeRed");
+            execution.ClearPending(processor);
             return false;
         }
 
@@ -306,16 +395,18 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 ?? vm.TaskItemViewModels.FirstOrDefault(IsSelectedTask));
         if (row == null) return false;
 
+        execution.Check(processor);
+        var display = Displays.GetValue(processor, _ => new AccountDisplay());
         var daily = new List<MFATask>();
         var post = new List<MFATask>();
-        while (processor.TaskQueue.TryDequeue(out var task))
+        while (execution.Owns(processor) && !execution.Token.IsCancellationRequested && processor.TaskQueue.TryDequeue(out var task))
         {
             string entry = task.SourceItem?.InterfaceItem?.Entry;
             if (entry == null) post.Add(task);
             else if (entry != TaskEntry && entry != StartupEntry) daily.Add(task);
         }
 
-        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        execution.Check(processor);
         processor.TaskQueue.Enqueue(new MFATask
         {
             Name = row.InterfaceItem.Name,
@@ -324,124 +415,121 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             SourceItem = row,
             RunId = row.RunId,
             ContinueOnError = false,
-            MaaAction = () => RunAccounts(processor, profiles, daily, token)
+            MaaAction = () => RunAccounts(processor, profiles, daily, execution, display)
         });
-        foreach (var task in post) processor.TaskQueue.Enqueue(task);
+        foreach (var task in post)
+        {
+            execution.Check(processor);
+            processor.TaskQueue.Enqueue(task);
+        }
         return true;
     }
 
+    private enum AccountOutcome { Completed, Failed, StopQueue }
+
     private static async Task<MaaJobStatus> RunAccounts(MaaProcessor processor, AccountProfile[] profiles,
-        List<MFATask> daily, CancellationToken token)
+        List<MFATask> daily, AccountExecution execution, AccountDisplay display)
     {
-        bool failed = false;
         int failedAccounts = 0;
-        bool globalFailure = false;
         for (int i = 0; i < profiles.Length; i++)
         {
-            token.ThrowIfCancellationRequested();
-            bool accountFailed = false;
-            GlobalFaults.TryRemove(processor.InstanceId, out _);
-            CurrentAccounts[processor.InstanceId] = profiles[i];
-            AccountProgress[processor.InstanceId] =
-                new AccountRunProgress(profiles[i].Email, i + 1, profiles.Length, failedAccounts);
+            execution.Token.ThrowIfCancellationRequested();
+            if (!execution.Owns(processor)) return MaaJobStatus.Failed;
+            var profile = profiles[i];
             string label = $"[切换账号] 第 {i + 1}/{profiles.Length} 个账号";
+            var progress = new AccountRunProgress(profile.Email, i + 1, profiles.Length, failedAccounts);
+            display.Progress = progress;
+            execution.Profile = profile;
+            AccountOutcome outcome;
             try
             {
-                EnsureAdbResponsive(processor, token);
-                processor.AddLog(label + "，开始进入会员登录。", changeColor: false);
-                var login = processor.MaaTasker.AppendTask("AccountSwitchAuthenticate", "{}");
-                var status = await Task.Run(() => login.Wait(), token);
-                token.ThrowIfCancellationRequested();
-                if (GlobalFaults.TryRemove(processor.InstanceId, out var loginFault))
-                {
-                    failed = true;
-                    accountFailed = true;
-                    globalFailure = true;
-                    processor.AddLog(label + "遇到全局故障，队列停止：" + loginFault, "OrangeRed");
-                    break;
-                }
-                if (status != MaaJobStatus.Succeeded)
-                {
-                    failed = true;
-                    accountFailed = true;
-                    processor.AddLog(label + "未确认登录，跳过此账号的日常。", "OrangeRed");
-                    continue;
-                }
-                AppDomain.CurrentDomain.SetData("TKFMaa.GamePrepared." + processor.InstanceId, processor.CancellationTokenSource);
-                processor.AddLog(label + (daily.Count > 0 ? "已进入主页，开始日常。" : "已进入主页，本轮完成。"),
-                    changeColor: false);
-                foreach (var original in daily)
-                {
-                    token.ThrowIfCancellationRequested();
-                    // MFATask.Run may change Count. Reuse the originally prepared action and options with a fresh count.
-                    var accountTask = new MFATask
-                    {
-                        Name = original.Name, Type = original.Type, Count = original.Count,
-                        MaaAction = original.MaaAction, OwnerViewModel = original.OwnerViewModel,
-                        SourceItem = original.SourceItem, RunId = original.RunId, ContinueOnError = false
-                    };
-                    var wrapForSkip = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.WrapAccountTask")
-                        as Action<MaaProcessor, MFATask>;
-                    wrapForSkip?.Invoke(processor, accountTask);
-                    var trackStamina = AppDomain.CurrentDomain.GetData("TKFMaa.TrackActiveStaminaTask")
-                        as Func<MaaProcessor, MFATask, Action?>;
-                    var release = trackStamina?.Invoke(processor, accountTask);
-                    MFATask.RunResult result;
-                    try { result = await accountTask.Run(token); }
-                    finally { release?.Invoke(); }
-                    token.ThrowIfCancellationRequested();
-                    if (GlobalFaults.TryRemove(processor.InstanceId, out var dailyFault))
-                    {
-                        failed = true;
-                        accountFailed = true;
-                        globalFailure = true;
-                        processor.AddLog(label + "日常执行遇到全局故障，队列停止：" + dailyFault, "OrangeRed");
-                        break;
-                    }
-                    if (result.Status == MFATask.MFATaskStatus.SUCCEEDED) continue;
-                    failed = true;
-                    accountFailed = true;
-                    if (result.ContinueQueue) continue;
-                    processor.AddLog(label + (i + 1 < profiles.Length
-                        ? "的日常失败，开始处理下一账号。" : "的日常失败。"), "OrangeRed");
-                    break;
-                }
-                if (globalFailure) break;
-            }
-            catch (AccountGlobalFaultException ex)
-            {
-                failed = true;
-                accountFailed = true;
-                globalFailure = true;
-                processor.AddLog(label + "遇到全局设备故障，队列停止：" + ex.Message, "OrangeRed");
-                break;
-            }
-            catch (Exception) when (!token.IsCancellationRequested)
-            {
-                failed = true;
-                accountFailed = true;
-                if (GlobalFaults.TryRemove(processor.InstanceId, out var fault))
-                {
-                    globalFailure = true;
-                    processor.AddLog(label + "执行遇到全局故障，队列停止：" + fault, "OrangeRed");
-                    break;
-                }
-                processor.AddLog(label + "执行中断。", "OrangeRed");
+                outcome = await RunAccount(processor, daily, label, i + 1 < profiles.Length, execution);
+                if (outcome != AccountOutcome.Completed) failedAccounts++;
             }
             finally
             {
-                CurrentAccounts.TryRemove(processor.InstanceId, out _);
-                if (accountFailed) failedAccounts++;
-                AccountProgress[processor.InstanceId] =
-                    new AccountRunProgress(profiles[i].Email, i + 1, profiles.Length, failedAccounts);
-                if (globalFailure) GlobalFaults.TryRemove(processor.InstanceId, out _);
+                // Never remove a newer queue's profile or fault in an older continuation.
+                execution.Profile = null;
+                display.Progress = progress with { Failed = failedAccounts };
             }
+            execution.Token.ThrowIfCancellationRequested();
+            if (!execution.Owns(processor) || outcome == AccountOutcome.StopQueue) return MaaJobStatus.Failed;
         }
-        token.ThrowIfCancellationRequested();
-        if (globalFailure) processor.AddLog("[切换账号] 全局故障，未继续尝试剩余账号。", "OrangeRed");
-        else if (failed) processor.AddLog("[切换账号] 所有轮次已处理，部分轮次失败。", "OrangeRed");
-        else processor.AddLog("[切换账号] 所有轮次已完成。", changeColor: false);
-        return failed || globalFailure ? MaaJobStatus.Failed : MaaJobStatus.Succeeded;
+        if (failedAccounts == 0) processor.AddLog("[切换账号] 所有轮次已完成。", changeColor: false);
+        else processor.AddLog("[切换账号] 所有轮次已处理，部分轮次失败。", "OrangeRed");
+        return failedAccounts == 0 ? MaaJobStatus.Succeeded : MaaJobStatus.Failed;
+    }
+
+    private static async Task<AccountOutcome> RunAccount(MaaProcessor processor, List<MFATask> daily,
+        string label, bool hasNext, AccountExecution execution)
+    {
+        try
+        {
+            execution.Check(processor);
+            EnsureAdbResponsive(processor, execution.Token);
+            execution.Check(processor);
+            processor.AddLog(label + "，开始进入会员登录。", changeColor: false);
+            var login = execution.Tasker.AppendTask("AccountSwitchAuthenticate", "{}");
+            var status = await Task.Run(() => login.Wait(), execution.Token);
+            execution.Check(processor);
+            if (status != MaaJobStatus.Succeeded)
+            {
+                processor.AddLog(label + "未确认登录，跳过此账号的日常。", "OrangeRed");
+                return AccountOutcome.Failed;
+            }
+            var prepared = AppDomain.CurrentDomain.GetData("TKFMaa.Runtime.MarkPrepared.v1")
+                as Func<MaaProcessor, MaaTasker, CancellationTokenSource, bool>;
+            if (prepared?.Invoke(processor, execution.Tasker, execution.Queue) != true)
+                throw new AccountGlobalFaultException("无法绑定当前队列的游戏就绪状态，停止后续日常");
+            processor.AddLog(label + (daily.Count > 0 ? "已进入主页，开始日常。" : "已进入主页，本轮完成。"),
+                changeColor: false);
+            return await RunAccountDailies(processor, daily, label, hasNext, execution);
+        }
+        catch (Exception ex) when (!execution.Token.IsCancellationRequested)
+        {
+            if (!execution.Owns(processor)) return AccountOutcome.StopQueue;
+            string fault = execution.Fault ?? (ex as AccountGlobalFaultException)?.Message;
+            if (fault == null)
+            {
+                processor.AddLog(label + "执行中断。", "OrangeRed");
+                return AccountOutcome.Failed;
+            }
+            processor.AddLog(label + "遇到全局故障，队列停止：" + fault, "OrangeRed");
+            return AccountOutcome.StopQueue;
+        }
+    }
+
+    private static async Task<AccountOutcome> RunAccountDailies(MaaProcessor processor, List<MFATask> daily,
+        string label, bool hasNext, AccountExecution execution)
+    {
+        var outcome = AccountOutcome.Completed;
+        foreach (var original in daily)
+        {
+            execution.Check(processor);
+            var result = await RunDailyCopy(processor, original, execution.Token);
+            execution.Check(processor);
+            if (result.Status == MFATask.MFATaskStatus.SUCCEEDED) continue;
+            outcome = AccountOutcome.Failed;
+            if (result.ContinueQueue) continue;
+            processor.AddLog(label + (hasNext ? "的日常失败，开始处理下一账号。" : "的日常失败。"), "OrangeRed");
+            break;
+        }
+        return outcome;
+    }
+
+    private static async Task<MFATask.RunResult> RunDailyCopy(MaaProcessor processor, MFATask original,
+        CancellationToken token)
+    {
+        // Run mutates Count. Never reuse the preceding account's task or its skip/continue flags.
+        var task = new MFATask
+        {
+            Name = original.Name, Type = original.Type, Count = original.Count,
+            MaaAction = original.MaaAction, OwnerViewModel = original.OwnerViewModel,
+            SourceItem = original.SourceItem, RunId = original.RunId, ContinueOnError = false
+        };
+        var wrap = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.WrapAccountTask") as Action<MaaProcessor, MFATask>;
+        wrap?.Invoke(processor, task);
+        return await task.Run(token);
     }
 
     private static void EnsureAdbResponsive(MaaProcessor processor, CancellationToken token)
@@ -452,8 +540,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
 
     private static bool Authenticate(IMaaContext context, MaaProcessor processor)
     {
-        if (!CurrentAccounts.TryGetValue(processor.InstanceId, out var profile)) return false;
+        if (CurrentAccount(processor) is not { } profile) return false;
         if (!ResetCommonRecovery(context)) return false;
+        if (IsErolabs(processor)) return AuthenticateErolabs(context, processor);
         bool restartNavigation = RestartAllowed(processor);
         if (!ReachBlankForm(context, processor, launchIfNeeded: true))
         {
@@ -489,15 +578,15 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             ?.Invoke(processor) ?? processor.InstanceConfiguration.GetValue("TkfmRestartFailedStep", true);
 
     private static bool CannotRecover(IMaaContext context, MaaProcessor processor) =>
-        Cancelled(context, processor) || GlobalFaults.ContainsKey(processor.InstanceId);
+        Cancelled(context, processor) || Execution(processor)?.Fault != null;
 
     private static bool ReachBlankForm(IMaaContext context, MaaProcessor processor, bool launchIfNeeded = false)
     {
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
         string current = Foreground(processor, token);
-        if (current == WebLoginActivity)
+        if (current == OfficialWebLoginActivity)
             return RunTo(context, processor, "AccountSwitchRecoverForm", "AccountSwitchBlankForm");
-        if (current.StartsWith(GamePackage + "/", StringComparison.Ordinal))
+        if (current.StartsWith(GamePackage(processor) + "/", StringComparison.Ordinal))
             return RunTo(context, processor, "AccountSwitchNavigate", "AccountSwitchBlankForm");
         return launchIfNeeded && LaunchToBlankForm(context, processor, "AccountSwitchLaunch");
     }
@@ -516,7 +605,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         processor.AddLog("[切换账号] " + step + "失败，尝试恢复空白会员表单。", changeColor: false);
 
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
-        if (Foreground(processor, token) == WebLoginActivity
+        if (Foreground(processor, token) == OfficialWebLoginActivity
             && RunTo(context, processor, "AccountSwitchRecoverFilledForm", "AccountSwitchBlankForm"))
             return AccountRecoveryResult.BlankForm;
         return !CannotRecover(context, processor) && ReachBlankForm(context, processor)
@@ -529,13 +618,13 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     private static bool LaunchGame(MaaProcessor processor)
     {
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
-        processor.AddLog("[切换账号] 正在所选设备上启动工口服。", changeColor: false);
+        processor.AddLog("[切换账号] 正在所选设备上启动游戏。", changeColor: false);
         // Capture Activity Manager's exit code and Android diagnostics separately from the ADB transport.
         string output = Adb(processor, token,
-            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " + UnityActivity
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " + UnityActivity(processor)
             + " 2>&1\nprintf '\\nTKFM_LAUNCH_EXIT=%s\\n' \"$?\"\nexit 0\n", timeoutSeconds: 20);
         var result = Regex.Match(output, @"(?m)^TKFM_LAUNCH_EXIT=(\d+)\r?$");
-        if (!result.Success) throw new AccountGlobalFaultException("ADB 未返回完整的工口服启动结果");
+        if (!result.Success) throw new AccountGlobalFaultException("ADB 未返回完整的游戏启动结果");
 
         string status = Regex.Match(output, @"(?mi)^Status:[ \t]*([^\r\n]+)").Groups[1].Value.Trim();
         string rejection = Regex.Match(output, @"(?mi)^(?:Error\b|Exception\b|SecurityException\b)[^\r\n]*").Value.Trim();
@@ -544,50 +633,47 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         {
             string reason = rejection.Length > 0 ? rejection
                 : status.Length > 0 ? "Status: " + status : "退出码 " + result.Groups[1].Value;
-            throw new AccountGlobalFaultException("Android 启动工口服失败：" + reason);
+            throw new AccountGlobalFaultException("Android 启动游戏失败：" + reason);
         }
 
         processor.AddLog(status == "timeout" ? "[切换账号] Android 等待启动超时，继续识别当前页面。"
-            : "[切换账号] 工口服启动命令已完成，等待会员登录页面。", changeColor: false);
+            : "[切换账号] 游戏启动命令已完成，等待账号登录页面。", changeColor: false);
         return true;
     }
 
-    private static void MarkSessionRecoveryFailed(MaaProcessor processor)
+    private static void MarkSessionRecoveryFailed(MaaProcessor processor, CancellationTokenSource queue)
     {
-        if (CurrentAccounts.ContainsKey(processor.InstanceId))
-            GlobalFaults.TryAdd(processor.InstanceId, "游戏要求重新连线，但未能恢复当前账号的会话");
+        var execution = Execution(processor);
+        if (execution?.Profile != null && ReferenceEquals(queue, execution.Queue) && execution.Owns(processor))
+            execution.Stop("游戏要求重新连线，但未能恢复当前账号的会话");
     }
 
-    // TkfmRunWithRecovery calls this across the dynamic extension boundary.
+    // A probe records the first fault against the queue that issued it. It cannot
+    // poison a replacement queue even when ADB returns after cancellation.
     private static bool HasGlobalFault(MaaProcessor processor, bool probeDevice, bool requireGame)
     {
-        if (GlobalFaults.ContainsKey(processor.InstanceId)) return true;
+        var execution = Execution(processor);
+        if (execution == null) return false;
+        if (!execution.Owns(processor) || execution.Fault != null) return true;
         if (!probeDevice) return false;
         try
         {
-            if (requireGame) ConfirmGameProcess(processor);
-            else EnsureAdbResponsive(processor, processor.CancellationTokenSource?.Token ?? CancellationToken.None);
+            if (requireGame)
+            {
+                string output = Adb(processor, execution.Token, "pidof " + GamePackage(processor) + "\nexit 0\n");
+                if (string.IsNullOrWhiteSpace(output)) execution.Stop("游戏在启动和恢复后没有运行进程");
+            }
+            else EnsureAdbResponsive(processor, execution.Token);
         }
-        catch (AccountGlobalFaultException ex)
-        {
-            GlobalFaults.TryAdd(processor.InstanceId, ex.Message);
-        }
-        return GlobalFaults.ContainsKey(processor.InstanceId);
-    }
-
-    private static void ConfirmGameProcess(MaaProcessor processor)
-    {
-        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
-        string output = Adb(processor, token, "pidof " + GamePackage + "\nexit 0\n");
-        if (string.IsNullOrWhiteSpace(output))
-            GlobalFaults.TryAdd(processor.InstanceId, "工口服在启动和恢复后没有运行进程");
+        catch (AccountGlobalFaultException ex) { execution.Stop(ex.Message); }
+        return !execution.Owns(processor) || execution.Fault != null;
     }
 
     private static AccountProfile RecoveryProfile(MaaProcessor processor)
     {
-        if (processor.ViewModel?.CurrentResource != "官服"
+        if (!IsSupportedResource(processor)
             || processor.ViewModel?.CurrentController != MaaControllerTypes.Adb) return null;
-        if (CurrentAccounts.TryGetValue(processor.InstanceId, out var current)) return current;
+        if (CurrentAccount(processor) is { } current) return current;
         return ReadProfiles(processor, minimumCount: 0).FirstOrDefault();
     }
 
@@ -602,10 +688,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     {
         var profile = RecoveryProfile(processor);
         if (profile == null || Cancelled(context, processor)) return false;
-        processor.AddLog(CurrentAccounts.ContainsKey(processor.InstanceId)
+        if (IsErolabs(processor)) return RecoverErolabsMemberLogin(context, processor, profile);
+        processor.AddLog(CurrentAccount(processor) != null
             ? "[异常恢复] 检测到工口会员登录页，重新登录本轮账号。"
             : "[异常恢复] 检测到工口会员登录页，使用账号列表首项。", changeColor: false);
-        string entry = CurrentAccounts.ContainsKey(processor.InstanceId)
+        string entry = CurrentAccount(processor) != null
             ? "AccountSwitchRecoverFilledForm" : "AccountSwitchRecoverForm";
         if (!RunTo(context, processor, entry, "AccountSwitchBlankForm"))
         {
@@ -620,7 +707,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     {
         verifiedForm = false;
         var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
-        if (Cancelled(context, processor) || Foreground(processor, token) != WebLoginActivity) return false;
+        if (Cancelled(context, processor) || Foreground(processor, token) != OfficialWebLoginActivity) return false;
 
         // Send secrets through stdin of the selected ADB shell, never through Maa overrides, logs or host arguments.
         string input = "set -e\ninput keyevent 61\nsleep 0.25\ninput text " + Quote(profile.Email)
@@ -672,6 +759,450 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             processor.AddLog($"[切换账号] 滑块验证尝试 {MaxSliderAttempts} 次后仍未确认对勾，停止本次登录。", "OrangeRed");
         return false;
     }
+
+    private static bool AuthenticateErolabs(IMaaContext context, MaaProcessor processor)
+    {
+        if (CurrentAccount(processor) is not { } profile) return false;
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        processor.AddLog("[切换账号] erolab 服务器：进入账号登录页面。", changeColor: false);
+        EnsureErolabsForeground(processor, token);
+        if (!RunTo(context, processor, "AccountSwitchNavigate", "ErolabsLoginSurface"))
+        {
+            processor.AddLog("[切换账号] erolab 未能通过游戏内导航进入账号登录选择页。", "OrangeRed");
+            return false;
+        }
+        return ResetCommonRecovery(context) && CompleteErolabsMemberLogin(context, processor, profile, token);
+    }
+
+    private static bool RecoverErolabsMemberLogin(IMaaContext context, MaaProcessor processor, AccountProfile profile)
+    {
+        var token = processor.CancellationTokenSource?.Token ?? CancellationToken.None;
+        processor.AddLog("[异常恢复] 检测到 erolab 登录页，使用已保存账号重新登录。", changeColor: false);
+        return CompleteErolabsMemberLogin(context, processor, profile, token);
+    }
+
+    private static bool ReportErolabsFailure(IMaaContext context, MaaProcessor processor, string stage)
+    {
+        if (Cancelled(context, processor)) return false;
+        string message = "erolab 登录阶段失败：" + stage + "。";
+        processor.AddLog("[切换账号] " + message, "OrangeRed");
+        RecordRecoveryFailure(context, processor, message);
+        return false;
+    }
+
+    private static void RecordRecoveryFailure(IMaaContext context, MaaProcessor processor, string reason)
+    {
+        var record = AppDomain.CurrentDomain.GetData("TKFMaa.Recovery.RecordFailure")
+            as Action<IMaaContext, string, Action<MaaImageBuffer>>;
+        if (record == null)
+        {
+            LoggerHelper.Warning("切换账号故障记录器未加载：" + reason);
+            return;
+        }
+        record(context, reason, IsErolabs(processor) ? image =>
+            processor.AddLog("[切换账号] erolab 故障现场：" + ErolabsPageName(RecognizeErolabsPage(context, image)) + "。", "Orange")
+            : null);
+    }
+
+    private static string ErolabsPageName(ErolabsPage page) => page switch
+    {
+        ErolabsPage.Selector => "选择登录方式",
+        ErolabsPage.Form => "账号登录表单",
+        ErolabsPage.Captcha => "图像验证页",
+        _ => "未识别的画面"
+    };
+
+    private static bool CompleteErolabsMemberLogin(IMaaContext context, MaaProcessor processor,
+        AccountProfile profile, CancellationToken token)
+    {
+        var (width, height) = ErolabsScreenSize(processor, token);
+        if (!PrepareErolabsLoginForm(context, processor, token, width, height))
+        {
+            return ReportErolabsFailure(context, processor, "表单确认");
+        }
+        if (!FillErolabsCredentials(context, processor, token, width, height, profile))
+            return ReportErolabsFailure(context, processor, "账号输入");
+        if (!EnterErolabsCaptcha(context, processor, token, width, height))
+        {
+            return ReportErolabsFailure(context, processor, "未确认进入图像验证页面");
+        }
+        if (!SolveErolabsCaptcha(context, processor, token, width, height))
+        {
+            return ReportErolabsFailure(context, processor, "图像验证未在限定次数内通过");
+        }
+        ErolabsTap(processor, token, width, height, 360, 991);
+        ErolabsDelay(token, 900);
+        if (!WaitForErolabsWebViewClosed(context, processor, token))
+        {
+            return ReportErolabsFailure(context, processor, "提交登录后仍停留在登录页，请检查账号密码与验证码");
+        }
+        bool ready = RunTo(context, processor, "AccountSwitchAfterLogin", "GameMainReady");
+        if (!ready)
+            processor.AddLog("[切换账号] erolab 登录已提交，但未确认无遮挡主页。", "OrangeRed");
+        return ready;
+    }
+
+    private static bool PrepareErolabsLoginForm(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        int width, int height)
+    {
+        bool freshFormRequested = false;
+        for (int i = 0; i < 90; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = RecognizeErolabsPage(context);
+            if (page == ErolabsPage.Form && freshFormRequested)
+            {
+                if (ErolabsFieldsBlank(context)) return true;
+                ErolabsDelay(token, 400);
+                continue;
+            }
+            if (page == ErolabsPage.Form)
+            {
+                // 进入时已有旧表单（可能是上次失败后残留），返回选择页再取一张空白表单，
+                // 保证 TAB 焦点顺序从邮箱框重新开始。
+                TapErolabsBack(context, processor, token, width, height);
+                ErolabsDelay(token, 1200);
+                freshFormRequested = false;
+                continue;
+            }
+            if (page == ErolabsPage.Selector)
+            {
+                ErolabsTap(processor, token, width, height, 240, 612);
+                ErolabsDelay(token, 1500);
+                freshFormRequested = true;
+                continue;
+            }
+            if (page == ErolabsPage.Captcha)
+            {
+                TapErolabsBack(context, processor, token, width, height);
+                ErolabsDelay(token, 1200);
+                freshFormRequested = false;
+                continue;
+            }
+            ErolabsDelay(token, 300);
+        }
+        return false;
+    }
+
+    private static void EnsureErolabsForeground(MaaProcessor processor, CancellationToken token)
+    {
+        string current = Foreground(processor, token);
+        if (current.StartsWith(ErolabsGamePackage + "/", StringComparison.Ordinal)) return;
+        processor.AddLog("[切换账号] erolab 游戏未在前台，正在启动游戏。", changeColor: false);
+        Adb(processor, token,
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "
+            + UnityActivity(processor) + "\nexit 0\n", 25);
+        ErolabsDelay(token, 1200);
+    }
+
+    private static bool FillErolabsCredentials(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        int width, int height, AccountProfile profile)
+    {
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            // Erolabs 与工口服相同：空白 WebView 表单从第一个 TAB 焦点开始依次接收邮箱和密码。
+            // 隐藏一次软键盘再 TAB，避免不同输入法把第二次 TAB 留在邮箱框。
+            string script = "set -e\n"
+                + "input keyevent 61\nsleep 0.3\n"
+                + $"input text {Quote(profile.Email)}\nsleep 0.3\n"
+                + "input keyevent 4\nsleep 0.35\n"
+                + "input keyevent 61\nsleep 0.3\n"
+                + $"input text {Quote(profile.Password)}\nsleep 0.3\n"
+                + "input keyevent 4\nexit\n";
+            Adb(processor, token, script, 20);
+            ErolabsDelay(token, 700);
+            if (ErolabsCredentialsFilled(context, out var page)) return true;
+            if (attempt == 2) return false;
+            // Let the current page decide whether a back tap is needed. The selector is already a valid entry.
+            processor.AddLog($"[切换账号] erolab 输入后画面：{ErolabsPageName(page)}，未确认填写完成，重新获取空白表单一次。", "Orange");
+            if (!PrepareErolabsLoginForm(context, processor, token, width, height)) return false;
+        }
+        return false;
+    }
+
+    private static bool ErolabsFieldsBlank(IMaaContext context)
+    {
+        using var image = ErolabsCapture(context);
+        return image != null && RecognizeErolabsPage(context, image) == ErolabsPage.Form
+            && ErolabsRecognitionHit(context, "ErolabsEmailField", image)
+            && ErolabsRecognitionHit(context, "ErolabsPasswordField", image);
+    }
+
+    private static bool ErolabsCredentialsFilled(IMaaContext context, out ErolabsPage page)
+    {
+        using var image = ErolabsCapture(context);
+        page = image == null ? ErolabsPage.Unknown : RecognizeErolabsPage(context, image);
+        return image != null && page == ErolabsPage.Form
+            && !ErolabsRecognitionHit(context, "ErolabsEmailField", image)
+            && !ErolabsRecognitionHit(context, "ErolabsPasswordField", image);
+    }
+
+    private static void TapErolabsBack(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        int width, int height)
+    {
+        using var image = ErolabsCapture(context);
+        if (image != null
+            && ErolabsRecognitionCenter(context, "ErolabsBackButton", image, out double x, out double y))
+        {
+            ErolabsTap(processor, token, width, height, x, y);
+            return;
+        }
+        ErolabsTap(processor, token, width, height, 360, 1065);
+    }
+
+    private static bool EnterErolabsCaptcha(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        int width, int height)
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            using (var image = ErolabsCapture(context))
+            {
+                if (image != null)
+                {
+                    if (ErolabsRecognitionHit(context, "ErolabsCaptchaTitle", image)) return true;
+                    if (ErolabsRecognitionCenter(context, "ErolabsAccountSwitchLink", image,
+                            out double linkX, out double linkY))
+                    {
+                        ErolabsTap(processor, token, width, height, linkX, linkY);
+                        ErolabsDelay(token, 1200);
+                        for (int j = 0; j < 24; j++)
+                        {
+                            using var captchaImage = ErolabsCapture(context);
+                            if (captchaImage != null
+                                && ErolabsRecognitionHit(context, "ErolabsCaptchaTitle", captchaImage)) return true;
+                            ErolabsDelay(token, 250);
+                        }
+                        return false;
+                    }
+                }
+            }
+            ErolabsDelay(token, 300);
+        }
+        return false;
+    }
+
+    private static bool SolveErolabsCaptcha(IMaaContext context, MaaProcessor processor, CancellationToken token,
+        int width, int height)
+    {
+        string maskPath = Path.Combine(SliderResourceRoot(processor), "image", "AccountSwitch",
+            SliderScaledPuzzleMaskFile);
+        for (int attempt = 1; attempt <= ErolabsMaxSliderAttempts; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ErolabsLoginButtonEnabled(context)) return true;
+            if (attempt > 1)
+            {
+                ErolabsTap(processor, token, width, height, 527, 464);
+                ErolabsDelay(token, 1500);
+            }
+            var controller = context.Tasker.Controller;
+            if (controller == null) return false;
+            if (controller.Screencap().Wait() != MaaJobStatus.Succeeded)
+            {
+                ErolabsDelay(token, 300);
+                continue;
+            }
+            if (!TryGetSliderGray(controller, out byte[] gray, out int imageWidth, out int imageHeight))
+            {
+                ErolabsDelay(token, 300);
+                continue;
+            }
+            if (!TryFindErolabsSliderTarget(gray, imageWidth, imageHeight, maskPath, out double targetX, out _))
+            {
+                ErolabsDelay(token, 300);
+                continue;
+            }
+            double endX = ErolabsSliderHandleCenterX
+                + (targetX + ErolabsSliderRightCompensationX - ErolabsSliderSourceRightX)
+                / ErolabsSliderPieceTravelRatio;
+            if (endX <= ErolabsSliderHandleCenterX + 4 || endX >= 540) continue;
+            processor.AddLog($"[切换账号] erolab 滑块第 {attempt}/{ErolabsMaxSliderAttempts} 次："
+                + $"目标右下角 x={targetX:F1}，拖动到 x={endX:F1}。", changeColor: false);
+            ErolabsSwipe(processor, token, width, height, ErolabsSliderHandleCenterX, ErolabsSliderHandleCenterY,
+                endX, ErolabsSliderHandleEndY);
+            for (int poll = 0; poll < 24; poll++)
+            {
+                ErolabsDelay(token, 250);
+                if (!ErolabsLoginButtonEnabled(context)) continue;
+                processor.AddLog("[切换账号] erolab 图像验证已通过，登录按钮恢复可用。", changeColor: false);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ErolabsLoginButtonEnabled(IMaaContext context)
+    {
+        using var shot = ErolabsCaptureScreenshot(context);
+        if (shot == null) return false;
+        int x = (int)Math.Round(360.0 * shot.Width / 720.0);
+        int y = (int)Math.Round(991.0 * shot.Height / 1280.0);
+        if (x < 0 || x >= shot.Width || y < 0 || y >= shot.Height) return false;
+        SKColor color = shot.GetPixel(x, y);
+        return color.Red >= 170 && color.Red - color.Green >= 60;
+    }
+
+    private static bool WaitForErolabsWebViewClosed(IMaaContext context, MaaProcessor processor, CancellationToken token)
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = RecognizeErolabsPage(context);
+            if (page == ErolabsPage.Unknown) return true;
+            if (page == ErolabsPage.Selector) return false;
+            ErolabsDelay(token, 300);
+        }
+        return false;
+    }
+
+    private static ErolabsPage RecognizeErolabsPage(IMaaContext context)
+    {
+        using var image = ErolabsCapture(context);
+        return image == null ? ErolabsPage.Unknown : RecognizeErolabsPage(context, image);
+    }
+
+    private static ErolabsPage RecognizeErolabsPage(IMaaContext context, MaaImageBuffer image)
+    {
+        if (ErolabsRecognitionHit(context, "ErolabsCaptchaTitle", image)) return ErolabsPage.Captcha;
+        if (ErolabsRecognitionHit(context, "ErolabsAccountFormTitle", image)) return ErolabsPage.Form;
+        if (ErolabsRecognitionHit(context, "ErolabsSelectorAccount", image)) return ErolabsPage.Selector;
+        return ErolabsPage.Unknown;
+    }
+
+    private static bool ErolabsRecognitionHit(IMaaContext context, string node, MaaImageBuffer image)
+    {
+        using var result = context.RunRecognition(node, image);
+        return result?.Hit == true;
+    }
+
+    private static bool ErolabsRecognitionCenter(IMaaContext context, string node, MaaImageBuffer image,
+        out double x720, out double y1280)
+    {
+        x720 = y1280 = 0;
+        using var result = context.RunRecognition(node, image);
+        if (result?.Hit != true || result.HitBox == null) return false;
+        x720 = (result.HitBox.X + result.HitBox.Width / 2.0) * 720.0 / Math.Max(1, image.Width);
+        y1280 = (result.HitBox.Y + result.HitBox.Height / 2.0) * 1280.0 / Math.Max(1, image.Height);
+        return true;
+    }
+
+    private static MaaImageBuffer ErolabsCapture(IMaaContext context)
+    {
+        var controller = context.Tasker.Controller;
+        if (controller == null || controller.Screencap().Wait() != MaaJobStatus.Succeeded) return null;
+        var image = new MaaImageBuffer();
+        if (controller.GetCachedImage(image) && !image.IsEmpty) return image;
+        image.Dispose();
+        return null;
+    }
+
+    private static SKBitmap ErolabsCaptureScreenshot(IMaaContext context)
+    {
+        var controller = context.Tasker.Controller;
+        if (controller == null || controller.Screencap().Wait() != MaaJobStatus.Succeeded) return null;
+        using var image = new MaaImageBuffer();
+        if (!controller.GetCachedImage(image) || image.IsEmpty
+            || !image.TryGetEncodedData(out Stream encoded)) return null;
+        using (encoded) return SKBitmap.Decode(encoded);
+    }
+
+    private static bool TryFindErolabsSliderTarget(byte[] gray, int imageWidth, int imageHeight,
+        string maskPath, out double targetX, out double targetY)
+    {
+        targetX = targetY = 0;
+        if (gray == null || imageWidth <= 0 || imageHeight <= 0
+            || gray.Length < imageWidth * imageHeight
+            || string.IsNullOrWhiteSpace(maskPath) || !File.Exists(maskPath)) return false;
+        SliderPuzzleMask puzzle;
+        try
+        {
+            string fullPath = Path.GetFullPath(maskPath);
+            puzzle = SliderPuzzleMasks.GetOrAdd(fullPath,
+                path => new Lazy<SliderPuzzleMask>(() => LoadSliderPuzzleMask(path))).Value;
+        }
+        catch { return false; }
+
+        double scaleX = imageWidth / (double)SliderBaselineWidth;
+        double scaleY = imageHeight / (double)SliderBaselineHeight;
+        double bestScore = double.NegativeInfinity;
+        for (int y = ErolabsSliderSearchMinY; y <= ErolabsSliderSearchMaxY; y++)
+        {
+            for (int x = ErolabsSliderSearchMinX; x <= ErolabsSliderSearchMaxX; x++)
+            {
+                int maskLeft = x - puzzle.SquareRight;
+                int maskTop = y - puzzle.SquareBottom;
+                long innerSum = 0, outerSum = 0;
+                int innerCount = 0, outerCount = 0;
+                for (int i = 0; i < puzzle.InnerX.Length; i++)
+                {
+                    int nx = maskLeft + puzzle.InnerX[i];
+                    int ny = maskTop + puzzle.InnerY[i];
+                    if (nx < ErolabsSliderDetectionMinX || nx >= SliderBaselineWidth
+                        || ny < 0 || ny >= SliderBaselineHeight) continue;
+                    int gx = (int)Math.Round(nx * scaleX);
+                    int gy = (int)Math.Round(ny * scaleY);
+                    if (gx < 0 || gx >= imageWidth || gy < 0 || gy >= imageHeight) continue;
+                    innerSum += gray[gy * imageWidth + gx];
+                    innerCount++;
+                }
+                for (int i = 0; i < puzzle.OuterX.Length; i++)
+                {
+                    int nx = maskLeft + puzzle.OuterX[i];
+                    int ny = maskTop + puzzle.OuterY[i];
+                    if (nx < ErolabsSliderDetectionMinX || nx >= SliderBaselineWidth
+                        || ny < 0 || ny >= SliderBaselineHeight) continue;
+                    int gx = (int)Math.Round(nx * scaleX);
+                    int gy = (int)Math.Round(ny * scaleY);
+                    if (gx < 0 || gx >= imageWidth || gy < 0 || gy >= imageHeight) continue;
+                    outerSum += gray[gy * imageWidth + gx];
+                    outerCount++;
+                }
+                if (innerCount == 0 || outerCount == 0) continue;
+                double innerMean = innerSum / (double)innerCount;
+                double outerMean = outerSum / (double)outerCount;
+                double ringGain = innerMean - outerMean;
+                if (innerMean < SliderPuzzleMinimumInnerMean
+                    || ringGain < SliderPuzzleMinimumRingGain
+                    || ringGain <= bestScore) continue;
+                bestScore = ringGain;
+                targetX = x;
+                targetY = y;
+            }
+        }
+        return bestScore > double.NegativeInfinity;
+    }
+
+    private static (int Width, int Height) ErolabsScreenSize(MaaProcessor processor, CancellationToken token)
+    {
+        string output = Adb(processor, token, "wm size\nexit 0\n");
+        Match match = Regex.Match(output, @"Override size:\s*(\d+)x(\d+)");
+        if (!match.Success) match = Regex.Match(output, @"Physical size:\s*(\d+)x(\d+)");
+        if (!match.Success) throw new AccountGlobalFaultException("无法读取模拟器分辨率");
+        return (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value));
+    }
+
+    private static (int X, int Y) ErolabsRawPoint(int width, int height, double x720, double y1280) =>
+        ((int)Math.Round(x720 * width / 720.0), (int)Math.Round(y1280 * height / 1280.0));
+
+    private static void ErolabsTap(MaaProcessor processor, CancellationToken token, int width, int height,
+        double x720, double y1280)
+    {
+        var point = ErolabsRawPoint(width, height, x720, y1280);
+        Adb(processor, token, $"input tap {point.X} {point.Y}\nexit 0\n");
+    }
+
+    private static void ErolabsSwipe(MaaProcessor processor, CancellationToken token, int width, int height,
+        double x1, double y1, double x2, double y2)
+    {
+        var start = ErolabsRawPoint(width, height, x1, y1);
+        var end = ErolabsRawPoint(width, height, x2, y2);
+        Adb(processor, token, $"input swipe {start.X} {start.Y} {end.X} {end.Y} 900\nexit 0\n", 12);
+    }
+
+    private static void ErolabsDelay(CancellationToken token, int milliseconds) =>
+        Task.Delay(milliseconds, token).GetAwaiter().GetResult();
 
     private static bool DragRetrySlider(IMaaContext context)
     {
@@ -1029,9 +1560,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return true;
     }
 
-    private static bool LoginError(MaaProcessor processor)
+    private static bool LoginError(MaaProcessor processor, AccountExecution execution)
     {
-        GlobalFaults[processor.InstanceId] = "登录错误，请检查当前账号配置";
+        if (!execution.Owns(processor) || execution.Token.IsCancellationRequested) return false;
+        execution.Stop("登录错误，请检查当前账号配置");
         processor.AddLog("[切换账号] 检测到“登录错误”，立即中止所有任务。请检查当前账号的账号和密码配置。", "OrangeRed");
         return false;
     }
@@ -1095,8 +1627,15 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         }
     }
 
-    private static bool Cancelled(IMaaContext context, MaaProcessor processor) =>
-        context.IsCancellationRequested || processor.CancellationTokenSource?.IsCancellationRequested == true;
+    private static bool Cancelled(IMaaContext context, MaaProcessor processor)
+    {
+        var interrupted = AppDomain.CurrentDomain.GetData("TKFMaa.Runtime.Cancelled.v1")
+            as Func<IMaaContext, MaaProcessor, bool>;
+        // The native stop signals still work during resource loading or extension teardown.
+        return interrupted?.Invoke(context, processor) ?? (context.IsCancellationRequested
+            || processor.CancellationTokenSource?.IsCancellationRequested == true
+            || processor.MaaTasker?.IsStopping == true);
+    }
 
     private static ulong AccountWebFaultCount(IMaaContext context)
     {
@@ -1105,50 +1644,46 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return fallback + priority;
     }
 
-    private static bool ResetCommonRecovery(IMaaContext context)
+    private static bool ResetCommonRecovery(IMaaContext context) =>
+        (AppDomain.CurrentDomain.GetData("TKFMaa.Recovery.ResetAccountStage") as Func<IMaaContext, bool>)
+            ?.Invoke(context) == true;
+
+    private static readonly string[] NavigationHits =
     {
-        if (context.RunTask("TkfmRecoveryResetCommon", "{}")?.Status != MaaJobStatus.Succeeded) return false;
-        foreach (string node in new[] { "TkfmRecoveryReturnCastle", "TkfmRecoverySignIn", "GameCloseSignIn" })
-            if (context.GetHitCount(node, out var used) && used > 0 && !context.ClearHitCount(node)) return false;
-        return true;
-    }
+        "AccountSwitchFormReady", "AccountSwitchBackFromFilledForm", "AccountSwitchChooseMember",
+        "AccountSwitchConfirmSignOut", "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut",
+        "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover", "AccountSwitchDismissProgressLock",
+        "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
+        "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseGift", "GameCloseEventSignIn",
+        "AccountSwitchAuthenticatedTitle", "AccountSwitchSubmitVerifiedLogin", "TkfmRecoverySessionStillBlocked", "GameMainReady"
+    };
 
     private static bool RunTo(IMaaContext context, MaaProcessor processor, string entry, string marker)
     {
         if (Cancelled(context, processor)) return false;
-        var popupRecovery = AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.PopupRecoveryOverride")
-            as Func<IMaaContext, string, JObject>;
-        var runWithTimeoutRecovery = AppDomain.CurrentDomain.GetData("TKFMaa.RunTaskWithTimeoutRecovery")
-            as Func<IMaaContext, MaaProcessor, string, string, bool>;
-        if (popupRecovery == null || runWithTimeoutRecovery == null)
+        var execution = Execution(processor);
+        if (execution == null || !execution.Owns(processor)) return false;
+        var wait = AppDomain.CurrentDomain.GetData("TKFMaa.Recovery.RunAccountWait.v1")
+            as Func<IMaaContext, MaaProcessor, string, string, string[], (bool Succeeded, bool Unhandled)>;
+        if (wait == null)
         {
             processor.AddLog("[切换账号] 通用故障恢复未加载，无法继续切号登录。", "OrangeRed");
             return false;
         }
-        var overrides = popupRecovery(context, entry);
-        var reset = new[] { "AccountSwitchFormReady", "AccountSwitchBackFromFilledForm", "AccountSwitchChooseMember", "AccountSwitchConfirmSignOut",
-            "AccountSwitchConfirmTitle", "AccountSwitchOpenSignOut", "AccountSwitchOpenProviders", "AccountSwitchConfirmRollover",
-            "AccountSwitchReturnTitle", "AccountSwitchOtherTab", "AccountSwitchOpenSettings", "AccountSwitchOpenMenu",
-            "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseGift", "GameCloseEventSignIn",
-            "AccountSwitchAuthenticatedTitle", "AccountSwitchSubmitVerifiedLogin", "TkfmRecoverySessionStillBlocked", "GameMainReady" };
-        // Startup actions retain their own recognition and return to the current account wait.
-        foreach (string name in new[] { "GameSkipStartupAnimation", "GameWaitResourceCheck", "GameCloseAnnouncement", "GameCloseGift", "GameCloseEventSignIn" })
-            overrides[name] = new JObject { ["next"] = new JArray(), ["on_error"] = new JArray("TkfmTaskFailure") };
-        if (entry is not ("AccountSwitchWaitSlider" or "AccountSwitchWaitSliderResult"))
-            foreach (string name in reset)
-                if (context.GetHitCount(name, out var hits) && hits > 0 && !context.ClearHitCount(name)) return false;
-        context.GetHitCount(marker, out var markerBefore);
-        bool succeeded = runWithTimeoutRecovery(context, processor, entry, overrides.ToString(Formatting.None));
-        if (Cancelled(context, processor)) return false;
-        bool reached = succeeded
-            && context.GetHitCount(marker, out var count) && count > markerBefore;
-        if (!reached && (marker == "GameMainReady" || marker == "AccountSwitchBlankForm"))
+        var reset = entry is "AccountSwitchWaitSlider" or "AccountSwitchWaitSliderResult"
+            ? Array.Empty<string>() : NavigationHits;
+        var result = wait(context, processor, entry, marker, reset);
+        if (!execution.Owns(processor) || Cancelled(context, processor)) return false;
+        if (result.Succeeded) return true;
+        if (marker is "ErolabsLoginSurface" or "GameMainReady" || result.Unhandled)
+            RecordRecoveryFailure(context, processor, entry + "：未确认目标 " + marker);
+        if (marker is "GameMainReady" or "AccountSwitchBlankForm")
         {
             context.GetHitCount("AccountSwitchConfirmRollover", out var networkConfirms);
             context.GetHitCount("TkfmRecoverySessionStillBlocked", out var sessionBlocks);
-            if (networkConfirms > 0 || sessionBlocks > 0) MarkSessionRecoveryFailed(processor);
+            if (networkConfirms > 0 || sessionBlocks > 0) MarkSessionRecoveryFailed(processor, execution.Queue);
         }
-        return reached;
+        return false;
     }
 
     private static string Foreground(MaaProcessor processor, CancellationToken token) => Regex.Match(
@@ -1864,7 +2399,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
     private readonly bool existing;
     private readonly TextBox account = new TextBox
     {
-        Watermark = "工口会员邮箱（必填）",
+        Watermark = "游戏账号邮箱（必填）",
         MaxLength = 128
     };
     private readonly TextBox password = new TextBox
@@ -1979,7 +2514,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
             string secret = password.Text ?? "";
             if (name.Length == 0) throw new InvalidOperationException("账号不能为空");
             if (!TkfmAccountSwitch.ValidEmail(name))
-                throw new InvalidOperationException("账号须为有效的工口会员邮箱，长度不超过 128 字符");
+                throw new InvalidOperationException("账号须为有效的邮箱地址，长度不超过 128 字符");
             if (secret.Length == 0) throw new InvalidOperationException("密码不能为空");
             if (secret.Length > 256 || !TkfmAccountSwitch.ValidInput(secret))
                 throw new InvalidOperationException("密码须为 1–256 个可由 ADB 输入的 ASCII 字符，且不能包含 %s");

@@ -1,0 +1,80 @@
+{
+    "ErolabsSelectorAccount": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "ErolabsLogin/SelectorAccount720.png",
+                "roi": [120, 480, 260, 320],
+                "threshold": 0.85
+            }
+        }
+    },
+    "ErolabsAccountFormTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "ErolabsLogin/AccountFormTitle720.png",
+                "roi": [240, 100, 240, 150],
+                "threshold": 0.85
+            }
+        }
+    },
+    "ErolabsCaptchaTitle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "ErolabsLogin/CaptchaTitle720.png",
+                "roi": [50, 360, 240, 180],
+                "threshold": 0.85
+            }
+        }
+    },
+    "ErolabsAccountSwitchLink": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": ["无法通过验证", "無法通過驗證"],
+                "roi": [50, 560, 620, 360]
+            }
+        }
+    },
+    "ErolabsEmailField": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": ["电子信箱", "電子信箱", "邮箱地址", "郵箱地址"],
+                "roi": [50, 170, 620, 230]
+            }
+        }
+    },
+    "ErolabsPasswordField": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": ["密码", "密碼"],
+                "roi": [50, 300, 620, 200]
+            }
+        }
+    },
+    "ErolabsBackButton": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "expected": ["返回"],
+                "roi": [150, 800, 420, 400]
+            }
+        }
+    },
+    "ErolabsLoginSurface": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "ErolabsSelectorAccount",
+                    "ErolabsAccountFormTitle",
+                    "ErolabsCaptchaTitle"
+                ]
+            }
+        }
+    }
+}

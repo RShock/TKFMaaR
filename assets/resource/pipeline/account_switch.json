@@ -16,8 +16,10 @@
         "next": [
             "[JumpBack]AccountSwitchConfirmRollover",
             "TkfmRecoverySessionStillBlocked",
+            "[JumpBack]AccountSwitchDismissProgressLock",
             "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseGift",
+            "ErolabsLoginSurface",
             "AccountSwitchBlankForm",
             "[JumpBack]AccountSwitchChooseMember",
             "[JumpBack]AccountSwitchConfirmSignOut",
@@ -31,6 +33,25 @@
             "[JumpBack]GameWaitResourceCheck",
             "[JumpBack]GameSkipStartupAnimation"
         ]
+    },
+    "AccountSwitchDismissProgressLock": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["TkfmRecoveryProgressLockTarget"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {"recheck_roi": [235, 655, 250, 110]}
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
+        "post_delay": 800,
+        "max_hit": 1,
+        "focus": {
+            "Node.Action.Succeeded": "切换账号：已关闭上一轮的进度未解锁提示，继续识别游戏导航。"
+        }
     },
     "AccountSwitchRestart": {
         "action": {
@@ -744,7 +765,7 @@
         }
     },
     "AccountSwitchAfterLogin": {
-        "timeout": 10000,
+        "timeout": 60000,
         "rate_limit": 400,
         "next": [
             "AccountSwitchLoginErrorCheck",
@@ -755,6 +776,8 @@
             "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseGift",
             "[JumpBack]GameCloseEventSignIn",
+            "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameLoginWaitTapScreen",
             "[JumpBack]AccountSwitchAuthenticatedTitle",
             "GameMainReady",
             "[JumpBack]AccountSwitchSubmitVerifiedLogin"
