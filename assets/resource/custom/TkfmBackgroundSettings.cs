@@ -151,12 +151,24 @@ $replacement.Dispose()
             HideToTray();
         }
 
-        if (exitRequest.WaitOne(0) && CanExitForDevReload())
+        if (exitRequest.WaitOne(0))
         {
-            // Synchronous close on the UI thread prevents a scheduler tick from
-            // claiming a new task between the idle check and the close request.
-            window.Close();
-            return;
+            if (CanExitForDevReload())
+            {
+                // Synchronous close on the UI thread prevents a scheduler tick from
+                // claiming a new task between the idle check and the close request.
+                window.Close();
+                return;
+            }
+            if (CanStopPausedTasksForDevReload())
+            {
+                // A paused callback blocks normal task stop. Use the same bounded
+                // shutdown path as tray restart so run_dev.ps1 can reload safely.
+                restartRequested = true;
+                Instances.EnsureShutdownWatchdogStarted();
+                window.ShutdownAfterConfirmedExit();
+                return;
+            }
         }
 
         foreach (var view in window.GetVisualDescendants().OfType<GuiSettingsUserControl>())
@@ -239,6 +251,24 @@ $replacement.Dispose()
         return !Instances.RootViewModel.IsRunning && scheduledOperationBusy?.Invoke() != true
             && !MaaProcessor.Processors.ToArray().Any(processor => processor.IsTaskRunActive
                 || processor.IsConnecting || processor.MaaTasker?.IsRunning == true || processor.TaskQueue.Count > 0);
+    }
+
+    private static bool CanStopPausedTasksForDevReload()
+    {
+        var scheduledOperationBusy = AppDomain.CurrentDomain.GetData("TKFMaa.Dispatch.Schedule.IsBusy") as Func<bool>;
+        if (scheduledOperationBusy?.Invoke() == true) return false;
+        var isPaused = AppDomain.CurrentDomain.GetData("TKFMaa.TaskPause.IsPaused") as Func<MaaProcessor, bool>;
+        if (isPaused == null) return false;
+        bool any = false;
+        foreach (var processor in MaaProcessor.Processors.ToArray())
+        {
+            bool busy = processor.IsTaskRunActive || processor.IsConnecting
+                || processor.MaaTasker?.IsRunning == true || processor.TaskQueue.Count > 0;
+            if (!busy) continue;
+            any = true;
+            if (!isPaused(processor)) return false;
+        }
+        return any;
     }
 
     private static void HideMinimizeToTrayCard(StackPanel host)

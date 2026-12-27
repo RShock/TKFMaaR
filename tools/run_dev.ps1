@@ -106,13 +106,13 @@ foreach ($frontend in $runningFrontends) {
     if ([Threading.EventWaitHandle]::TryOpenExisting($eventName, [ref]$exitRequest)) {
         try { $requested = $exitRequest.Set() }
         finally { $exitRequest.Dispose() }
-        $timeout = 8000
+        $timeout = 15000
     } else {
         $requested = $frontend.CloseMainWindow()
         $timeout = 30000
     }
     if (-not $requested -or -not $frontend.WaitForExit($timeout)) {
-        throw '旧助手仍在运行。请等待任务完成后从托盘菜单退出，或在明确允许中断任务时使用 tools/run_dev.ps1 -ForceRestart。未更新运行配置。'
+        throw '旧助手仍在运行。暂停中的任务可由开发脚本退出；仍在执行中的任务请等待完成或使用 tools/run_dev.ps1 -ForceRestart。未更新运行配置。'
     }
 }
 
