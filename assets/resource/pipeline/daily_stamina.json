@@ -46,7 +46,6 @@
                 "custom_action_param": {
                     "entry": "DailyStaminaStartAttempt",
                     "label": "消耗体力",
-                    "initialize": "DailyAffairsInitialize",
                     "home_retry_prefix": "DailyStaminaRouteActivity",
                     "non_retryable_hit": "DailyStaminaStageNotFoundGiveUp",
                     "non_retryable_reason": "未找到所选活动或关卡，请检查体力消耗关卡。"
@@ -56,10 +55,8 @@
     },
     "DailyStaminaStartAttempt": {
         "next": [
-            "DailyAffairsRequired",
             "DailyStaminaBattleStartAttempt"
-        ],
-        "timeout": 20000
+        ]
     },
     "DailyStaminaOpenExpeditionFromMain": {
         "recognition": {

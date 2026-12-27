@@ -216,6 +216,7 @@ internal static class UserDataMigration
             var instance = ReadObject(path);
             if (instance["TaskItems"] is not JsonArray tasks) continue;
             var original = instance.DeepClone();
+            SplitDailyAffairs(instance, tasks, definition);
             ShopOptionsMigration.Apply(instance, tasks, definition);
             var launch = tasks.OfType<JsonObject>().FirstOrDefault(task => task["entry"]?.ToString() == "GameLoginStart");
             if (launch != null)
@@ -226,6 +227,60 @@ internal static class UserDataMigration
             }
             if (!JsonNode.DeepEquals(original, instance)) edits.Add(path, instance);
         }
+    }
+
+    // Run before MFA binds the new interface: after binding, the old stamina row may
+    // already have lost the ticket modes. Development and release share this migration.
+    private static void SplitDailyAffairs(JsonObject instance, JsonArray tasks, JsonObject definition)
+    {
+        const string marker = "TkfmDailyAffairsSplitV1";
+        const string entry = "DailyAffairsStart";
+        if (instance[marker] is JsonValue flag && flag.TryGetValue<bool>(out bool migrated) && migrated) return;
+        if (tasks.Count == 0 || definition["task"] is not JsonArray catalog) return;
+        var daily = catalog.OfType<JsonObject>().FirstOrDefault(t => t["entry"]?.ToString() == entry);
+        var stamina = catalog.OfType<JsonObject>().FirstOrDefault(t => t["entry"]?.ToString() == "DailyStaminaStart");
+        if (daily?["option"] is not JsonArray { Count: 3 } names || stamina == null) return;
+        var policies = names.Select(value => value!.ToString()).ToArray();
+        var rows = tasks.OfType<JsonObject>().Where(t => t["entry"]?.ToString() is "DailyStaminaStart" or "CustomStageStart").ToArray();
+        if (rows.Length == 0) return;
+
+        // CurrentTasks tracks the interface catalogue, TaskItems the ordered configured copies.
+        // Never recreate a deliberately deleted daily row or overwrite an existing split choice.
+        var current = instance["CurrentTasks"] as JsonArray;
+        bool split = tasks.OfType<JsonObject>().Any(t => t["entry"]?.ToString() == entry)
+            || current?.Any(t => t?.ToString().EndsWith("<|||>" + entry, StringComparison.Ordinal) == true) == true;
+        foreach (var row in rows)
+        {
+            var options = row["option"] as JsonArray;
+            if (!split)
+            {
+                var added = (JsonObject)daily.DeepClone();
+                var selected = new JsonArray();
+                foreach (string name in policies)
+                {
+                    var saved = options?.OfType<JsonObject>().FirstOrDefault(o => o["name"]?.ToString() == name);
+                    selected.Add(saved?.DeepClone() ?? new JsonObject { ["name"] = name, ["index"] = 0 });
+                }
+                added["option"] = selected;
+                if (row.ContainsKey("default_check")) added["default_check"] = row["default_check"]?.DeepClone();
+                tasks.Insert(tasks.IndexOf(row), added);
+            }
+            // Leave the stamina row identity, recording IDs, order and spending limits intact.
+            if (options != null)
+                foreach (var old in options.OfType<JsonObject>().Where(o => policies.Contains(o["name"]?.ToString())).ToArray())
+                    options.Remove(old);
+            if (row["pipeline_override"] is JsonObject patch)
+                foreach (string node in new[] { "DailyAffairsWarConfig", "DailyAffairsIntelConfig", "DailyAffairsCommerceConfig" })
+                    patch.Remove(node);
+            if (row["entry"]?.ToString() == "DailyStaminaStart") row["doc"] = stamina["doc"]?.DeepClone();
+        }
+        if (current != null && !current.Any(t => t?.ToString().EndsWith("<|||>" + entry, StringComparison.Ordinal) == true))
+        {
+            int index = current.TakeWhile(t => t?.ToString().EndsWith("<|||>DailyStaminaStart", StringComparison.Ordinal) != true
+                && t?.ToString().EndsWith("<|||>CustomStageStart", StringComparison.Ordinal) != true).Count();
+            current.Insert(index, daily["name"]?.ToString() + "<|||>" + entry);
+        }
+        instance[marker] = true;
     }
 
     private static void MigrateSchedule(JsonObject instance, JsonArray tasks, JsonObject launch)

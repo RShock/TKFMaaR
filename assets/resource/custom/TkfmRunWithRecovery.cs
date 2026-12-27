@@ -1441,8 +1441,6 @@ internal sealed class TkfmGameOptionsMigration : IDisposable
             {
                 var tasks = snapshots.TryGetValue(processor, out var saved) ? saved
                     : processor.InstanceConfiguration.GetValue("TaskItems", new JArray());
-                if (!processor.InstanceConfiguration.GetValue("TkfmDailyAffairsOptionsV1", false))
-                    MigrateDailyAffairsOptions(processor);
                 if (processor.InstanceConfiguration.GetValue(MigrationKey, false))
                 {
                     snapshots.Remove(processor);
@@ -1494,25 +1492,6 @@ internal sealed class TkfmGameOptionsMigration : IDisposable
             }
             catch (Exception ex) { LoggerHelper.Warning("TKFMaa 配置迁移暂未完成：" + ex.Message); }
         }
-    }
-
-    private static void MigrateDailyAffairsOptions(MaaProcessor processor)
-    {
-        var names = new[] { "每日政务战争演习", "每日政务情报搜集", "每日政务商业经营" };
-        var definitions = MaaProcessor.Interface?.Option;
-        if (definitions == null || names.Any(name => !definitions.ContainsKey(name)))
-            throw new InvalidOperationException("每日政务选项尚未加载");
-        foreach (var row in processor.ViewModel.TaskItemViewModels.Where(t =>
-            t.InterfaceItem?.Entry == "DailyStaminaStart" || t.InterfaceItem?.Entry == "CustomStageStart"))
-        {
-            var options = row.InterfaceItem.Option ??= new List<MaaInterface.MaaInterfaceSelectOption>();
-            foreach (string name in names)
-                if (!options.Any(option => option.Name == name))
-                    options.Add(new MaaInterface.MaaInterfaceSelectOption { Name = name, Index = 0 });
-        }
-        processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems,
-            processor.ViewModel.TaskItemViewModels.Where(t => !t.IsResourceOptionItem).Select(t => t.InterfaceItem).ToList());
-        processor.InstanceConfiguration.SetValue("TkfmDailyAffairsOptionsV1", true);
     }
 
     public void Dispose() { timer.Stop(); timer.Tick -= Tick; snapshots.Clear(); }

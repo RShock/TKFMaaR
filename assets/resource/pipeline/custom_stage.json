@@ -315,8 +315,7 @@
                     "label": "自定义关卡",
                     "non_retryable_hit": "CustomStageSelectionFailure",
                     "continue_queue_failure_hit": "DailyStaminaLimitedStageMissing",
-                    "non_retryable_reason": "自定义关卡未能选中可游玩的关卡，详情见任务日志。",
-                    "initialize": "DailyAffairsInitialize"
+                    "non_retryable_reason": "自定义关卡未能选中可游玩的关卡，详情见任务日志。"
                 }
             }
         }

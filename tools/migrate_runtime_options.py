@@ -17,19 +17,6 @@ def find_count(options):
     return None
 
 
-def migrate_daily_affairs_options(config):
-    # Fill only missing options, including on configurations migrated by older versions.
-    for task in config.get("TaskItems", []):
-        if task.get("entry") not in {"DailyStaminaStart", "CustomStageStart"}:
-            continue
-        options = task.setdefault("option", [])
-        existing = {option.get("name") for option in options}
-        for name in ("每日政务战争演习", "每日政务情报搜集", "每日政务商业经营"):
-            if name not in existing:
-                options.append({"name": name, "index": 0})
-    config["TkfmDailyAffairsOptionsV1"] = True
-
-
 def migrate_account_switch_task(config):
     current_tasks = config.setdefault("CurrentTasks", [])
     account_entry = "切换账号<|||>AccountSwitchStart"
@@ -53,7 +40,7 @@ def migrate_account_switch_task(config):
 def migrate(config):
     # This also applies to instances whose task choices were already migrated.
     config["UseSeparateScreenshotTasker"] = False
-    migrate_daily_affairs_options(config)
+    # The desktop startup hook splits daily ticket options before MFA reads the task rows.
     migrate_account_switch_task(config)
     if config.get("TkfmGameOptionsV2") is True:
         return

@@ -531,6 +531,37 @@
             }
         }
     },
+    "DailyAffairsStart": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmRunWithRecovery",
+                "custom_action_param": {
+                    "entry": "DailyAffairsStartAttempt",
+                    "initialize": "DailyAffairsInitialize",
+                    "label": "完成日常本",
+                    "success_any_hit": ["DailyAffairsDone"]
+                }
+            }
+        }
+    },
+    "DailyAffairsStartAttempt": {
+        "next": ["DailyAffairsRequired", "DailyAffairsNotNeeded"],
+        "timeout": 10000
+    },
+    "DailyAffairsNotNeeded": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {"mode": "not_needed"}
+            }
+        },
+        "next": ["DailyAffairsDone"]
+    },
+    "DailyAffairsDone": {
+        "recognition": {"type": "DirectHit"}
+    },
     "DailyAffairsInitialize": {
         "recognition": {
             "type": "DirectHit"
@@ -612,7 +643,7 @@
             }
         },
         "next": [
-            "DailyStaminaBattleStartAttempt"
+            "DailyAffairsDone"
         ],
         "post_delay": 250
     },

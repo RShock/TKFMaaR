@@ -20,6 +20,7 @@ flowchart TD
     Main --> Shop[商城购买]
     Main --> Training[调教]
     Main --> Recruitment[全境征才]
+    Main --> Affairs[完成日常本]
     Main --> Stamina[消耗体力]
     Manual[手动进入常规活动关卡列表] --> AutoBattle[自动战斗]
 ```
@@ -34,8 +35,8 @@ flowchart TD
 | 领取体力     | `DailyFriendStaminaStart`            | 低   | [领取体力](daily_friend_stamina.md)                                                                       |
 | 炼金订单     | `DailyAlchemyOrdersStart`            | 中   | [炼金订单](daily_alchemy_orders.md)                                                                       |
 | 每日派遣     | `DailyDispatchStart`                 | 中   | [每日派遣](daily_dispatch.md)                                                                             |
+| 完成日常本   | `DailyAffairsStart`                  | 高   | [每日政务：扫荡、出征、卖出门票](daily_affairs.md)                                                       |
 | 消耗体力     | `DailyStaminaStart`                  | 高   | [消耗体力](daily_stamina.md)                                                                              |
-| 每日政务前置 | `DailyAffairsRequired`               | 高   | [三项最高关扫荡](daily_affairs.md)，位于消耗体力之前                                                      |
 | 调教         | `DailyTrainingStart`                 | 高   | [调教](daily_training.md)                                                                                 |
 | 全境征才     | `DailyRecruitmentStart`              | 高   | [全境征才](daily_recruitment.md)                                                                          |
 | 奖励领取     | `DailyTaskRewardsStart`              | 中   | [奖励领取](daily_task_rewards.md)，含[角色强化两次](daily_character_upgrade.md)                           |

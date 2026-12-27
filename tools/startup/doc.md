@@ -8,6 +8,7 @@
 ## 模块
 
 - `StartupHook.cs` 注册错误日志导出、日志留存、定时任务引导及模拟器连接兼容入口；附属步骤失败只写日志，不弹窗、不阻断前端启动。
+- `UserDataMigration.SplitDailyAffairs` 在前端读取配置前将旧体力行拆为日常本与体力行，分别沿用原勾选，迁移三项门票模式并保留关卡标识。同步 `CurrentTasks` 和 `TaskItems`，完成后不得因用户取消勾选、删除或排序而重新插入。开发与发布共用本迁移。
 - `UserDataMigration.cs` 备份并转换本安装目录的旧商城和派遣选项，补齐缺失的更新默认配置，并复制旧 `resource/image/UserStages/` 中尚未迁入的截图。`ShopOptionsMigration.cs` 按已保存的商品 ID 拆分清单并转换旧材料折扣开关，保留空清单和已有独立设置。
 - `ErrorLogExport.cs` 导出最近三天的前端日志、原生追踪和故障截图。
 - `NativeTraceRetention.cs` 管理安装目录 `debug/` 顶层的原生轮转日志。

@@ -303,6 +303,13 @@ internal sealed class DispatchClock : IDisposable
     private const string Daily = "定时执行所有日常任务";
     private const string AccountSwitchEntry = "AccountSwitchStart";
     private const string GuildRewardEntry = "DailyGuildRewardStart";
+
+    // Scheduled dailies normally ignore checkboxes. These rows are independently opt-in.
+    private static bool IncludedInDailyRun(DragItemViewModel task) => task.InterfaceItem?.Entry switch
+    {
+        AccountSwitchEntry or GuildRewardEntry or "DailyAffairsStart" or "DailyStaminaStart" or "CustomStageStart" => task.IsChecked,
+        _ => true
+    };
     private const string DailyPolicy = "TkfmDailyQueuePolicy";
     private const string LastDailyMinute = "TkfmLastDailyMinute";
     private readonly Dictionary<string, (DateTime Date, bool NativeTimer)> pendingDaily = new();
@@ -839,7 +846,7 @@ internal sealed class DispatchClock : IDisposable
             var controller = vm.GetCurrentControllerName();
             var tasks = vm.TaskItemViewModels.Where(task => !task.IsResourceOptionItem
                 && task.SupportsResource(vm.CurrentResource) && task.SupportsController(controller)
-                && (task.InterfaceItem?.Entry is not (AccountSwitchEntry or GuildRewardEntry) || task.IsChecked)).ToList();
+                && IncludedInDailyRun(task)).ToList();
             if (tasks.Count == 0) throw new InvalidOperationException("当前配置没有可执行的日常任务");
             bool switchAccounts = tasks.Any(task => task.InterfaceItem?.Entry == AccountSwitchEntry);
             var baseline = tasks.Select(task => task.RunId).ToArray();
