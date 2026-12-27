@@ -14,8 +14,8 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
-from common import param_mode, safe_json_loads
-from maa_ops import box_center, click_point, find_match
+from common import ControllerSessions, StableRead, param_mode
+from maa_ops import box_center, click_point, find_match, recognition_detail
 
 
 # (Label, tab left edge, tab top edge, red-dot center X) at 720 × 1280.
@@ -32,6 +32,7 @@ RED_CLEAR_FRAMES = 3
 COLLECTION_TIMEOUT_SECONDS = 90
 INPUT_INTERVAL_SECONDS = 0.22
 HOME_ENTRY_LIMIT = 3
+POPUP_CLOSE_LIMIT = 6
 HOME_ENTRY_RETRY_DELAY = 2.5
 PAGE_BOX = (0, 0, 720, 1280)
 
@@ -39,10 +40,7 @@ PAGE_BOX = (0, 0, 720, 1280)
 @dataclass
 class RewardSession:
     started_at: float | None = None
-    confirmation: tuple[str, ...] | None = None
-    confirmation_since: float = 0
-    last_confirmation_at: float = 0
-    confirmation_frames: int = 0
+    confirmation: StableRead = field(default_factory=StableRead)
     last_input_at: float = float("-inf")
     last_claim_tab: str | None = None
     inventory_tabs: set[str] = field(default_factory=set)
@@ -51,24 +49,44 @@ class RewardSession:
     last_home_open_at: float = float("-inf")
     closing: bool = False
 
-    def reset_confirmation(self):
-        self.confirmation = None
+    def can_open(self, now):
+        return (
+            not self.closing and self.home_open_attempts < HOME_ENTRY_LIMIT
+            and now - self.last_home_open_at >= HOME_ENTRY_RETRY_DELAY
+        )
+
+    def reserve_input(self, mode, tab, now):
+        """Return hold duration, or None to reject input. Do not confirm a click yet."""
+        hold_ms = 0
+        if mode == "open":
+            if not self.can_open(now):
+                return None
+            self.confirmation.reset()
+            self.home_open_attempts += 1
+            self.last_home_open_at = now
+            hold_ms = 120 if self.home_open_attempts > 1 else 0
+        elif mode in {"reward", "inventory_full"}:
+            key = (tab, mode)
+            used = self.popup_closes.get(key, 0)
+            if used >= POPUP_CLOSE_LIMIT:
+                print(f"[奖励领取] {tab or '当前'}页的同类弹窗连续关闭失败。", flush=True)
+                return None
+            self.popup_closes[key] = used + 1
+            self.closing = False
+        self.last_input_at = now
+        return hold_ms
 
     def observe_confirmation(self, now, remaining_tabs):
-        if self.confirmation != remaining_tabs or now - self.last_confirmation_at > RED_CLEAR_SECONDS:
-            self.confirmation = remaining_tabs
-            self.confirmation_since = now
-            self.confirmation_frames = 0
-        self.last_confirmation_at = now
-        self.confirmation_frames += 1
-        return self.confirmation_frames >= RED_CLEAR_FRAMES and now - self.confirmation_since >= RED_CLEAR_SECONDS
+        return self.confirmation.observe(
+            remaining_tabs, now, frames=RED_CLEAR_FRAMES, seconds=RED_CLEAR_SECONDS, max_gap=RED_CLEAR_SECONDS
+        )
 
 
-_SESSIONS: dict[str, RewardSession] = {}
+_SESSIONS = ControllerSessions[RewardSession]()
 
 
 def _session(context):
-    return _SESSIONS[context.tasker.controller.uuid]
+    return _SESSIONS.require(context)
 
 
 def _miss(reason, **detail):
@@ -139,7 +157,7 @@ def _route(context, image, session, now):
     claim = _read_claim_button(context, image) if page else None
     confirm = page and find_match(context, image, "__DailyTaskRewardsRewardConfirmButton", strict=True)
     if claim is None or confirm:
-        session.reset_confirmation()
+        session.confirmation.reset()
         popup = _popup_decision(context, image, session)
         return popup if popup is not None else _miss("waiting_for_unobstructed_task_page")
 
@@ -152,7 +170,7 @@ def _route(context, image, session, now):
 
     if not red_tabs:
         if claim_enabled:
-            session.reset_confirmation()
+            session.confirmation.reset()
             return _miss("claim_button_still_enabled", selected=selected)
         if not session.observe_confirmation(now, ()):
             return _miss("checking_red_dot_fade", selected=selected)
@@ -161,13 +179,13 @@ def _route(context, image, session, now):
 
     targets = dict(red_tabs)
     if selected in targets and selected not in session.inventory_tabs:
-        session.reset_confirmation()
+        session.confirmation.reset()
         if claim_enabled:
             return _decision("claim", claim_box, tab=selected)
         return _miss("waiting_for_claim_button", selected=selected)
     for label, box in targets.items():
         if label not in session.inventory_tabs:
-            session.reset_confirmation()
+            session.confirmation.reset()
             return _decision("select", box, tab=label)
     if not session.observe_confirmation(now, tuple(targets)):
         return _miss("checking_for_other_red_dots", remaining=list(targets))
@@ -178,7 +196,7 @@ def _route(context, image, session, now):
 class DailyTaskRewardsInitialize(CustomAction):
     def run(self, context, argv):
         try:
-            _SESSIONS[context.tasker.controller.uuid] = RewardSession()
+            _SESSIONS.start(context, RewardSession())
             return True
         except Exception as error:
             print(f"[奖励领取] 初始化失败：{error}", flush=True)
@@ -201,14 +219,26 @@ class DailyTaskRewardsState(CustomRecognition):
                 home = find_match(context, image, "CommonMainReady", strict=True)
                 if home:
                     return _decision("finished", home.box)
-            if mode == "open" and not session.closing and session.home_open_attempts < HOME_ENTRY_LIMIT:
-                if now - session.last_home_open_at >= HOME_ENTRY_RETRY_DELAY:
-                    home = find_match(context, image, "__DailyTaskRewardsHomeEntry", strict=True)
-                    if home:
-                        return _decision("open", home.box)
+            if mode == "open" and session.can_open(now):
+                home = find_match(context, image, "__DailyTaskRewardsHomeEntry", strict=True)
+                if home:
+                    return _decision("open", home.box)
             return _miss("state_not_matched", mode=mode)
         except Exception as error:
             return _miss("reward_recognition_failed", error=str(error))
+
+
+def _after_reward_click(session, mode, tab):
+    if mode == "claim":
+        session.last_claim_tab = tab
+    elif mode == "inventory_full" and tab:
+        if tab not in session.inventory_tabs:
+            print(f"[奖励领取] {tab}页出现仓库堆叠上限，继续处理其他亮红点的页签。", flush=True)
+        session.inventory_tabs.add(tab)
+    elif mode == "close":
+        if not session.closing:
+            print("[奖励领取] 六处持续无红点，关闭任务页并确认主页。", flush=True)
+        session.closing = True
 
 
 @AgentServer.custom_action("DailyTaskRewardsInteract")
@@ -216,10 +246,7 @@ class DailyTaskRewardsInteract(CustomAction):
     def run(self, context, argv):
         try:
             session = _session(context)
-            best = argv.reco_detail.best_result
-            detail = getattr(best, "detail", None)
-            if isinstance(detail, str):
-                detail = safe_json_loads(detail, {})
+            detail = recognition_detail(argv)
             if not isinstance(detail, dict):
                 return False
             mode, tab = detail.get("mode"), detail.get("tab")
@@ -229,34 +256,12 @@ class DailyTaskRewardsInteract(CustomAction):
             point = box_center(argv.box)
             if point is None or mode not in {"open", "select", "claim", "close", "reward", "inventory_full"}:
                 return False
-            now = time.monotonic()
-            hold_ms = 0
-            if mode == "open":
-                session.reset_confirmation()
-                session.home_open_attempts += 1
-                session.last_home_open_at = now
-                hold_ms = 120 if session.home_open_attempts > 1 else 0
-            elif mode in {"reward", "inventory_full"}:
-                key = (tab, mode)
-                used = session.popup_closes.get(key, 0)
-                if used >= 6:
-                    print(f"[奖励领取] {tab or '当前'}页的同类弹窗连续关闭失败。", flush=True)
-                    return False
-                session.popup_closes[key] = used + 1
-                session.closing = False
-            session.last_input_at = now
-            if not click_point(context, point, hold_ms=hold_ms):
+            if context.tasker.stopping:
                 return False
-            if mode == "claim":
-                session.last_claim_tab = tab
-            elif mode == "inventory_full" and tab:
-                if tab not in session.inventory_tabs:
-                    print(f"[奖励领取] {tab}页出现仓库堆叠上限，继续处理其他亮红点的页签。", flush=True)
-                session.inventory_tabs.add(tab)
-            elif mode == "close":
-                if not session.closing:
-                    print("[奖励领取] 六处持续无红点，关闭任务页并确认主页。", flush=True)
-                session.closing = True
+            hold_ms = session.reserve_input(mode, tab, time.monotonic())
+            if hold_ms is None or not click_point(context, point, hold_ms=hold_ms):
+                return False
+            _after_reward_click(session, mode, tab)
             return True
         except Exception as error:
             print(f"[奖励领取] 操作失败：{error}", flush=True)
