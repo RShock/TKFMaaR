@@ -8,7 +8,9 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
-from common import safe_json_loads
+from common import ControllerSessions, param_dict
+from maa_ops import recognize
+from shop_session import MAX_DOWN_SCROLLS, MAX_PURCHASE_ATTEMPTS, SHOP_NAMES, Purchase, ShopScan, ShopSession
 
 
 SHOP_COLUMNS = [
@@ -17,24 +19,11 @@ SHOP_COLUMNS = [
     ("right", 435, 180, 446),
 ]
 
-_HANDLED_ITEM_KEYS = set()
-_OPENED_CARD_KEYS = set()
-_PENDING_TARGET = None
-_SCAN_STATES = {}
-MAX_DOWN_SCROLLS = 2
-MAX_PURCHASE_ATTEMPTS = 3
-PURCHASE_RETRY_INTERVAL = 2.0
+_SESSIONS = ControllerSessions[ShopSession]()
 
 
-def _scan_state(shop_id):
-    return _SCAN_STATES.setdefault(shop_id, {"position": 0, "empty_scrolls": 0, "has_targets": False})
-
-
-def _custom_parameters(raw_param):
-    if not isinstance(raw_param, (dict, str)):
-        return {}
-    param = raw_param if isinstance(raw_param, dict) else safe_json_loads(raw_param, {})
-    return param if isinstance(param, dict) else {}
+def _miss(reason, **detail):
+    return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, **detail})
 
 
 def _card_click_box(slot):
@@ -100,20 +89,12 @@ def _box_tuple(box):
 
 
 def _purchase_button_match(context, image):
-    if not _PENDING_TARGET:
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "no_pending_item"})
-
-    attempts = _PENDING_TARGET.get("purchase_attempts", 0)
-    if attempts >= MAX_PURCHASE_ATTEMPTS:
-        return CustomRecognition.AnalyzeResult(
-            box=None,
-            detail={"reason": "purchase_attempt_limit_reached", "attempts": attempts},
-        )
-    if time.monotonic() < _PENDING_TARGET.get("purchase_retry_after", 0):
-        return CustomRecognition.AnalyzeResult(
-            box=None,
-            detail={"reason": "waiting_for_purchase_result", "attempts": attempts},
-        )
+    pending = _SESSIONS.require(context).pending
+    if pending is None:
+        return _miss("no_pending_item")
+    reason = pending.blocked_reason(time.monotonic())
+    if reason:
+        return _miss(reason, attempts=pending.attempts)
 
     result = context.run_recognition("__DailyShopPurchaseButton", image)
     if result is None or not result.hit:
@@ -149,9 +130,9 @@ def _purchase_button_match(context, image):
             "template_box": box,
             "click_box": click_box,
             "click_point": (x + width // 2, y + height // 2),
-            "target": _PENDING_TARGET["target"],
+            "target": pending.target,
             "selection_method": "TemplateMatch",
-            "attempt": attempts + 1,
+            "attempt": pending.attempts + 1,
             "attempt_limit": MAX_PURCHASE_ATTEMPTS,
         },
     )
@@ -188,256 +169,153 @@ def _visible_slots(context, image, shop_id):
     return list(slots.values())
 
 
-def _read_visible_items(context, image, targets, shop_id):
-    visible = []
-    diagnostics = []
+def _check_target(context, image, roi, target):
+    result = recognize(context, image, target["node"], roi)
+    matched = result is not None and result.hit
+    check = {
+        "target": target["raw"], "group": target["group"], "discount_only": target["discount_only"],
+        "mode": "TemplateMatch", "score": _recognition_score(result), "template_hit": matched,
+        "recognition_started": result is not None,
+    }
+    if matched and target["discount_node"]:
+        x, y, width, _ = roi
+        discount = recognize(context, image, target["discount_node"], (x, y, width, 100))
+        matched = discount is not None and discount.hit
+        check.update(discount_score=_recognition_score(discount), discount_hit=matched)
+    check["matched"] = matched
+    return check
+
+
+def _inspect_card(context, image, targets, slot, shop_id, scan: ShopScan):
+    name, roi = slot["name"], slot["card_roi"]
+    detail = {"slot": name, "roi": roi, "checks": []}
+    sold_out = recognize(context, image, "__DailyShopSoldOut", roi)
+    if sold_out is None or sold_out.hit:
+        detail.update(reason="sold_out" if sold_out is not None else "sold_out_check_failed",
+                      sold_out_score=_recognition_score(sold_out))
+        key = (scan.position, name)
+        if sold_out is not None and key not in scan.reported_sold_out:
+            print(f"[商城购买] {SHOP_NAMES[shop_id]}商品卡片检测到SOLD OUT，已售罄，跳过。", flush=True)
+            scan.reported_sold_out.add(key)
+        return [], detail
+
+    detail["anchor_score"] = slot["anchor_score"]
+    matched = []
+    for target in targets:
+        check = _check_target(context, image, roi, target)
+        detail["checks"].append(check)
+        if check["matched"]:
+            matched.append(target["node"])
+    return matched, detail
+
+
+def _read_visible_items(context, image, targets, shop_id, scan):
+    visible, diagnostics = [], []
     slots = _visible_slots(context, image, shop_id)
     if not slots:
         diagnostics.append({"reason": "card_anchors_unconfirmed", "shop_id": shop_id})
     for slot in slots:
-        sold_out_node = "__DailyShopSoldOut"
-        sold_out = context.run_recognition(
-            sold_out_node,
-            image,
-            {sold_out_node: {"recognition": {"param": {"roi": list(slot["card_roi"])}}}},
-        )
-        if sold_out is None or sold_out.hit:
-            diagnostics.append(
-                {
-                    "slot": slot["name"],
-                    "roi": slot["card_roi"],
-                    "reason": "sold_out" if sold_out is not None else "sold_out_check_failed",
-                    "sold_out_score": _recognition_score(sold_out),
-                    "checks": [],
-                }
-            )
-            if sold_out is not None:
-                state = _scan_state(shop_id)
-                key = (state["position"], slot["name"])
-                reported = state.setdefault("reported_sold_out", set())
-                if key not in reported:
-                    shop_name = "交易所" if shop_id == "exchange" else "协会商店"
-                    print(f"[商城购买] {shop_name}商品卡片检测到SOLD OUT，已售罄，跳过。", flush=True)
-                    reported.add(key)
-            continue
-        matched_nodes = []
-        checks = []
-        for target in targets:
-            node_name = target["node"]
-            result = context.run_recognition(
-                node_name,
-                image,
-                {node_name: {"recognition": {"param": {"roi": list(slot["card_roi"])}}}},
-            )
-            matched = result is not None and result.hit
-            check = {
-                "target": target["raw"],
-                "group": target["group"],
-                "discount_only": target["discount_only"],
-                "mode": "TemplateMatch",
-                "score": _recognition_score(result),
-                "template_hit": matched,
-                "recognition_started": result is not None,
-            }
-            if matched and target["discount_node"]:
-                discount_node = target["discount_node"]
-                x, y, width, _ = slot["card_roi"]
-                discount_result = context.run_recognition(
-                    discount_node,
-                    image,
-                    {discount_node: {"recognition": {"param": {"roi": [x, y, width, 100]}}}},
-                )
-                matched = discount_result is not None and discount_result.hit
-                check["discount_score"] = _recognition_score(discount_result)
-                check["discount_hit"] = matched
-            check["matched"] = matched
-            checks.append(check)
-            if matched:
-                matched_nodes.append(node_name)
-        diagnostics.append(
-            {
-                "slot": slot["name"],
-                "roi": slot["card_roi"],
-                "anchor_score": slot["anchor_score"],
-                "checks": checks,
-            }
-        )
-        if matched_nodes:
-            visible.append(
-                {
-                    "slot": slot["name"],
-                    "matched_nodes": matched_nodes,
-                    "box": _card_click_box(slot),
-                }
-            )
+        matched, detail = _inspect_card(context, image, targets, slot, shop_id, scan)
+        diagnostics.append(detail)
+        if matched:
+            visible.append({"slot": slot["name"], "matched_nodes": matched, "box": _card_click_box(slot)})
     return visible, diagnostics
 
 
-def _item_key(shop_id, target, item):
-    return (shop_id, target["node"], _scan_state(shop_id)["position"], item["slot"])
+def _select_candidate(shop_id, scan, targets, visible):
+    # Configuration priority wins over physical card order. No click or debit here.
+    skipped = []
+    for target in targets:
+        for item in visible:
+            node, slot = target["node"], item["slot"]
+            if node not in item["matched_nodes"]:
+                continue
+            if scan.visited(node, slot):
+                skipped.append({"target": target["raw"], "slot": slot, "reason": "already_handled"})
+                continue
+            return Purchase(shop_id, node, target["raw"], scan.position, slot), item["box"], skipped
+    return None, None, skipped
 
 
 def _pending_detail_matches(context, _image):
-    if not _PENDING_TARGET:
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "no_pending_item"})
-
-    pending = _PENDING_TARGET
-    node = context.get_node_data(pending["node"])
+    pending = _SESSIONS.require(context).pending
+    if pending is None:
+        return _miss("no_pending_item")
+    node = context.get_node_data(pending.node)
     if not isinstance(node, dict) or node.get("enabled") is not True:
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "target_not_selected"})
-    shop_id, _, position, slot_name = pending["key"]
+        return _miss("target_not_selected")
     return CustomRecognition.AnalyzeResult(
         box=(0, 0, 1, 1),
         detail={
-            "shop_id": shop_id,
-            "slot": slot_name,
-            "position": position,
-            "target": pending["target"],
-            "selection_method": "TemplateMatch",
-            "matched": True,
+            "shop_id": pending.shop_id, "slot": pending.slot, "position": pending.position,
+            "target": pending.target, "selection_method": "TemplateMatch", "matched": True,
             "detail_policy": "image_match_buy_directly",
         },
     )
 
 
 def _analyze_target_item(context, argv, default_shop_id):
-    global _PENDING_TARGET
-
-    _PENDING_TARGET = None
-    raw_param = argv.custom_recognition_param
-    param = raw_param if isinstance(raw_param, dict) else safe_json_loads(raw_param, {})
-    if not isinstance(param, dict):
-        return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_parameters"})
+    session = _SESSIONS.require(context)
+    session.pending = None
+    param = param_dict(argv.custom_recognition_param)
+    if param is None or param.get("shop_id", default_shop_id) != default_shop_id:
+        return _miss("invalid_parameters")
+    shop_id = default_shop_id
+    scan = session.scans[shop_id]
     targets = _selected_targets(context, param.get("target_nodes", []))
-    shop_id = str(param.get("shop_id", default_shop_id))
-    state = _scan_state(shop_id)
-    state["has_targets"] = bool(targets)
+    scan.has_targets = bool(targets)
     if not targets:
-        return CustomRecognition.AnalyzeResult(
-            box=None, detail={"reason": "no_targets_selected", "shop_id": shop_id}
-        )
-    raw_targets = [target["raw"] for target in targets]
-    visible, diagnostics = _read_visible_items(context, argv.image, targets, shop_id)
-    skipped = []
+        return _miss("no_targets_selected", shop_id=shop_id)
 
-    for target in targets:
-        for item in visible:
-            if target["node"] not in item["matched_nodes"]:
-                continue
-            key = _item_key(shop_id, target, item)
-            if key in _HANDLED_ITEM_KEYS or (shop_id, state["position"], item["slot"]) in _OPENED_CARD_KEYS:
-                skipped.append(
-                    {
-                        "target": target["raw"],
-                        "slot": item["slot"],
-                        "reason": "already_handled",
-                    }
-                )
-                continue
-            _PENDING_TARGET = {
-                "key": key,
-                "node": target["node"],
-                "target": target["raw"],
-            }
-            return CustomRecognition.AnalyzeResult(
-                box=item["box"],
-                detail={
-                    "target": target["raw"],
-                    "selection_method": "TemplateMatch",
-                    "shop_id": shop_id,
-                    "slot": item["slot"],
-                    "position": state["position"],
-                    "empty_scrolls": state["empty_scrolls"],
-                    "scroll_limit": MAX_DOWN_SCROLLS,
-                    "items": [
-                        {
-                            "slot": entry["slot"],
-                            "matched_nodes": entry["matched_nodes"],
-                        }
-                        for entry in visible
-                    ],
-                    "targets": raw_targets,
-                    "diagnostics": diagnostics,
-                    "skipped": skipped,
-                    "detail_policy": "image_match_buy_directly",
-                },
-            )
-
-    return CustomRecognition.AnalyzeResult(
-        box=None,
-        detail={
-            "reason": "no_target_visible",
-            "shop_id": shop_id,
-            "position": state["position"],
-            "empty_scrolls": state["empty_scrolls"],
-            "scroll_limit": MAX_DOWN_SCROLLS,
-            "items": [
-                {
-                    "slot": entry["slot"],
-                    "matched_nodes": entry["matched_nodes"],
-                }
-                for entry in visible
-            ],
-            "targets": raw_targets,
-            "diagnostics": diagnostics,
-            "skipped": skipped,
-        },
-    )
+    visible, diagnostics = _read_visible_items(context, argv.image, targets, shop_id, scan)
+    pending, box, skipped = _select_candidate(shop_id, scan, targets, visible)
+    detail = {
+        "shop_id": shop_id, **scan.progress(), "targets": [target["raw"] for target in targets],
+        "items": [{"slot": item["slot"], "matched_nodes": item["matched_nodes"]} for item in visible],
+        "diagnostics": diagnostics, "skipped": skipped,
+    }
+    if pending is None:
+        return _miss("no_target_visible", **detail)
+    session.pending = pending
+    detail.update(target=pending.target, slot=pending.slot, selection_method="TemplateMatch",
+                  detail_policy="image_match_buy_directly")
+    return CustomRecognition.AnalyzeResult(box=box, detail=detail)
 
 
 @AgentServer.custom_action("DailyShopResetExchangeSession")
 class DailyShopResetExchangeSession(CustomAction):
     def run(self, context, argv):
-        global _HANDLED_ITEM_KEYS, _OPENED_CARD_KEYS, _PENDING_TARGET, _SCAN_STATES
-        _HANDLED_ITEM_KEYS = set()
-        _OPENED_CARD_KEYS = set()
-        _PENDING_TARGET = None
-        _SCAN_STATES = {}
+        _SESSIONS.start(context, ShopSession())
         return True
 
 
 @AgentServer.custom_action("DailyShopMarkScrolled")
 class DailyShopMarkScrolled(CustomAction):
     def run(self, context, argv):
-        param = _custom_parameters(argv.custom_action_param)
-        shop_id = param.get("shop_id")
+        shop_id = (param_dict(argv.custom_action_param) or {}).get("shop_id")
         if shop_id not in ("exchange", "guild"):
             return False
-        # This action runs only after the pipeline swipe succeeds. The screen
-        # reached by the last swipe is still checked before deciding to stop.
-        state = _scan_state(shop_id)
-        state["position"] += 1
-        state["empty_scrolls"] += 1
-        label = "交易所" if shop_id == "exchange" else "协会商店"
-        print(f"[商城] {label}：本轮第{state['position']}/{MAX_DOWN_SCROLLS}次下滚，继续扫描当前屏商品。", flush=True)
+        scan = _SESSIONS.require(context).scans[shop_id]
+        if not scan.record_scroll():
+            return False
+        print(f"[商城] {SHOP_NAMES[shop_id]}：本轮第{scan.position}/{MAX_DOWN_SCROLLS}次下滚，继续扫描当前屏商品。", flush=True)
         return True
 
 
 @AgentServer.custom_recognition("DailyShopCanScroll")
 class DailyShopCanScroll(CustomRecognition):
     def analyze(self, context, argv):
-        param = _custom_parameters(argv.custom_recognition_param)
-        shop_id = param.get("shop_id")
+        shop_id = (param_dict(argv.custom_recognition_param) or {}).get("shop_id")
         if shop_id not in ("exchange", "guild"):
-            return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_parameters"})
-        state = _scan_state(shop_id)
-        allowed = state["has_targets"] and state["position"] < MAX_DOWN_SCROLLS
-        return CustomRecognition.AnalyzeResult(
-            box=(0, 0, 1, 1) if allowed else None,
-            detail={
-                "reason": (
-                    "no_targets_selected"
-                    if not state["has_targets"]
-                    else "scroll_to_find_target"
-                    if allowed
-                    else "scroll_limit_reached"
-                ),
-                "shop_id": shop_id,
-                "position": state["position"],
-                "empty_scrolls": state["empty_scrolls"],
-                "scroll_limit": MAX_DOWN_SCROLLS,
-            },
-        )
+            return _miss("invalid_parameters")
+        session = _SESSIONS.get(context)
+        if session is None:
+            return _miss("session_not_initialized")
+        scan = session.scans[shop_id]
+        detail = {"shop_id": shop_id, **scan.progress()}
+        if not scan.can_scroll:
+            return _miss("scroll_limit_reached" if scan.has_targets else "no_targets_selected", **detail)
+        return CustomRecognition.AnalyzeResult(box=(0, 0, 1, 1), detail={"reason": "scroll_to_find_target", **detail})
 
 
 @AgentServer.custom_recognition("DailyShopVerifyPurchaseDetail")
@@ -455,12 +333,12 @@ class DailyShopVerifyPurchaseDetail(CustomRecognition):
 class DailyShopPurchaseReturnedToList(CustomRecognition):
     def analyze(self, context, argv):
         try:
-            param = _custom_parameters(argv.custom_recognition_param)
+            param = param_dict(argv.custom_recognition_param) or {}
             shop_id = param.get("shop_id")
-            pending = _PENDING_TARGET
-            if shop_id not in ("exchange", "guild") or not pending or pending["key"][0] != shop_id:
+            pending = _SESSIONS.require(context).pending
+            if shop_id not in ("exchange", "guild") or not pending or pending.shop_id != shop_id:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "no_matching_pending_item"})
-            if pending.get("purchase_attempts", 0) <= 0 or time.monotonic() < pending.get("purchase_retry_after", 0):
+            if not pending.can_check_list(time.monotonic()):
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "waiting_for_purchase_result"})
             ready = context.run_recognition("__DailyShopPurchaseListReady", argv.image)
             if ready is None or not ready.hit:
@@ -475,7 +353,7 @@ class DailyShopPurchaseReturnedToList(CustomRecognition):
                 detail={
                     "reason": "purchase_returned_to_list" if slots else "card_anchors_unconfirmed",
                     "shop_id": shop_id,
-                    "target": pending["target"],
+                    "target": pending.target,
                     "purchase_confirmed": False,
                 },
             )
@@ -499,59 +377,32 @@ class DailyShopPurchaseButtonReady(CustomRecognition):
 @AgentServer.custom_action("DailyShopRecordPurchaseAttempt")
 class DailyShopRecordPurchaseAttempt(CustomAction):
     def run(self, context, argv):
-        if not _PENDING_TARGET:
-            return False
-        attempts = _PENDING_TARGET.get("purchase_attempts", 0)
-        if attempts >= MAX_PURCHASE_ATTEMPTS:
-            return False
-        # The Pipeline reaches this node only after a Click succeeds. A matching
-        # button alone must not consume attempts or record a completed purchase.
-        _PENDING_TARGET["purchase_attempts"] = attempts + 1
-        _PENDING_TARGET["purchase_retry_after"] = time.monotonic() + PURCHASE_RETRY_INTERVAL
-        return True
+        # Only the Pipeline's successful click edge reaches this action.
+        pending = _SESSIONS.require(context).pending
+        return pending is not None and pending.record_click(time.monotonic())
 
 
 @AgentServer.custom_action("DailyShopRecordTargetOpened")
 class DailyShopRecordTargetOpened(CustomAction):
     def run(self, context, argv):
-        if not _PENDING_TARGET:
-            return False
-        # A successful input does not prove a detail opened. If the list remains,
-        # do not select this same candidate again; keep pending for detail/reward handling.
-        _HANDLED_ITEM_KEYS.add(_PENDING_TARGET["key"])
-        shop_id, _, position, slot = _PENDING_TARGET["key"]
-        _OPENED_CARD_KEYS.add((shop_id, position, slot))
-        return True
+        return _SESSIONS.require(context).mark_opened()
 
 
 @AgentServer.custom_action("DailyShopMarkTargetPurchased")
 class DailyShopMarkTargetPurchased(CustomAction):
     def run(self, context, argv):
-        global _PENDING_TARGET
-        if _PENDING_TARGET:
-            _HANDLED_ITEM_KEYS.add(_PENDING_TARGET["key"])
-            _scan_state(_PENDING_TARGET["key"][0])["empty_scrolls"] = 0
-            _PENDING_TARGET = None
+        _SESSIONS.require(context).finish(confirmed=True)
         return True
 
 
 @AgentServer.custom_action("DailyShopSkipPendingTarget")
 class DailyShopSkipPendingTarget(CustomAction):
     def run(self, context, argv):
-        global _PENDING_TARGET
-        if _PENDING_TARGET:
-            param = _custom_parameters(argv.custom_action_param)
-            if param.get("reason") == "returned_to_list":
-                shop_name = "交易所" if _PENDING_TARGET["key"][0] == "exchange" else "协会商店"
-                print(
-                    f"[商城购买] {_PENDING_TARGET['target']}付款页面已关闭，"
-                    f"已回到{shop_name}列表，继续检查剩余商品。",
-                    flush=True,
-                )
-            # Closing an unverified detail must not reopen the same card or
-            # count as a successful purchase; the total swipe budget never resets.
-            _HANDLED_ITEM_KEYS.add(_PENDING_TARGET["key"])
-            _PENDING_TARGET = None
+        session = _SESSIONS.require(context)
+        item = session.pending
+        if item and (param_dict(argv.custom_action_param) or {}).get("reason") == "returned_to_list":
+            print(f"[商城购买] {item.target}付款页面已关闭，已回到{SHOP_NAMES[item.shop_id]}列表，继续检查剩余商品。", flush=True)
+        session.finish(confirmed=False)
         return True
 
 

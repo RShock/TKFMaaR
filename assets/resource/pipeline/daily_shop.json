@@ -9,6 +9,7 @@
                 "custom_action": "TkfmRunWithRecovery",
                 "custom_action_param": {
                     "entry": "DailyShopStartAttempt",
+                    "initialize": "DailyShopResetExchangeSession",
                     "label": "商城购买"
                 }
             }
@@ -18,9 +19,9 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]CommonCloseMainGift",
-            "DailyShopResetExchangeSession",
             "DailyShopOpenFromMain",
             "DailyShopResumeFromMain",
+            "DailyShopAlreadyInShop",
             "[JumpBack]DailyShopReturnMain",
             "[JumpBack]CommonEnsureMain"
         ],
@@ -36,14 +37,7 @@
                 "custom_action": "DailyShopResetExchangeSession",
                 "custom_action_param": {}
             }
-        },
-        "next": [
-            "[JumpBack]CommonWaitLoading",
-            "[JumpBack]CommonCloseMainGift",
-            "DailyShopOpenFromMain",
-            "DailyShopResumeFromMain",
-            "DailyShopAlreadyInShop"
-        ]
+        }
     },
     "DailyShopOpenFromMain": {
         "recognition": {
