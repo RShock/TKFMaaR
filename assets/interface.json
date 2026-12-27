@@ -153,10 +153,11 @@
             "name": "全境征才",
             "entry": "DailyRecruitmentStart",
             "option": [
-                "全境征才循环次数"
+                "全境征才循环次数",
+                "领袖逻辑"
             ],
             "doc": [
-                "遇到领袖会保留该栏。优先选保底 2 星组合招募 9 小时。没有保底时，若同时出现亚人和削弱，只选这两项招募 9 小时尝试 SR（不保底）。其余情况先刷新，最后按 1 小时招募。"
+                "遇到领袖默认跳过并保留该栏，也可改为只选领袖招募 9 小时。没有领袖时优先选保底 2 星组合招募 9 小时。没有保底时，若同时出现亚人和削弱，只选这两项招募 9 小时尝试 SR（不保底）。其余情况先刷新，最后按 1 小时招募。"
             ]
         },
         {
@@ -1050,6 +1051,33 @@
             },
             "label": "全境征才总次数",
             "description": "填写正整数。每开始一次招募或跳过一个领袖栏位，都算 1 次。填 4 次以内时只用空闲栏位。超过 4 次会用加速道具腾出栏位。"
+        },
+        "领袖逻辑": {
+            "type": "select",
+            "default_case": "跳过领袖",
+            "description": "跳过领袖会保留该栏并计 1 次。单选领袖只勾选领袖，不刷新，按 9 小时正常招募。",
+            "cases": [
+                {
+                    "name": "跳过领袖",
+                    "pipeline_override": {
+                        "DailyRecruitmentLeaderConfig": {
+                            "attach": {
+                                "leader_only": false
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "单选领袖",
+                    "pipeline_override": {
+                        "DailyRecruitmentLeaderConfig": {
+                            "attach": {
+                                "leader_only": true
+                            }
+                        }
+                    }
+                }
+            ]
         },
         "调教目标": {
             "type": "select",

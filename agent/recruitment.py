@@ -1,6 +1,7 @@
 import itertools
 import re
 import time
+from dataclasses import dataclass, field
 
 from bootstrap import configure_runtime
 
@@ -11,7 +12,8 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
-from common import safe_json_loads
+from common import ControllerSessions, StableRead, param_dict
+from maa_ops import check_frame
 
 
 TAG_ROI = (95, 440, 530, 165)
@@ -25,7 +27,7 @@ TAG_SLOT_ROIS = [
 ]
 MAX_SELECTABLE_TAGS = 3
 SR_CHANCE_TAGS = frozenset({"亚人", "削弱"})
-NINE_HOUR_ACTIONS = frozenset({"recruit_guaranteed", "recruit_sr_chance"})
+NINE_HOUR_ACTIONS = frozenset({"recruit_guaranteed", "recruit_sr_chance", "recruit_leader"})
 RECRUIT_ACTIONS = NINE_HOUR_ACTIONS | {"recruit_fallback"}
 READ_CONFIRM_INTERVAL = 0.8
 OVERVIEW_CONFIRM_INTERVAL = 0.5
@@ -43,9 +45,6 @@ DECISION_MODES = frozenset(
         "select_tag", "tag_selected", "selection_complete", "prepare", "submit",
     }
 )
-_SESSION_TASK_ID = None
-_SLOT_SESSIONS = {}
-_OVERVIEW_OBSERVATIONS = {}
 RECRUITMENT_PENDING_ANCHOR = "TkfmRecruitmentPending"
 RECRUITMENT_BUDGET_MODES = frozenset({"can_open", "started", "leader_skipped", "can_accelerate", "finished"})
 
@@ -126,6 +125,7 @@ _CYCLE_HIT_COUNT_NODES = (
         for slot in RECRUITMENT_SLOTS
         for suffix in ("RecruitButton", "Confirm")
     ),
+    "DailyRecruitmentCollectResumeCycle",
     "DailyRecruitmentImmediateRecruitButton",
     "DailyRecruitmentImmediateCollectResults",
     "DailyRecruitmentImmediateCollectSkip",
@@ -138,14 +138,45 @@ _CYCLE_HIT_COUNT_NODES = (
 )
 
 
-def _recognition_params(raw) -> dict | None:
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str):
-        parsed = safe_json_loads(raw, None)
-        if isinstance(parsed, dict):
-            return parsed
-    return None
+@dataclass
+class RecruitmentReads:
+    """Ephemeral visual evidence only. Quotas and unconfirmed submits stay in anchors."""
+
+    task_id: int
+    slots: dict[int, dict] = field(default_factory=dict)
+    observations: dict[str, StableRead] = field(default_factory=dict)
+
+    def slot(self, number):
+        return self.slots.setdefault(number, {
+            "approved": None, "resume_approved": None, "resume_candidate": None,
+            "pending_refresh": None, "candidate": None, "candidate_since": 0.0,
+        })
+
+    def forget(self, mode):
+        self.observations.pop(mode, None)
+
+    def confirm(self, mode, states, *, eligible=True):
+        if not eligible:
+            self.forget(mode)
+            return False
+        observation = self.observations.setdefault(mode, StableRead())
+        return observation.observe(tuple(states), time.monotonic(), seconds=OVERVIEW_CONFIRM_INTERVAL)
+
+    def invalidate_approvals(self):
+        for session in self.slots.values():
+            session["resume_approved"] = session["approved"] or session["resume_approved"]
+            session.update(approved=None, resume_candidate=None, candidate=None)
+
+
+_READS = ControllerSessions[RecruitmentReads]()
+
+
+def _task_reads(context, argv):
+    task_id = argv.task_detail.task_id
+    current = _READS.get(context)
+    if current is None or current.task_id != task_id:
+        return _READS.start(context, RecruitmentReads(task_id))
+    return current
 
 
 def _valid_slot(slot) -> bool:
@@ -203,7 +234,7 @@ def _budget_slot_settled(context, slot, state):
     return state in EMPTY_STATES or (state == "recruiting" and not _planned_acceleration(context, slot))
 
 
-def _pending_empty_after_login(context, image):
+def _pending_empty_after_login(context, image, reads):
     from recovery import recovered_recruitment_pending
 
     slot = _pending_slot(context)
@@ -215,7 +246,7 @@ def _pending_empty_after_login(context, image):
         return False, detail
     key = f"login_pending_empty_{slot}"
     if not _overview_is_clear(context, image):
-        _OVERVIEW_OBSERVATIONS.pop(key, None)
+        reads.forget(key)
         return False, detail
     state = _overview_slot_state(context, image, slot)
     detail["state"] = state
@@ -223,24 +254,57 @@ def _pending_empty_after_login(context, image):
     # An empty slot must be seen twice after a completed login, not during a
     # delayed server response on the original setup page.
     if state != "empty":
-        _OVERVIEW_OBSERVATIONS.pop(key, None)
+        reads.forget(key)
         return False, detail
-    confirmed = _overview_confirmed(key, [pending, state])
+    confirmed = reads.confirm(key, [pending, state])
     detail["confirmed_empty"] = confirmed
     return confirmed, detail
+
+
+def _resource_stop(context):
+    return context.get_anchor("TkfmRecruitmentResourceStop") in {
+        "DailyRecruitmentZeroOrders", "DailyRecruitmentResourcesRejected",
+    }
+
+
+@AgentServer.custom_action("DailyRecruitmentResourceEnd")
+class DailyRecruitmentResourceEnd(CustomAction):
+    def run(self, context, argv):
+        try:
+            if not _resource_stop(context):
+                return False
+            if not context.set_anchor(RECRUITMENT_PENDING_ANCHOR, "DailyRecruitmentBudgetConfig"):
+                return False
+            from recovery import clear_recovered_recruitment_pending
+            clear_recovered_recruitment_pending(context)
+            maximum, processed = _recruitment_budget(context)
+            print(f"[全境征才] 资源不足，已处理 {processed}/{maximum}，保留正在招募的栏位，正常收尾。", flush=True)
+            return True
+        except Exception as error:
+            print(f"[全境征才] 资源不足收尾失败：{error}", flush=True)
+            return False
 
 
 @AgentServer.custom_recognition("DailyRecruitmentPendingRecovery")
 class DailyRecruitmentPendingRecovery(CustomRecognition):
     def analyze(self, context, argv):
         try:
-            _ensure_task_session(argv.task_detail.task_id)
-            param = _recognition_params(argv.custom_recognition_param)
+            reads = _task_reads(context, argv)
+            param = param_dict(argv.custom_recognition_param)
             mode = param.get("mode") if param else None
             if mode == "clear":
                 hit, detail = _pending_slot(context) is None, {"reason": "no_pending_submission"}
+            elif mode == "resource_overview":
+                # The setup screen also has the overview title. Require an actual empty slot.
+                hit = _resource_stop(context) and _overview_is_clear(context, argv.image) and any(
+                    _overview_slot_state(context, argv.image, slot) in EMPTY_STATES for slot in RECRUITMENT_SLOTS
+                )
+                detail = {"mode": mode, "overview": hit}
+            elif mode == "resource_stop":
+                hit = _resource_stop(context)
+                detail = {"mode": mode, "stopped": hit}
             elif mode == "empty_after_login":
-                hit, detail = _pending_empty_after_login(context, argv.image)
+                hit, detail = _pending_empty_after_login(context, argv.image, reads)
             else:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_pending_mode"})
             return CustomRecognition.AnalyzeResult(box=OVERVIEW_BOX if hit else None, detail=detail)
@@ -257,7 +321,8 @@ class DailyRecruitmentResumePendingEmpty(CustomAction):
             image = context.tasker.controller.cached_image
             if image is None:
                 return False
-            allowed, detail = _pending_empty_after_login(context, image)
+            reads = _task_reads(context, argv)
+            allowed, detail = _pending_empty_after_login(context, image, reads)
             if not allowed:
                 return False
             slot = detail["slot"]
@@ -271,8 +336,8 @@ class DailyRecruitmentResumePendingEmpty(CustomAction):
             if not context.set_anchor(RECRUITMENT_PENDING_ANCHOR, "DailyRecruitmentBudgetConfig"):
                 return False
             clear_recovered_recruitment_pending(context)
-            _SLOT_SESSIONS.pop(slot, None)
-            _OVERVIEW_OBSERVATIONS.pop(f"login_pending_empty_{slot}", None)
+            reads.slots.pop(slot, None)
+            reads.forget(f"login_pending_empty_{slot}")
             maximum, processed = _recruitment_budget(context)
             print(f"[全境征才] 登录恢复后连续确认第{slot}栏仍为空，上一笔提交未开始；"
                   f"保留已确认{processed}/{maximum}次，重新打开本栏读取词条；不补发刷新或加速额度。", flush=True)
@@ -282,65 +347,72 @@ class DailyRecruitmentResumePendingEmpty(CustomAction):
             return False
 
 
+def _can_open_slot(context, image, slot, remaining):
+    if remaining <= 0 or _pending_slot(context) is not None:
+        return None
+    if _slot_outcome(context, slot) in {
+        f"DailyRecruitmentSlot{slot}CountRecruit", f"DailyRecruitmentSlot{slot}CountLeader"
+    }:
+        return None
+    result = context.run_recognition(f"__DailyRecruitmentSlot{slot}Empty", image)
+    return result.box if result and result.hit else None
+
+
+def _submission_confirmed(context, mode, slot, state):
+    pending = context.get_anchor(RECRUITMENT_PENDING_ANCHOR)
+    prefix = f"DailyRecruitmentSlot{slot}"
+    if mode == "started":
+        return pending in {prefix + "StartRecruit", prefix + "StartRecruitFallback"} and state in {"recruiting", "ready"}
+    return mode == "leader_skipped" and pending == prefix + "SkipLeader" and state in EMPTY_STATES
+
+
+def _overview_states(context, image):
+    return [_overview_slot_state(context, image, number) for number in RECRUITMENT_SLOTS]
+
+
+def _budget_box(context, image, reads, detail):
+    mode, slot = detail["mode"], detail["slot"]
+    maximum, processed = detail["maximum"], detail["processed"]
+    if mode == "can_open":
+        return _can_open_slot(context, image, slot, maximum - processed)
+    if mode == "can_accelerate":
+        return OVERVIEW_BOX if processed < maximum and _planned_acceleration(context, slot) else None
+    if not _overview_is_clear(context, image):
+        if mode == "finished":
+            reads.forget("budget_finished")
+        return None
+    if mode != "finished":
+        state = detail["state"] = _overview_slot_state(context, image, slot)
+        return OVERVIEW_BOX if _submission_confirmed(context, mode, slot, state) else None
+
+    states = detail["slots"] = _overview_states(context, image)
+    finished = (
+        (processed >= maximum or (maximum <= 4 and "empty" not in states))
+        and _pending_slot(context) is None and "ready" not in states
+        and all(state in KNOWN_OVERVIEW_STATES for state in states)
+    )
+    return OVERVIEW_BOX if reads.confirm("budget_finished", states, eligible=finished) else None
+
+
 @AgentServer.custom_recognition("DailyRecruitmentBudgetState")
 class DailyRecruitmentBudgetState(CustomRecognition):
     def analyze(self, context, argv):
+        reads = None
         try:
-            param = _recognition_params(argv.custom_recognition_param)
+            reads = _task_reads(context, argv)
+            param = param_dict(argv.custom_recognition_param)
             if not param or param.get("mode") not in RECRUITMENT_BUDGET_MODES:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_budget_mode"})
             mode, slot = param["mode"], param.get("slot")
-            _ensure_task_session(argv.task_detail.task_id)
             if mode != "finished" and not _valid_slot(slot):
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_slot"})
             maximum, processed = _recruitment_budget(context)
             detail = {"mode": mode, "slot": slot, "processed": processed, "maximum": maximum}
-            box = None
-            if mode == "can_open":
-                allowed = (
-                    processed < maximum and _pending_slot(context) is None
-                    and _slot_outcome(context, slot) not in {
-                        f"DailyRecruitmentSlot{slot}CountRecruit", f"DailyRecruitmentSlot{slot}CountLeader"
-                    }
-                )
-                if allowed:
-                    result = context.run_recognition(f"__DailyRecruitmentSlot{slot}Empty", argv.image)
-                    if result and result.hit:
-                        box = result.box
-            elif mode == "can_accelerate":
-                if processed < maximum and _planned_acceleration(context, slot):
-                    box = OVERVIEW_BOX
-            elif _overview_is_clear(context, argv.image):
-                if mode == "finished":
-                    states = [_overview_slot_state(context, argv.image, number) for number in RECRUITMENT_SLOTS]
-                    finished = (
-                        (processed >= maximum or (maximum <= 4 and "empty" not in states))
-                        and _pending_slot(context) is None
-                        and "ready" not in states
-                        and all(state in KNOWN_OVERVIEW_STATES for state in states)
-                    )
-                    detail["slots"] = states
-                    if finished and _overview_confirmed("budget_finished", states):
-                        box = OVERVIEW_BOX
-                    elif not finished:
-                        _OVERVIEW_OBSERVATIONS.pop("budget_finished", None)
-                else:
-                    pending = context.get_anchor(RECRUITMENT_PENDING_ANCHOR)
-                    expected = (
-                        {f"DailyRecruitmentSlot{slot}StartRecruit", f"DailyRecruitmentSlot{slot}StartRecruitFallback"}
-                        if mode == "started" else {f"DailyRecruitmentSlot{slot}SkipLeader"}
-                    )
-                    state = _overview_slot_state(context, argv.image, slot)
-                    detail["state"] = state
-                    if pending in expected and (
-                        state in {"recruiting", "ready"} if mode == "started" else state in EMPTY_STATES
-                    ):
-                        box = OVERVIEW_BOX
-            elif mode == "finished":
-                _OVERVIEW_OBSERVATIONS.pop("budget_finished", None)
+            box = _budget_box(context, argv.image, reads, detail)
             return CustomRecognition.AnalyzeResult(box=box, detail=detail)
         except Exception as error:
-            _OVERVIEW_OBSERVATIONS.pop("budget_finished", None)
+            if reads is not None:
+                reads.forget("budget_finished")
             return CustomRecognition.AnalyzeResult(
                 box=None, detail={"reason": "budget_state_failed", "error": str(error)}
             )
@@ -350,7 +422,7 @@ class DailyRecruitmentBudgetState(CustomRecognition):
 class DailyRecruitmentRecordAttempt(CustomAction):
     def run(self, context, argv):
         try:
-            param = _recognition_params(argv.custom_action_param)
+            param = param_dict(argv.custom_action_param)
             if not param or not _valid_slot(param.get("slot")) or param.get("outcome") not in {"Recruit", "Leader"}:
                 return False
             slot, outcome = param["slot"], param["outcome"]
@@ -375,7 +447,7 @@ class DailyRecruitmentRecordAttempt(CustomAction):
                 if not context.set_anchor(f"TkfmRecruitmentSlot{slot}Outcome", node):
                     return False
                 suffix = "；总次数已达标，保留剩余招募自然倒计时" if processed == maximum else ""
-                session = _SLOT_SESSIONS.get(slot, {})
+                session = _task_reads(context, argv).slots.get(slot, {})
                 submitted = session.get("submitted")
                 expected_actions = RECRUIT_ACTIONS if outcome == "Recruit" else {"skip_leader"}
                 if submitted and submitted["action"] in expected_actions:
@@ -439,9 +511,26 @@ class DailyRecruitmentPlanVacancies(CustomAction):
             states = {slot: _overview_slot_state(context, image, slot) for slot in RECRUITMENT_SLOTS}
             if any(state not in KNOWN_OVERVIEW_STATES for state in states.values()):
                 return False
-            # Existing ready results already provide vacancies without spending acceleration tickets.
-            needed = max(0, maximum - processed - sum(state == "ready" for state in states.values()))
-            targets = [slot for slot, state in states.items() if state == "recruiting"][:needed] if maximum > 4 else []
+            # After a disconnect a confirmed acceleration may still be counting down.
+            # Collect usable results first rather than blocking every slot or replaying a ticket.
+            ready = sum(state == "ready" for state in states.values())
+            needed = max(0, maximum - processed - ready) if maximum > 4 else 0
+            resumed = context.get_hit_count("DailyRecruitmentCollectResumeCycle") > 0
+            targets = []
+            deferred = []
+            for slot, state in states.items():
+                if state != "recruiting" or len(targets) >= needed:
+                    continue
+                prefix = f"DailyRecruitmentImmediateSlot{slot}"
+                if ready and (
+                    resumed or context.get_hit_count(prefix + "Confirm") > 0
+                    or context.get_hit_count(prefix + "RecruitButton") >= 3
+                ):
+                    deferred.append(slot)
+                else:
+                    targets.append(slot)
+            if deferred:
+                print(f"[全境征才] 恢复批次仍在倒计时：{deferred}，本批不重复用券，先收取待录取栏位。", flush=True)
             for slot, state in states.items():
                 # A naturally finished slot is collected together with planned accelerated slots.
                 reusable = slot in targets or state == "ready"
@@ -462,6 +551,7 @@ def _clean_text(text):
     text = text.replace("防御者", "守护者")
     text = text.replace("輔助者", "辅助者")
     text = text.replace("亞人", "亚人")
+    text = text.replace("領袖", "领袖")
     return text
 
 
@@ -616,7 +706,12 @@ def _decision(context, image, slot):
         decision["reason"] = "unreadable_refresh_count"
         return decision
 
-    choice, ranked = _choose_combo(tags)
+    leader_only = False
+    if "领袖" in visible:
+        config = (context.get_node_data("DailyRecruitmentLeaderConfig") or {}).get("attach")
+        leader_only = isinstance(config, dict) and config.get("leader_only") is True
+    # Keep all five slots for selection checks, but never rank another tag alongside the leader.
+    choice, ranked = _choose_combo([entry for entry in tags if entry["tag"] == "领袖"] if leader_only else tags)
     if not choice:
         decision["reason"] = "no_known_combination"
         return decision
@@ -624,7 +719,9 @@ def _decision(context, image, slot):
     refresh_limit = (context.get_node_data(refresh_node) or {}).get("max_hit", 3)
     refresh_used = context.get_hit_count(refresh_node)
 
-    if "领袖" in visible:
+    if leader_only:
+        action, reason = "recruit_leader", "leader_only_selected"
+    elif "领袖" in visible:
         action, reason = "skip_leader", "leader_tag_present"
     elif choice["guaranteed_2_star"]:
         action, reason = "recruit_guaranteed", "guaranteed_sr_combination"
@@ -653,34 +750,6 @@ def _decision(context, image, slot):
         refresh_limit=refresh_limit,
     )
     return decision
-
-
-def _ensure_task_session(task_id):
-    global _SESSION_TASK_ID
-    if _SESSION_TASK_ID != task_id:
-        _SLOT_SESSIONS.clear()
-        _OVERVIEW_OBSERVATIONS.clear()
-        _SESSION_TASK_ID = task_id
-
-
-def _slot_session(task_id, slot):
-    _ensure_task_session(task_id)
-    return _SLOT_SESSIONS.setdefault(
-        slot, {
-            "approved": None, "resume_approved": None, "resume_candidate": None,
-            "pending_refresh": None, "candidate": None, "candidate_since": 0.0,
-        }
-    )
-
-
-def _overview_confirmed(mode: str, states: list[str]) -> bool:
-    fingerprint = tuple(states)
-    now = time.monotonic()
-    candidate = _OVERVIEW_OBSERVATIONS.get(mode)
-    if candidate is None or candidate[0] != fingerprint:
-        _OVERVIEW_OBSERVATIONS[mode] = (fingerprint, now)
-        return False
-    return now - candidate[1] >= OVERVIEW_CONFIRM_INTERVAL
 
 
 def _fingerprint(decision):
@@ -744,22 +813,36 @@ class DailyRecruitNoBlockingPrompt(CustomRecognition):
 @AgentServer.custom_action("DailyRecruitmentResetCycle")
 class DailyRecruitmentResetCycle(CustomAction):
     def run(self, context, argv):
-        global _SESSION_TASK_ID
-
         try:
             task_id = argv.task_detail.task_id
+            maximum, processed = _recruitment_budget(context)
+            if _pending_slot(context) is not None:
+                return False
+            # A batch of pre-existing recruits can free slots without advancing the ledger.
+            # Bound consecutive empty passes, not the lifetime of a productive task.
+            checkpoint = f"TkfmRecruitmentCycleAt{processed}"
+            previous = context.get_anchor(checkpoint)
+            if previous == "DailyRecruitmentCycleCompleted":
+                print(f"[全境征才] 连续两批未增加进度（{processed}/{maximum}），停止空转。", flush=True)
+                return False
+            marker = "DailyRecruitmentCycleCompleted" if previous else "DailyRecruitmentCycleGate"
+            if not context.set_anchor(checkpoint, marker):
+                return False
             clear_hit_count = getattr(context, "clear_hit_count", None)
             if not callable(clear_hit_count):
                 print("[全境征才] 无法重置本轮：缺少 clear_hit_count", flush=True)
                 return False
-            for node_name in _CYCLE_HIT_COUNT_NODES:
+            navigation = ()
+            if processed and not previous:
+                navigation = (
+                    "DailyRecruitmentOpenFromMain", "DailyRecruitmentResumeFromMain", "DailyRecruitmentEnsureMain",
+                )
+            for node_name in (*_CYCLE_HIT_COUNT_NODES, *navigation):
                 if not clear_hit_count(node_name):
                     print(f"[全境征才] 无法重置本轮节点：{node_name}", flush=True)
                     return False
             # Publish the new cycle only after every navigation/interaction allowance is reset.
-            _SLOT_SESSIONS.clear()
-            _OVERVIEW_OBSERVATIONS.clear()
-            _SESSION_TASK_ID = task_id
+            _READS.start(context, RecruitmentReads(task_id))
             return True
         except Exception as error:
             print(f"[全境征才] 本轮初始化失败：{error}", flush=True)
@@ -782,21 +865,19 @@ def _overview_slot_state(context, image, slot):
 
 
 def _overview_is_clear(context, image):
-    title = context.run_recognition("__DailyRecruitmentOverviewTitle", image)
-    if not title or not title.hit:
-        return False
-    clear = context.run_recognition("__DailyRecruitmentNoBlockingPrompt", image)
-    return bool(clear and clear.hit)
+    return check_frame(
+        context, image, required=("__DailyRecruitmentOverviewTitle", "__DailyRecruitmentNoBlockingPrompt")
+    ).passed
 
 
 @AgentServer.custom_recognition("DailyRecruitOverviewComplete")
 class DailyRecruitOverviewComplete(CustomRecognition):
     def analyze(self, context, argv):
         try:
-            _ensure_task_session(argv.task_detail.task_id)
+            _task_reads(context, argv)
             if not _overview_is_clear(context, argv.image):
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "not_clear_overview"})
-            states = [_overview_slot_state(context, argv.image, slot) for slot in RECRUITMENT_SLOTS]
+            states = _overview_states(context, argv.image)
             maximum, processed = _recruitment_budget(context)
             exhausted = processed >= maximum
             complete = _pending_slot(context) is None and all(
@@ -813,29 +894,61 @@ class DailyRecruitOverviewComplete(CustomRecognition):
             )
 
 
+def _batch_status(context, mode, states, reads):
+    detail = {"mode": mode, "slots": states}
+    if mode == "batch_ready":
+        hit = "ready" in states and all(
+            _budget_slot_settled(context, slot, state) for slot, state in zip(RECRUITMENT_SLOTS, states)
+        )
+    elif mode == "all_skipped":
+        hit = all(state == "skipped_leader" for state in states)
+    elif mode == "collected":
+        collected = context.get_hit_count("DailyRecruitmentImmediateCollectResults") > 0
+        closed = context.get_hit_count("DailyRecruitmentImmediateCollectClose") > 0
+        early = context.get_hit_count("DailyRecruitmentAccelerationClose") > 0
+        # An early result can leave nothing to collect with the one-key button.
+        handled = (collected and closed) or (early and "empty" in states)
+        hit = handled and all(
+            state in EMPTY_STATES or (state == "recruiting" and not _planned_acceleration(context, slot))
+            for slot, state in zip(RECRUITMENT_SLOTS, states)
+        )
+        detail.update(collection_started=collected, summary_closed=closed)
+    elif mode == "entry_collected":
+        closed = context.get_hit_count("DailyRecruitmentCollectClose") > 0
+        hit = closed and all(state in KNOWN_OVERVIEW_STATES for state in states)
+        detail["summary_closed"] = closed
+    else:
+        raise ValueError("未知征才批次判断")
+    if mode in {"collected", "all_skipped"}:
+        confirmed = reads.confirm(mode, states, eligible=hit)
+        if hit:
+            detail["reason"] = "confirmed" if confirmed else "awaiting_second_overview_read"
+        hit = confirmed
+    detail["complete"] = hit
+    return hit, detail
+
+
 @AgentServer.custom_recognition("DailyRecruitBatchState")
 class DailyRecruitBatchState(CustomRecognition):
     """Observe slot states only; Pipeline owns acceleration, collection and page transitions."""
 
     def analyze(self, context, argv):
-        mode = None
+        mode = reads = None
         try:
-            _ensure_task_session(argv.task_detail.task_id)
-            param = _recognition_params(argv.custom_recognition_param)
+            reads = _task_reads(context, argv)
+            param = param_dict(argv.custom_recognition_param)
             if param is None:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_parameters"})
             mode = param.get("mode")
             if not isinstance(mode, str) or mode not in BATCH_MODES:
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_mode"})
             if not _overview_is_clear(context, argv.image):
-                _OVERVIEW_OBSERVATIONS.pop(mode, None)
+                reads.forget(mode)
                 return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "not_clear_overview", "mode": mode})
             if mode == "cycle_active":
-                active = context.get_hit_count("DailyRecruitmentCycleGate") > 0
-                return CustomRecognition.AnalyzeResult(
-                    box=OVERVIEW_BOX if active else None, detail={"mode": mode, "active": active}
-                )
-            if mode == "slot_settled":
+                hit = context.get_hit_count("DailyRecruitmentCycleGate") > 0
+                detail = {"mode": mode, "active": hit}
+            elif mode == "slot_settled":
                 slot = param.get("slot")
                 if not _valid_slot(slot):
                     return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_slot"})
@@ -843,42 +956,11 @@ class DailyRecruitBatchState(CustomRecognition):
                 hit = _budget_slot_settled(context, slot, state)
                 detail = {"mode": mode, "slot": slot, "state": state, "settled": hit}
             else:
-                states = [_overview_slot_state(context, argv.image, slot) for slot in RECRUITMENT_SLOTS]
-                if mode == "batch_ready":
-                    hit = "ready" in states and all(
-                        _budget_slot_settled(context, slot, state)
-                        for slot, state in zip(RECRUITMENT_SLOTS, states)
-                    )
-                elif mode == "all_skipped":
-                    hit = all(state == "skipped_leader" for state in states)
-                elif mode == "collected":
-                    collected = context.get_hit_count("DailyRecruitmentImmediateCollectResults") > 0
-                    closed = context.get_hit_count("DailyRecruitmentImmediateCollectClose") > 0
-                    early_result_closed = context.get_hit_count("DailyRecruitmentAccelerationClose") > 0
-                    # Closing an early result can leave no ready slot for the one-key collect button.
-                    result_handled = (collected and closed) or (early_result_closed and "empty" in states)
-                    hit = result_handled and all(
-                        state in EMPTY_STATES or (state == "recruiting" and not _planned_acceleration(context, slot))
-                        for slot, state in zip(RECRUITMENT_SLOTS, states)
-                    )
-                else:  # entry_collected: another recruiting slot may finish while the summary is open.
-                    closed = context.get_hit_count("DailyRecruitmentCollectClose") > 0
-                    hit = closed and all(state in KNOWN_OVERVIEW_STATES for state in states)
-                detail = {"mode": mode, "slots": states, "complete": hit}
-                if mode == "collected":
-                    detail.update(collection_started=collected, summary_closed=closed)
-                elif mode == "entry_collected":
-                    detail["summary_closed"] = closed
-                if mode in {"collected", "all_skipped"}:
-                    if hit:
-                        hit = _overview_confirmed(mode, states)
-                        detail.update(complete=hit, reason="confirmed" if hit else "awaiting_second_overview_read")
-                    else:
-                        _OVERVIEW_OBSERVATIONS.pop(mode, None)
+                hit, detail = _batch_status(context, mode, _overview_states(context, argv.image), reads)
             return CustomRecognition.AnalyzeResult(box=OVERVIEW_BOX if hit else None, detail=detail)
         except Exception as error:
-            if isinstance(mode, str):
-                _OVERVIEW_OBSERVATIONS.pop(mode, None)
+            if reads is not None and isinstance(mode, str):
+                reads.forget(mode)
             return CustomRecognition.AnalyzeResult(
                 box=None, detail={"reason": "batch_state_check_failed", "error": str(error)}
             )
@@ -890,6 +972,7 @@ _DECISION_REASONS = {
     "incomplete_or_conflicting_tags": "五个词条未读齐或有歧义，暂停动作",
     "unreadable_refresh_count": "刷新余量未读清，暂停动作",
     "no_known_combination": "当前角色池无法解释词条组合，暂停动作",
+    "leader_only_selected": "按单选领袖设置，只选领袖进行9小时征才",
     "leader_tag_present": "出现领袖词条，保留该栏位并跳过",
     "guaranteed_sr_combination": "当前角色池中该组合最低为2星（SR），采用9小时保底招募",
     "sr_chance_combination": "仅选亚人和削弱，采用9小时招募尝试SR，不保证SR",
@@ -957,6 +1040,8 @@ def _recruitment_plan_summary(decision):
     action = decision["action"]
     if action == "skip_leader":
         return prefix + "发现【领袖】，保留这些词条，跳过本栏，不开始征才。"
+    if action == "recruit_leader":
+        return prefix + "按设置只选【领袖】，不刷新，准备进行9小时征才。"
     if action == "refresh":
         return prefix + f"没有SR保底组合，暂不选词条，准备刷新；今日还可刷新{decision['refresh_count']}次。"
     if action in NINE_HOUR_ACTIONS:
@@ -1020,6 +1105,7 @@ def _decision_result(box, decision, mode):
     requested = decision.get("requested_tag")
     action = {
         "wait": "等待识别", "skip_leader": "保留领袖词条并跳过本栏", "refresh": "刷新词条",
+        "recruit_leader": "单选领袖9小时征才",
         "recruit_guaranteed": "9小时SR以上保底征才", "recruit_sr_chance": "9小时尝试SR（不保底）",
         "recruit_fallback": "默认1小时征才（不选词条）",
     }.get(decision["action"], decision["action"])
@@ -1038,22 +1124,72 @@ def _decision_result(box, decision, mode):
     return CustomRecognition.AnalyzeResult(box=box, detail=decision)
 
 
+SUBMIT_BOX = (390, 1000, 220, 90)
+
+
+def _tag_selection_box(decision, selected, mode, index):
+    expected = decision["choice"]["tags"]
+    decision["selected_tags"] = selected
+    if set(selected) - set(expected):
+        decision["reason"] = "unexpected_selected_tags"
+        return None
+    if mode in {"submit", "selection_complete"}:
+        if set(selected) == set(expected):
+            return SUBMIT_BOX
+        decision["reason"] = "awaiting_selected_tags"
+        return None
+    if index >= len(expected):
+        return None
+    tag = decision["requested_tag"] = expected[index]
+    if (mode == "tag_selected") == (tag in selected):
+        return _tag_box(decision, index)
+    decision["reason"] = "tag_already_selected" if tag in selected else "tag_not_selected"
+    return None
+
+
+def _decision_box(context, image, session, decision, mode, index):
+    if mode == "ready":
+        return TAG_ROI if _wait_for_complete_read(session, decision) else None
+    allowed, reason = _selection_approval(session, decision)
+    if not allowed:
+        decision.update(action="wait", reason=reason)
+        return None
+    action = decision["action"]
+    if mode == action or (mode == "recruit_nine_hours" and action in NINE_HOUR_ACTIONS):
+        if mode == "refresh":
+            session["pending_refresh"] = {
+                "visible_tags": list(decision["visible_tags"]), "refresh_count": decision["refresh_count"],
+            }
+            session.update(approved=None, resume_approved=None, resume_candidate=None, candidate=None)
+        return TAG_ROI
+    if mode == "prepare" and action in RECRUIT_ACTIONS:
+        return TAG_ROI
+    if mode == "submit" and action == "recruit_fallback":
+        # One hour is the default; do not change tags or require a time template.
+        decision["selected_tags"] = []
+        return SUBMIT_BOX
+    if action in NINE_HOUR_ACTIONS and mode in {"select_tag", "tag_selected", "selection_complete", "submit"}:
+        return _tag_selection_box(decision, _selected_tags(context, image, decision), mode, index)
+    return None
+
+
 @AgentServer.custom_recognition("DailyRecruitDecision")
 class DailyRecruitDecision(CustomRecognition):
     def analyze(self, context, argv):
+        reads = None
         try:
-            return self._analyze(context, argv)
+            reads = _task_reads(context, argv)
+            return self._analyze(context, argv, reads)
         except Exception as error:
-            for session in _SLOT_SESSIONS.values():
-                session["resume_approved"] = session["approved"] or session["resume_approved"]
-                session.update(approved=None, resume_candidate=None, candidate=None)
+            if reads is not None:
+                reads.invalidate_approvals()
             return CustomRecognition.AnalyzeResult(
                 box=None, detail={"reason": "recognition_error", "error": str(error),
                                   "decision_log": "征才识别异常，暂停当前步骤：" + str(error)}
             )
 
-    def _analyze(self, context, argv):
-        param = _recognition_params(argv.custom_recognition_param)
+    def _analyze(self, context, argv, reads):
+        param = param_dict(argv.custom_recognition_param)
         if param is None:
             return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_parameters"})
         mode = param.get("mode", "ready")
@@ -1062,7 +1198,7 @@ class DailyRecruitDecision(CustomRecognition):
         slot = param.get("slot")
         if not _valid_slot(slot):
             return CustomRecognition.AnalyzeResult(box=None, detail={"reason": "invalid_slot"})
-        session = _slot_session(argv.task_detail.task_id, slot)
+        session = reads.slot(slot)
         index = param.get("index", 0)
         if mode in {"select_tag", "tag_selected"} and (type(index) is not int or not 0 <= index < MAX_SELECTABLE_TAGS):
             session.update(approved=None, resume_approved=None, resume_candidate=None, candidate=None)
@@ -1070,51 +1206,7 @@ class DailyRecruitDecision(CustomRecognition):
         decision = _decision(context, argv.image, slot)
         if session["pending_refresh"] is not None:
             decision["refresh_before"] = session["pending_refresh"]
-        box = None
-        if mode == "ready":
-            if _wait_for_complete_read(session, decision):
-                box = (95, 440, 530, 165)
-        else:
-            allowed, reason = _selection_approval(session, decision)
-            if not allowed:
-                decision.update(action="wait", reason=reason)
-            elif mode == decision["action"] or (mode == "recruit_nine_hours" and decision["action"] in NINE_HOUR_ACTIONS):
-                box = (95, 440, 530, 165)
-                if mode == "refresh":
-                    session["pending_refresh"] = {
-                        "visible_tags": list(decision["visible_tags"]),
-                        "refresh_count": decision["refresh_count"],
-                    }
-                    session.update(approved=None, resume_approved=None, resume_candidate=None, candidate=None)
-            elif mode == "prepare" and decision["action"] in RECRUIT_ACTIONS:
-                box = (95, 440, 530, 165)
-            elif mode == "submit" and decision["action"] == "recruit_fallback":
-                # The game defaults to one hour; fallback must not select tags or wait for a time template.
-                decision["selected_tags"] = []
-                box = (390, 1000, 220, 90)
-            elif (
-                mode in {"select_tag", "tag_selected", "selection_complete", "submit"}
-                and decision["action"] in NINE_HOUR_ACTIONS
-            ):
-                selected = _selected_tags(context, argv.image, decision)
-                expected = decision["choice"]["tags"]
-                decision["selected_tags"] = selected
-                if set(selected) - set(expected):
-                    decision["reason"] = "unexpected_selected_tags"
-                elif mode in {"submit", "selection_complete"}:
-                    if set(selected) == set(expected):
-                        box = (390, 1000, 220, 90)
-                    else:
-                        decision["reason"] = "awaiting_selected_tags"
-                elif index < len(expected):
-                    tag = expected[index]
-                    decision["requested_tag"] = tag
-                    if mode == "tag_selected" and tag in selected:
-                        box = _tag_box(decision, index)
-                    elif mode == "select_tag" and tag not in selected:
-                        box = _tag_box(decision, index)
-                    else:
-                        decision["reason"] = "tag_already_selected" if tag in selected else "tag_not_selected"
+        box = _decision_box(context, argv.image, session, decision, mode, index)
         if mode == "submit" and box is not None:
             from recovery import clear_recovered_recruitment_pending
             clear_recovered_recruitment_pending(context)
