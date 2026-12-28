@@ -22,6 +22,13 @@ internal static class StartupHook
                 message => Record(root, "UserDataMigration", message)));
             Run(root, "DesktopWindowCompatibility", () =>
                 DesktopWindowCompatibility.Start((module, error) => Record(root, module, error)));
+            Run(root, "SharedAdb", () =>
+            {
+                if (OperatingSystem.IsWindows())
+                    SharedAdbRecovery.Register(message => Record(root, "SharedAdb", message));
+            });
+            Run(root, "AdbRefreshGuard", () => AdbRefreshGuard.Start(
+                message => Record(root, "AdbRefreshGuard", message)));
             Run(root, "NativeTraceRetention", () => NativeTraceRetention.Start(root));
             Run(root, "ScheduleBootstrap", () => ScheduleBootstrap.Start(root));
         }

@@ -18,6 +18,8 @@
 - `BattleAxisIO.cs` 仅在启动进程环境变量 `TKFM_ENABLE_BATTLE_ASSIST=1` 时注册轴文件转换与分享接口。默认不注册，未配置分享地址时不联网。
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
 - `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
+- `AdbRefreshGuard.cs` 在 Windows 独立后台线程观察本前端启动的 adb.exe（可经一层系统 cmd.exe）。启动首分钟每 400ms 采样，超时 4 秒；预检连续失败后 15 秒内缩至 1.2 秒，设备列表恢复即撤销加速。首分钟之后超时 20 秒。仅处理指定 IPv4 目标 connect/disconnect、devices [-l] 及限定的 Android ID、开机状态、机型只读查询。无法确认进程归属、路径或命令时不干预；不重启共享服务、不自动重试。
+- `SharedAdbRecovery.cs` 仅管理 Windows 回环 5037。启动即后台只读预检，不依赖界面线程，不直接重启。按实例默认关闭自动恢复，明确开启后才可自动重启服务；自动模式连续两次失败才恢复。核实唯一监听 PID、路径和 ADB 服务命令，先请求退出再限时强退；使用选定 adb.exe 重启并重连原 IPv4 目标。进程内互斥、冷却 5 分钟，不接管自定义服务。
 - `EmulatorInventory.cs` 读取 Windows 安装记录，调用 MuMu 和雷电的只读管理命令枚举实例。用户补录的管理程序由前端传入，单次查询有超时。
 - MuMu 的 `info` 与指定实例的 `adb` 查询都读取 `adb_host_ip` / `adb_host` 和 `adb_port`。保留回环地址，桥接仅接受标准私网 IPv4 和有效端口；不用任意主机名、公网地址或其他实例的结果。
 

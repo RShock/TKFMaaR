@@ -530,6 +530,7 @@ internal sealed class DispatchClock : IDisposable
         {
             try
             {
+                PollSharedAdb(processor);
                 if (CanEditEmulator(processor)) DispatchDevice.SaveControllerChoice(processor);
                 if (!Busy(processor)) MigrateDailyTimers(processor);
                 if (dailyRuns.TryGetValue(processor.InstanceId, out var finishDaily) && !Busy(processor))
@@ -1155,6 +1156,73 @@ internal sealed class DispatchClock : IDisposable
         return DispatchTimePrefix + (enabled ? "未预约，执行一次每日派遣后自动计算" : "自动派遣未开启");
     }
 
+    private const string AutoAdb = "TkfmSharedAdbRecoveryV1";
+    private readonly Dictionary<string, DateTime> adbDue = new();
+    private bool adbRunning;
+
+    private void PollSharedAdb(MaaProcessor processor)
+    {
+        if (adbRunning || processor.IsClosed || !OperatingSystem.IsWindows()
+            || processor.ViewModel?.CurrentController != MaaControllerTypes.Adb
+            || !processor.InstanceConfiguration.GetValue(AutoAdb, false)
+            || (adbDue.TryGetValue(processor.InstanceId, out var due) && due > DateTime.UtcNow)) return;
+        if (string.IsNullOrWhiteSpace(DispatchDevice.SelectedDevice(processor).Serial)) return;
+        adbDue[processor.InstanceId] = DateTime.UtcNow.AddMinutes(1);
+        _ = SharedAdb(processor, "auto", null);
+    }
+
+    private async Task SharedAdb(MaaProcessor processor, string mode, TextBlock output)
+    {
+        if (adbRunning) { if (output != null) output.Text = "正在处理 ADB 请求，请稍后再试。"; return; }
+        adbRunning = true;
+        try
+        {
+            if (processor.ViewModel?.CurrentController != MaaControllerTypes.Adb)
+                throw new InvalidOperationException("请先选择 ADB 控制器。");
+            var target = DispatchDevice.SelectedDevice(processor);
+            if (AppDomain.CurrentDomain.GetData("TKFMaa.SharedAdb") is not Func<string, string, string, Func<bool>, Task<string>> run)
+                throw new InvalidOperationException("请使用包含共享 ADB 恢复组件的 Windows 完整版。");
+            if (output != null) output.Text = mode == "check" ? "正在检测设备列表…" : "正在处理共享 ADB 服务…";
+            bool Allowed() => Dispatcher.UIThread.Invoke(() => !disposed && !processor.IsClosed
+                && processor.ViewModel?.CurrentController == MaaControllerTypes.Adb
+                && (mode != "auto" || processor.InstanceConfiguration.GetValue(AutoAdb, false))
+                && DispatchDevice.SelectedDevice(processor).Serial == target.Serial
+                && DispatchDevice.SelectedDevice(processor).Adb == target.Adb
+                && !MaaProcessor.Processors.ToArray().Any(p => p.MaaTasker?.IsRunning == true));
+            string result = await run(mode, DispatchDevice.AdbExecutable(target.Adb), target.Serial, Allowed);
+            if (output != null) output.Text = result;
+            if (result.Length > 0 && !processor.IsClosed) processor.AddLog("[共享 ADB] " + result, "Orange");
+        }
+        catch (Exception ex)
+        {
+            if (output != null) output.Text = ex.Message;
+            LoggerHelper.Error("共享 ADB 操作失败", ex);
+        }
+        finally { adbRunning = false; }
+    }
+
+    private void AddSharedAdb(StackPanel panel, MaaProcessor processor)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var check = new Button { Content = "检测 ADB", Margin = new Thickness(0, 0, 6, 0) };
+        var restart = new Button { Content = "重启共享 ADB…" };
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var auto = new CheckBox { Content = "自动重启异常的共享 ADB", IsChecked = processor.InstanceConfiguration.GetValue(AutoAdb, false) };
+        var confirm = new Button { Content = "确认重启并重连" };
+        var cancel = new Button { Content = "取消" };
+        var prompt = new WrapPanel { IsVisible = false, Children = { confirm, cancel } };
+        panel.Children.Add(new WrapPanel { Children = { check, restart } });
+        panel.Children.Add(auto);
+        panel.Children.Add(new TextBlock { Text = "手动或自动重启都会中断其他软件的 ADB 连接。重启间隔至少 5 分钟。", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(prompt);
+        panel.Children.Add(result);
+        auto.IsCheckedChanged += (_, _) => processor.InstanceConfiguration.SetValue(AutoAdb, auto.IsChecked == true);
+        check.Click += async (_, _) => { prompt.IsVisible = false; await SharedAdb(processor, "check", result); };
+        restart.Click += (_, _) => { result.Text = "确认中断本机所有共享 ADB 连接并重启服务？"; prompt.IsVisible = true; };
+        cancel.Click += (_, _) => { prompt.IsVisible = false; result.Text = ""; };
+        confirm.Click += async (_, _) => { prompt.IsVisible = false; await SharedAdb(processor, "restart", result); };
+    }
+
     private sealed class EmulatorLaunchPanel
     {
         internal readonly ComboBox Choice = new()
@@ -1205,6 +1273,7 @@ internal sealed class DispatchClock : IDisposable
                     panel.Children.Add(ui.Inventory);
                     panel.Children.Add(ui.Status);
                     panel.Children.Add(ui.Result);
+                    AddSharedAdb(panel, vm.Processor);
                     parent.Children.Insert(parent.Children.IndexOf(row) + 1, panel);
                     testPanels.Add(panel, ui);
                     var launch = ui;
@@ -1805,7 +1874,7 @@ internal static class DispatchDevice
             new UniversalEnumConverter<AdbInputMethods>(), new UniversalEnumConverter<AdbScreencapMethods>())
             ? saved : null;
 
-    private static (string Adb, string Serial, string Config) SelectedDevice(MaaProcessor processor)
+    internal static (string Adb, string Serial, string Config) SelectedDevice(MaaProcessor processor)
     {
         var active = processor.Config.AdbDevice;
         if (!string.IsNullOrWhiteSpace(active.AdbSerial)) return (active.AdbPath, active.AdbSerial, active.Config);
@@ -1813,7 +1882,7 @@ internal static class DispatchDevice
         return (saved?.AdbPath ?? "", saved?.AdbSerial ?? "", saved?.Config ?? "{}");
     }
 
-    private static string AdbExecutable(string path)
+    internal static string AdbExecutable(string path)
     {
         if (File.Exists(path)) return Path.GetFullPath(path);
         if (path != "adb" && path != "adb.exe") return "";
