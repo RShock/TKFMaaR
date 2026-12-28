@@ -15,6 +15,7 @@
 - `NativeTraceRetention.cs` 管理安装目录 `debug/` 顶层的原生轮转日志。
 - `DesktopWindowCompatibility.cs` 在 MFAAvalonia 2.16.2 主窗口显示前跳过首次教程，并移除标题栏更新文字的渐变动画，避免画刷类型转换异常。
 - `UpdateNotificationSettings.cs` 在启动检查前为原生资源更新通知补充「不再提示」。按通知标题及原生按钮识别新版提示。点击后在当前配置保存关闭自动检测和自动更新，清除标题栏提示，并标记旧更新策略已迁移。
+- `BattleAxisIO.cs` 仅在启动进程环境变量 `TKFM_ENABLE_BATTLE_ASSIST=1` 时注册轴文件转换与分享接口。默认不注册，未配置分享地址时不联网。
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
 - `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
 - `EmulatorInventory.cs` 读取 Windows 安装记录，调用 MuMu 和雷电的只读管理命令枚举实例。用户补录的管理程序由前端传入，单次查询有超时。

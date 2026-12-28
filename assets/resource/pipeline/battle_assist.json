@@ -1,0 +1,12 @@
+{
+    "BattleAssistStart": {
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmBattleAssist",
+                "custom_action_param": {}
+            }
+        },
+        "post_delay": 0
+    }
+}

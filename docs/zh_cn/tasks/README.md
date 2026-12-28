@@ -14,6 +14,8 @@ flowchart TD
     Main --> Friend[好友体力]
     Main --> Rewards[任务奖励]
     Main --> GuildReward[领取协会奖励]
+    Assist[帮打 · 实验功能默认关闭] --> Axis[我要写轴 · 编辑本地轴]
+    Assist --> Community[我要抄作业 · 预览网上轴并一键应用]
     Sidebar[助手侧栏「扫描角色卡池」] --> Roster[独立扫描]
     Main --> Alchemy[炼金订单]
     Main --> Dispatch[每日派遣]
@@ -41,6 +43,7 @@ flowchart TD
 | 全境征才     | `DailyRecruitmentStart`              | 高   | [全境征才](daily_recruitment.md)                                                                          |
 | 奖励领取     | `DailyTaskRewardsStart`              | 中   | [奖励领取](daily_task_rewards.md)，含[角色强化两次](daily_character_upgrade.md)                           |
 | 领取协会奖励 | `DailyGuildRewardStart`              | 低   | [领取协会奖励](daily_guild_reward.md)                                                                     |
+| 帮打         | `BattleAssistStart`                  | 中   | [帮打（默认关闭）](battle_assist.md)                                                                      |
 | 扫描角色卡池 | `CharacterRosterStart`               | 低   | [扫描角色卡池](character_roster.md)                                                                       |
 | 自动战斗     | `AutoBattleStart`                    | 高   | [自动战斗](auto_battle.md)                                                                                |
 

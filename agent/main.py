@@ -21,6 +21,7 @@ import recovery  # noqa: F401
 import task_rewards  # noqa: F401
 import character_upgrade  # noqa: F401
 import character_roster  # noqa: F401
+import battle_assist  # noqa: F401
 import daily_affairs  # noqa: F401
 
 
