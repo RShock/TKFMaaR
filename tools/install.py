@@ -67,7 +67,7 @@ def install_resource():
     shutil.copytree(
         working_dir / "assets" / "resource",
         install_path / "resource",
-        ignore=shutil.ignore_patterns("UserStages"),
+        ignore=shutil.ignore_patterns("UserStages", "TkfmBattleAssistPage.cs", "battle_assist.json"),
         dirs_exist_ok=True,
     )
     shutil.copy2(
@@ -124,8 +124,13 @@ def install_agent():
     shutil.copytree(
         working_dir / "agent",
         install_path / "agent",
+        ignore=shutil.ignore_patterns("battle_assist.py", "__pycache__", "*.pyc"),
         dirs_exist_ok=True,
     )
+    # A reused staging directory must not reintroduce the unreleased feature.
+    for relative in ("agent/battle_assist.py", "resource/custom/TkfmBattleAssistPage.cs", "resource/pipeline/battle_assist.json"):
+        if (install_path / relative).exists():
+            raise RuntimeError(f"发布目录含未开放的帮打文件：{relative}，请使用干净的发布暂存目录")
 
 
 if __name__ == "__main__":

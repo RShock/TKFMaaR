@@ -15,7 +15,7 @@
 - `NativeTraceRetention.cs` 管理安装目录 `debug/` 顶层的原生轮转日志。
 - `DesktopWindowCompatibility.cs` 在 MFAAvalonia 2.16.2 主窗口显示前跳过首次教程，并移除标题栏更新文字的渐变动画，避免画刷类型转换异常。
 - `UpdateNotificationSettings.cs` 在启动检查前为原生资源更新通知补充「不再提示」。按通知标题及原生按钮识别新版提示。点击后在当前配置保存关闭自动检测和自动更新，清除标题栏提示，并标记旧更新策略已迁移。
-- `BattleAxisIO.cs` 仅在启动进程环境变量 `TKFM_ENABLE_BATTLE_ASSIST=1` 时注册轴文件转换与分享接口。默认不注册，未配置分享地址时不联网。
+- `BattleAxisIO.cs` 和注册入口受 `TKFM_BATTLE_ASSIST` 编译符号控制。默认不编译轴文件转换和分享服务，运行时设置不能启用。
 - `ScheduleBootstrap.cs` 在前端连接设备前加载定时、后台和角色卡池导航扩展。
 - `EmulatorConnectionDefaults.cs` 补齐跟随 ADB 模式的 MuMu 启动参数。
 - `AdbRefreshGuard.cs` 在 Windows 独立后台线程观察本前端启动的 adb.exe（可经一层系统 cmd.exe）。启动首分钟每 400ms 采样，超时 4 秒；预检连续失败后 15 秒内缩至 1.2 秒，设备列表恢复即撤销加速。首分钟之后超时 20 秒。仅处理指定 IPv4 目标 connect/disconnect、devices [-l] 及限定的 Android ID、开机状态、机型只读查询。无法确认进程归属、路径或命令时不干预；不重启共享服务、不自动重试。

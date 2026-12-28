@@ -21,8 +21,12 @@ import recovery  # noqa: F401
 import task_rewards  # noqa: F401
 import character_upgrade  # noqa: F401
 import character_roster  # noqa: F401
-import battle_assist  # noqa: F401
 import daily_affairs  # noqa: F401
+
+# Developer builds only. The distributable does not contain the battle module.
+BATTLE_ASSIST_ENABLED = False
+if BATTLE_ASSIST_ENABLED:
+    import battle_assist  # noqa: F401
 
 
 def main():

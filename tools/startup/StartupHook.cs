@@ -16,8 +16,9 @@ internal static class StartupHook
             AppDomain.CurrentDomain.SetData("TKFMaa.ReadEmulatorInstances",
                 new Func<string, int?, CancellationToken, Task<string>>(EmulatorInventory.Read));
 
-            if (Environment.GetEnvironmentVariable("TKFM_ENABLE_BATTLE_ASSIST") == "1")
-                Run(root, "BattleAxisIO", BattleAxisIO.Register);
+#if TKFM_BATTLE_ASSIST
+            Run(root, "BattleAxisIO", BattleAxisIO.Register);
+#endif
             Run(root, "UserDataMigration", () => UserDataMigration.Apply(root,
                 message => Record(root, "UserDataMigration", message)));
             Run(root, "DesktopWindowCompatibility", () =>

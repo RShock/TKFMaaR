@@ -1,7 +1,6 @@
 """Execute one player-authored turn sequence inside an already open battle."""
 
 import json
-import os
 import re
 import struct
 import time
@@ -258,9 +257,6 @@ class Battle:
 @AgentServer.custom_action("TkfmBattleAssist")
 class TkfmBattleAssist(CustomAction):
     def run(self, context, argv):
-        if os.environ.get("TKFM_ENABLE_BATTLE_ASSIST") != "1":
-            report("实验功能未启用，已停止。")
-            return False
         raw = argv.custom_action_param
         param = safe_json_loads(raw, {}) if isinstance(raw, str) else raw
         try:

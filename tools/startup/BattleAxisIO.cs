@@ -1,3 +1,4 @@
+#if TKFM_BATTLE_ASSIST
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -173,3 +174,4 @@ internal static class BattleAxisIO
         }
     }
 }
+#endif
