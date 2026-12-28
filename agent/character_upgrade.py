@@ -2,7 +2,7 @@
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from bootstrap import configure_runtime
 
@@ -13,7 +13,7 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.pipeline import JOCR
 
-from common import ControllerSessions, param_mode
+from common import ControllerSessions, StableRead, param_mode
 from maa_ops import box_center, click_point, find_match, recognition_detail
 
 
@@ -22,6 +22,37 @@ PAGE_BOX = (0, 0, 720, 1280)
 BONUS_FALLBACK_DELAY = 3.0
 UPGRADE_LIMIT = 2
 RECEIPT_WAIT = 20.0
+SELECTION_WAIT = 8.0
+
+
+@dataclass
+class PotionSelection:
+    # One selection per confirmed empty panel, with at most one correction per upgrade.
+    selection_sent: bool = False
+    clear_sent: bool = False
+    deadline: float = 0
+    mismatch: StableRead = field(default_factory=StableRead)
+    last_read: str = ""
+
+    def reserve(self, mode):
+        # Even an uncertain input may have reached the game. Do not replay it.
+        self.selection_sent = mode == "select_potion"
+        if mode == "clear_selection":
+            self.clear_sent = True
+        self.deadline = time.monotonic() + SELECTION_WAIT
+        self.mismatch.reset()
+
+    def confirm_mismatch(self, current, decision, now):
+        # Only the clear candidate observes evidence, never several modes on one frame.
+        self.last_read = (
+            f"库存={current['stock']}，角色名可读={bool(current['title'])}，"
+            f"最左1瓶={current['selected_one']}，其他选中={current['other_selected']}，经验={current['experience']}"
+        )
+        if decision != "clear_selection":
+            self.mismatch.reset()
+            return False
+        evidence = (current["other_selected"], current["experience"])
+        return self.mismatch.observe(evidence, now, seconds=0.3)
 
 
 @dataclass
@@ -37,10 +68,9 @@ class UpgradeSession:
     filtered_at: float = 0
     filtered: bool = False
     card_selected: bool = False
-    panel_cleared: bool = False
+    selection: PotionSelection = field(default_factory=PotionSelection)
     handed_off: bool = False
     stopped: str = ""
-    last_selection: float = 0
 
 
 _SESSIONS = ControllerSessions[UpgradeSession]()
@@ -276,39 +306,55 @@ def _foreign_page_exit(context, image, detail):
     return None, detail
 
 
+def _potion_decision(selection, current):
+    stock = current["stock"]
+    if stock == 0:
+        return "no_stock"
+    if stock is None or not current["title"]:
+        return None
+    if current["empty_selection"]:
+        # A delayed preview is not permission to add another bottle.
+        return None if selection.selection_sent else "select_potion"
+    experience = current["experience"]
+    if current["other_selected"] or (experience is not None and experience > 200):
+        return None if selection.clear_sent else "clear_selection"
+    if selection.selection_sent and current["selected_one"] and experience == 200:
+        return "submit"
+    return None
+
+
 def _potion_panel(context, image, session, mode, detail):
-    current = _snapshot(context, image)
-    detail["snapshot"] = current
-    if not current:
-        return None, detail
     if mode == "leave_unselected_panel":
-        button = _find(context, image, "Castle") if not session.card_selected else None
+        button = _find(context, image, "Castle") if not session.card_selected and _panel(context, image) else None
         return (button.box if button else None), detail
     if not session.card_selected:
         return None, detail
-    if mode == "no_stock":
-        return (PAGE_BOX if current["stock"] == 0 else None), detail
-    approved = (
-        current["selected_one"] and not current["other_selected"]
-        and current["experience"] == 200 and current["stock"] is not None
-        and current["stock"] > 0 and bool(current["title"])
-    )
+    selection = session.selection
+    if mode == "select_potion" and selection.selection_sent:
+        return None, detail
+    if mode == "submit" and (not selection.selection_sent or session.issued >= UPGRADE_LIMIT):
+        return None, detail
+    current = _snapshot(context, image)
+    if not current:
+        selection.mismatch.reset()
+        return None, detail
+    detail["snapshot"] = current
+    now = time.monotonic()
+    if not selection.deadline:
+        selection.deadline = now + SELECTION_WAIT
+    if now >= selection.deadline:
+        return None, detail
+    decision = _potion_decision(selection, current)
     if mode == "clear_selection":
-        clear = not session.panel_cleared or (not current["empty_selection"] and not approved)
-        button = _find(context, image, "Clear") if clear else None
-        return (button.box if button else None), detail
-    if mode == "select_potion":
-        allowed = (
-            session.panel_cleared and current["empty_selection"] and bool(current["title"])
-            and current["stock"] is not None and current["stock"] > 0
-            and time.monotonic() - session.last_selection >= 2
-        )
-        button = _find(context, image, "LowestPotion") if allowed else None
-        return (button.box if button else None), detail
-    if mode == "submit" and approved and session.issued < UPGRADE_LIMIT:
-        button = _find(context, image, "Submit")
-        return (button.box if button else None), detail
-    return None, detail
+        if not selection.confirm_mismatch(current, decision, now):
+            return None, detail
+    elif decision != mode:
+        return None, detail
+    if mode == "no_stock":
+        return PAGE_BOX, detail
+    target = {"select_potion": "LowestPotion", "clear_selection": "Clear", "submit": "Submit"}[mode]
+    button = _find(context, image, target)
+    return (button.box if button else None), detail
 
 
 # Keep the pending/finished gate above every operation that could alter a filter,
@@ -351,6 +397,12 @@ def _locate(context, image, session, mode):
         return (result.box if result and result.hit else None), detail
     if session.pending or _finished(session):
         return None, detail
+
+    if mode == "selection_expired":
+        deadline = session.selection.deadline
+        return (PAGE_BOX if deadline and time.monotonic() >= deadline else None), detail
+    if mode == "selection_wait":
+        return (PAGE_BOX if session.selection.deadline else None), detail
 
     route = _ACTIVE_ROUTES.get(mode)
     if route is not None:
@@ -402,7 +454,7 @@ def _confirm_upgrade(session, detail):
         return False
     session.confirmed += 1
     session.pending = None
-    session.panel_cleared = True
+    session.selection = PotionSelection()
     print(f"[领奖前强化] 已确认第{session.confirmed}/{UPGRADE_LIMIT}次：最低级药水减少1瓶，选择已清空。", flush=True)
     return True
 
@@ -430,8 +482,6 @@ def _after_upgrade_click(session, mode, detail):
     elif mode == "select_card":
         session.card_selected = True
         print(f"[领奖前强化] 已定位完整角色卡：{detail['card_level_text']}，准备进入升级。", flush=True)
-    elif mode == "clear_selection":
-        session.panel_cleared = True
     elif mode == "open_characters":
         # A game restart or external navigation can discard the filter.
         # Rebuild navigation permission while keeping consumption limits.
@@ -445,7 +495,6 @@ def _after_upgrade_click(session, mode, detail):
             session.fallback_attempted = False
         session.filtered_at = 0
         session.card_selected = False
-        session.panel_cleared = False
 
 
 def _upgrade_input(context, session, mode, box, detail):
@@ -464,8 +513,10 @@ def _upgrade_input(context, session, mode, box, detail):
         session.issued += 1
         session.pending = {"before": detail["snapshot"], "time": time.monotonic()}
         print(f"[领奖前强化] 第{session.issued}/{UPGRADE_LIMIT}次提交：{detail['snapshot']['title']}，最低级药水1瓶，+200exp；等待实际扣除。", flush=True)
-    elif mode == "select_potion":
-        session.last_selection = time.monotonic()
+    elif mode in {"select_potion", "clear_selection"}:
+        session.selection.reserve(mode)
+        action = "选择最低级药水1瓶" if mode == "select_potion" else f"连续识别到错选，执行一次解除：{session.selection.last_read}"
+        print(f"[领奖前强化] 第{session.confirmed + 1}/{UPGRADE_LIMIT}次：{action}，等待画面确认。", flush=True)
     if not click_point(context, point):
         return False
     _after_upgrade_click(session, mode, detail)
@@ -479,8 +530,12 @@ class DailyCharacterUpgradeAction(CustomAction):
             session = _session(context)
             mode = param_mode(argv.custom_action_param)
             if mode in {"skip", "pending_expired"}:
-                session.stopped = ("强化提交响应未能确认，保留已提交额度并停止补点" if session.pending
-                                   else "未找到可用的未满级角色、最低级药水或可靠页面")
+                if session.pending:
+                    session.stopped = "强化提交响应未能确认，保留已提交额度并停止补点"
+                elif session.selection.deadline:
+                    session.stopped = f"药水选择未能确认，停止补点：{session.selection.last_read}"
+                else:
+                    session.stopped = "未找到可用的未满级角色、最低级药水或可靠页面"
                 session.pending = None
                 print(f"[领奖前强化] {session.stopped}；已确认{session.confirmed}/2次，继续原领奖。", flush=True)
                 return True

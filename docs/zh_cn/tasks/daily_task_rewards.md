@@ -1,6 +1,6 @@
 # 奖励领取（DailyTaskRewards）
 
-`DailyTaskRewardsStart` 进入任务，`daily_task_rewards.json` 和 `agent/task_rewards.py` 负责领奖。先执行[角色强化](daily_character_upgrade.md)并确认回到主页。强化提交账目仅在最外层初始化，领奖恢复不会重发强化次数。
+`DailyTaskRewardsStart` 进入任务，`daily_task_rewards.json` 和 `agent/task_rewards.py` 负责领奖。先执行[角色强化](daily_character_upgrade.md)并确认回到主页。药水选择长时间无法确认时跳过强化，继续领奖。强化账目仅在最外层初始化，领奖恢复不会重发选药、解除或强化次数。
 
 ## 领取流程
 

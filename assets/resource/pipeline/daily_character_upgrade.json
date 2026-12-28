@@ -31,10 +31,12 @@
             "DailyCharacterUpgradeReturnHome",
             "DailyCharacterUpgradeCloseFilter",
             "DailyCharacterUpgradeReturnBack",
+            "DailyCharacterUpgradeSelectionExpired",
             "DailyCharacterUpgradeNoStock",
             "DailyCharacterUpgradeClearSelection",
             "DailyCharacterUpgradeSubmit",
             "DailyCharacterUpgradeSelectPotion",
+            "DailyCharacterUpgradeSelectionWait",
             "DailyCharacterUpgradeLeaveUnselectedPanel",
             "DailyCharacterUpgradeResetFilter",
             "DailyCharacterUpgradeFallbackBonusConfirm",
@@ -280,6 +282,40 @@
             "TkfmTaskFailure"
         ]
     },
+    "DailyCharacterUpgradeSelectionExpired": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "selection_expired"
+                }
+            }
+        },
+        "post_delay": 0,
+        "next": [
+            "DailyCharacterUpgradeSkip"
+        ]
+    },
+    "DailyCharacterUpgradeSelectionWait": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "selection_wait"
+                }
+            }
+        },
+        "post_delay": 400,
+        "next": [
+            "DailyCharacterUpgradeDispatch"
+        ],
+        "max_hit": 60,
+        "on_error": [
+            "DailyCharacterUpgradeSkip"
+        ]
+    },
     "DailyCharacterUpgradeNoStock": {
         "recognition": {
             "type": "Custom",
@@ -336,7 +372,7 @@
         "next": [
             "DailyCharacterUpgradeDispatch"
         ],
-        "max_hit": 6,
+        "max_hit": 2,
         "on_error": [
             "DailyCharacterUpgradeRetryDispatch"
         ]
@@ -402,7 +438,7 @@
         "next": [
             "DailyCharacterUpgradeDispatch"
         ],
-        "max_hit": 5,
+        "max_hit": 4,
         "on_error": [
             "DailyCharacterUpgradeRetryDispatch"
         ]
