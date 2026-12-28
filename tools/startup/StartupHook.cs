@@ -3,6 +3,8 @@ internal static class StartupHook
     public static void Initialize()
     {
         string root = AppContext.BaseDirectory;
+        Run(root, "InstallRoot", () => InstallRootCompatibility.Apply(root,
+            message => Record(root, "InstallRoot", message)));
         try
         {
             AppDomain.CurrentDomain.SetData("TKFMaa.ExportErrorLogs", new Func<string, string, string>(ErrorLogExport.Create));

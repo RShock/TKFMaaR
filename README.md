@@ -16,7 +16,7 @@ RShock 维护版本，当前源码版本 **2.9.2**，在原 TKFMaa 项目基础�
 ## 安装与使用
 
 1. 从 [RShock/TKFMaaR Releases](https://github.com/RShock/TKFMaaR/releases/latest) 下载对应架构的 Windows 完整压缩包并解压。x64 电脑选择 `TKFMaaR-win-x86_64-v<版本号>.zip`，ARM64 电脑选择 `TKFMaaR-win-aarch64-v<版本号>.zip`。
-2. 运行 `DependencySetup_依赖库安装_win.bat`
+2. 建议使用独立文件夹（如 `D:\TKFMaaR`）。若旧版在磁盘根目录报 `basePath` 错误，请将完整包解压到独立文件夹，无需另装 Python。运行 `DependencySetup_依赖库安装_win.bat`。
 3. 运行 `MFAAvalonia.exe`
 
 发布包包含 Python 3.12、MaaFramework 5.14.3 与 MFAAvalonia 2.16.2。启动时默认自动检查 `RShock/TKFMaaR` 的新版本，可在设置中关闭；发现更新后确认即可下载、在原目录安装并自动重启。通知中的「不再提示」会关闭自动检测和自动更新，仍可在更新设置中选择「手动更新」。
