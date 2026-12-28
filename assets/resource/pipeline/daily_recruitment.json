@@ -881,6 +881,13 @@
                 }
             }
         },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
+            }
+        },
         "rate_limit": 1000
     },
     "DailyRecruitmentSlot1SkipLeader": {
@@ -1242,6 +1249,13 @@
                     "mode": "ready",
                     "slot": 2
                 }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
             }
         },
         "rate_limit": 1000
@@ -1607,6 +1621,13 @@
                 }
             }
         },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
+            }
+        },
         "rate_limit": 1000
     },
     "DailyRecruitmentSlot3SkipLeader": {
@@ -1968,6 +1989,13 @@
                     "mode": "ready",
                     "slot": 4
                 }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmDailyCompletion",
+                "custom_action_param": {}
             }
         },
         "rate_limit": 1000

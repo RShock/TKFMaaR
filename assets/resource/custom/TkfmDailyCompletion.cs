@@ -40,8 +40,34 @@ public sealed class TkfmDailyCompletion : IMaaCustomAction
         });
     }
 
+    private static void RecordRecruitmentNotice(IMaaContext context, in RunArgs args)
+    {
+        // Read the approved decision only. The notice never takes over navigation or failure handling.
+        try
+        {
+            var detail = JObject.Parse(args.RecognitionDetail.Detail)["best"]?["detail"];
+            if (detail?.Type == JTokenType.String) detail = JObject.Parse((string)detail!);
+            if ((string?)detail?["action"] is not ("skip_leader" or "recruit_leader")) return;
+            var owner = MaaProcessor.Processors.ToArray().FirstOrDefault(p => context.Tasker.Equals(p.MaaTasker));
+            if (owner == null || context.IsCancellationRequested) return;
+            DispatcherHelper.RunOnMainThread(() =>
+            {
+                if (AppDomain.CurrentDomain.GetData(ServiceKey) is TkfmDailyCompletionService service)
+                    service.RecordLeader(owner);
+                return true;
+            });
+        }
+        catch (Exception ex) { LoggerHelper.Warning("TKFMaa 征才领袖提示：" + ex.Message); }
+    }
+
     public bool Run<T>(T context, in RunArgs args, in RunResults results) where T : IMaaContext
     {
+        if (args.NodeName is "DailyRecruitmentSlot1Decision" or "DailyRecruitmentSlot2Decision"
+            or "DailyRecruitmentSlot3Decision" or "DailyRecruitmentSlot4Decision")
+        {
+            RecordRecruitmentNotice(context, in args);
+            return true;
+        }
         bool noItems = args.NodeName == "DailyTrainingNoItemsNotice";
         bool trainingNotice = noItems || args.NodeName == "DailyTrainingClearItemsNotice";
         if (!trainingNotice && args.NodeName != "DailyGuildRewardStart") return true;
@@ -107,6 +133,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
     private readonly Dictionary<INotifyCollectionChanged, MaaProcessor> collections =
         new Dictionary<INotifyCollectionChanged, MaaProcessor>();
     private readonly Dictionary<DragItemViewModel, (long RunId, string Reason)> guildRewardSkips = new();
+    private readonly Dictionary<DragItemViewModel, long> leaderRuns = new();
     private readonly TkfmFailureAlerts failureAlerts = new();
     private readonly Dictionary<Grid, (ColumnDefinition Column, TextBlock Text, StatusBadge? Badge)> labels = new();
     private readonly record struct StatusBadge(string Text, string? NonTodayDate = null, string Prefix = "",
@@ -298,7 +325,29 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         if (state is not (TaskRunState.Running or TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Stopped))
             return;
         if (processor.ViewModel is { } vm && HistoryKey(vm, task) is { } historyKey)
-            SaveRun(processor, historyKey, state);
+        {
+            // Repeats and account copies in one queue must not erase an earlier sighting.
+            bool clearLeader = state == TaskRunState.Running && task.InterfaceItem?.Entry == "DailyRecruitmentStart"
+                && (!leaderRuns.TryGetValue(task, out var run) || run != task.RunId);
+            SaveRun(processor, historyKey, state, clearLeader);
+        }
+    }
+
+    private static string LeaderKey(string key) => "notice:leader:" + key;
+
+    internal void RecordLeader(MaaProcessor processor)
+    {
+        if (processor.ViewModel is not { } vm) return;
+        var active = AppDomain.CurrentDomain.GetData("TKFMaa.Runtime.ActiveItem.v1") as Func<MaaProcessor, DragItemViewModel?>;
+        var row = active?.Invoke(processor) ?? vm.TaskItemViewModels.FirstOrDefault(item =>
+            item.RunState == TaskRunState.Running && item.InterfaceItem?.Entry == "DailyRecruitmentStart");
+        if (row?.InterfaceItem?.Entry != "DailyRecruitmentStart" || HistoryKey(vm, row) is not { } key) return;
+        leaderRuns[row] = row.RunId;
+        var record = RecordFor(processor);
+        var notice = LeaderKey(key);
+        if ((bool?)record[notice] == true) return;
+        record[notice] = true;
+        processor.InstanceConfiguration.SetValue(Setting, record.ToString(Formatting.None));
     }
 
     private string? GuildSkipReason(DragItemViewModel task) =>
@@ -326,12 +375,13 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         return reason;
     }
 
-    private void SaveRun(MaaProcessor processor, string key, TaskRunState state)
+    private void SaveRun(MaaProcessor processor, string key, TaskRunState state, bool clearLeader = false)
     {
         try
         {
-            key = AccountHistoryKey(processor, key);
             var record = RecordFor(processor);
+            if (clearLeader) record.Remove(LeaderKey(key));
+            key = AccountHistoryKey(processor, key);
             var now = DateTimeOffset.Now;
             var entry = MakeRecord(state, now);
             var succeededAt = state == TaskRunState.Succeeded ? now
@@ -390,6 +440,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
             task.PropertyChanged -= OnTaskChanged;
             tasks.Remove(task);
             guildRewardSkips.Remove(task);
+            leaderRuns.Remove(task);
         }
         foreach (var processor in records.Keys.Where(processor => !processors.Contains(processor)).ToArray())
             records.Remove(processor);
@@ -426,7 +477,8 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                             shownAccountLabels.Add(title);
                             ShowAccountProgress(title, progress.Text, progress.Failed > 0);
                         }
-                        var lastRun = HistoryKey(vm, task) is { } key ? record[key] as JObject : null;
+                        var key = HistoryKey(vm, task);
+                        var lastRun = key == null ? null : record[key] as JObject;
                         bool taskFailurePaused = failurePaused && task.RunState == TaskRunState.Running;
                         var text = RowStatus(task.RunState, taskFailurePaused, lastRun, GuildSkipReason(task));
                         var hasBadge = title != null && text != null;
@@ -441,12 +493,15 @@ internal sealed class TkfmDailyCompletionService : IDisposable
                         if (elapsed != null && elapsed.IsVisible != showElapsed)
                             elapsed.SetCurrentValue(Visual.IsVisibleProperty, showElapsed);
                         // Add the notice after deciding timer visibility; it is not a task state.
-                        if (task.InterfaceItem?.Entry == "DailyDispatchStart"
-                            && vm.Processor.InstanceConfiguration.GetValue("TkfmDispatchSpreadWarningV2", false))
-                            text = (text ?? new StatusBadge("")) with { Warning = "需要人工干预" };
-                        if (task.InterfaceItem?.Entry == "DailyTrainingStart"
-                            && vm.Processor.InstanceConfiguration.GetValue(TkfmDailyCompletion.TrainingNoticeKey, false))
-                            text = (text ?? new StatusBadge("")) with { Warning = "无调教道具" };
+                        var config = vm.Processor.InstanceConfiguration;
+                        var notice = task.InterfaceItem?.Entry switch
+                        {
+                            "DailyDispatchStart" when config.GetValue("TkfmDispatchSpreadWarningV2", false) => "需要人工干预",
+                            "DailyTrainingStart" when config.GetValue(TkfmDailyCompletion.TrainingNoticeKey, false) => "无调教道具",
+                            "DailyRecruitmentStart" when key != null && (bool?)record[LeaderKey(key)] == true => "检测到领袖",
+                            _ => null
+                        };
+                        if (notice != null) text = (text ?? new StatusBadge("")) with { Warning = notice };
                         if (title == null || text == null) continue;
                         shown.Add(title);
                         Show(title, text.Value);
@@ -605,6 +660,7 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         foreach (var task in tasks.Keys) task.PropertyChanged -= OnTaskChanged;
         tasks.Clear();
         guildRewardSkips.Clear();
+        leaderRuns.Clear();
         foreach (var title in labels.Keys.ToArray()) Hide(title);
         foreach (var title in accountLabels.Keys.ToArray())
         {
