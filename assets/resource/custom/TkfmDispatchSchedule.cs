@@ -304,12 +304,13 @@ internal sealed class DispatchClock : IDisposable
     private const string AccountSwitchEntry = "AccountSwitchStart";
     private const string GuildRewardEntry = "DailyGuildRewardStart";
 
-    // Scheduled dailies normally ignore checkboxes. These rows are independently opt-in.
-    private static bool IncludedInDailyRun(DragItemViewModel task) => task.InterfaceItem?.Entry switch
-    {
-        AccountSwitchEntry or GuildRewardEntry or "DailyAffairsStart" or "DailyStaminaStart" or "CustomStageStart" => task.IsChecked,
-        _ => true
-    };
+    private const string DailyScope = "定时任务执行范围";
+    private const string ScheduledGuildKey = "TKFMaa.Dispatch.Schedule.GuildIncluded";
+
+    // Filter the live rows, never the interface defaults. Account switching is always opt-in.
+    private static bool IncludedInDailyRun(DragItemViewModel task, bool checkedOnly) =>
+        task.IsChecked || (!checkedOnly && task.InterfaceItem?.Entry != AccountSwitchEntry);
+
     private const string DailyPolicy = "TkfmDailyQueuePolicy";
     private const string LastDailyMinute = "TkfmLastDailyMinute";
     private readonly Dictionary<string, (DateTime Date, bool NativeTimer)> pendingDaily = new();
@@ -317,7 +318,8 @@ internal sealed class DispatchClock : IDisposable
     private DispatcherTimer nativeTimer;
     private EventHandler nativeTimerHandler;
     private Action<TimerModel.TimerProperties, DateTime> triggerNativeTimer;
-    private readonly Dictionary<string, Action> dailyRuns = new Dictionary<string, Action>();
+    private readonly Dictionary<string, (MaaProcessor Owner, bool Guild, Action Finish)> dailyRuns = new();
+    private readonly Func<MaaProcessor, bool?> scheduledGuild;
     private readonly HashSet<string> migratedTimers = new HashSet<string>();
     private readonly HashSet<string> invalidTimes = new HashSet<string>();
     private readonly Dictionary<StackPanel, EmulatorLaunchPanel> testPanels = new();
@@ -401,6 +403,10 @@ internal sealed class DispatchClock : IDisposable
             finally { working.Remove(processor.InstanceId); }
         };
         autoStartForQueue = processor => DispatchDevice.AutoStartEnabled(processor) || DispatchDevice.HasExplicitTarget(processor);
+        // Guild entry can run under the switch-account row. Use the same queue snapshot in both cases.
+        scheduledGuild = processor => !disposed && dailyRuns.TryGetValue(processor.InstanceId, out var run)
+            && ReferenceEquals(run.Owner, processor) ? run.Guild : (bool?)null;
+        AppDomain.CurrentDomain.SetData(ScheduledGuildKey, scheduledGuild);
         AppDomain.CurrentDomain.SetData(PrepareForQueueKey, prepareForQueue);
         AppDomain.CurrentDomain.SetData(AutoStartForQueueKey, autoStartForQueue);
         AppDomain.CurrentDomain.SetData("TKFMaa.Dispatch.Schedule.IsBusy",
@@ -533,9 +539,9 @@ internal sealed class DispatchClock : IDisposable
                 PollSharedAdb(processor);
                 if (CanEditEmulator(processor)) DispatchDevice.SaveControllerChoice(processor);
                 if (!Busy(processor)) MigrateDailyTimers(processor);
-                if (dailyRuns.TryGetValue(processor.InstanceId, out var finishDaily) && !Busy(processor))
+                if (dailyRuns.TryGetValue(processor.InstanceId, out var dailyRun) && !Busy(processor))
                 {
-                    finishDaily();
+                    dailyRun.Finish();
                     continue;
                 }
                 if (!working.Contains(processor.InstanceId) && !Busy(processor)) RestoreDailyPolicy(processor);
@@ -845,9 +851,12 @@ internal sealed class DispatchClock : IDisposable
             DispatchDevice.RebindSavedDevice(processor, device);
             var vm = processor.ViewModel;
             var controller = vm.GetCurrentControllerName();
+            // Queue construction precedes GameLoginStart, so read the instance option here.
+            // Missing in old profiles: index 0 is the same default as a new profile.
+            bool checkedOnly = Option(processor, DailyScope)?.Index == 1;
             var tasks = vm.TaskItemViewModels.Where(task => !task.IsResourceOptionItem
                 && task.SupportsResource(vm.CurrentResource) && task.SupportsController(controller)
-                && IncludedInDailyRun(task)).ToList();
+                && IncludedInDailyRun(task, checkedOnly)).ToList();
             if (tasks.Count == 0) throw new InvalidOperationException("当前配置没有可执行的日常任务");
             bool switchAccounts = tasks.Any(task => task.InterfaceItem?.Entry == AccountSwitchEntry);
             var baseline = tasks.Select(task => task.RunId).ToArray();
@@ -856,20 +865,27 @@ internal sealed class DispatchClock : IDisposable
             try
             {
                 bool guild = tasks.Any(task => task.InterfaceItem?.Entry == GuildRewardEntry);
-                processor.AddLog(label + (switchAccounts ? "按切换账号流程执行日常。" : "按普通流程执行日常。")
+                string scope = checkedOnly ? "按当前勾选的配置执行" : "执行所有任务";
+                processor.AddLog(label + $"{scope}，共 {tasks.Count} 项。" + (switchAccounts ? "按切换账号流程执行日常。" : "按普通流程执行日常。")
                     + (guild ? "领取协会奖励按账号和周末设置执行。" : "本轮未安排领取协会奖励。"), changeColor: false);
-                processor.Start(tasks, ignoreCheckedState: true);
-                dailyRuns[processor.InstanceId] = () =>
+                dailyRuns[processor.InstanceId] = (processor, guild, () =>
                 {
                     dailyRuns.Remove(processor.InstanceId);
                     RestoreDailyPolicy(processor);
                     bool succeeded = !tasks.Where((task, index) => task.RunId == baseline[index]
                         || (task.RunState != TaskRunState.Succeeded && !IsGuildPolicySkip(task))).Any();
                     _ = FinishDaily(processor, device, succeeded);
-                };
+                });
+                // The snapshot already applied the scope. Do not mutate or re-filter the live checkboxes.
+                processor.Start(tasks, ignoreCheckedState: true);
                 queued = true;
             }
-            catch { RestoreDailyPolicy(processor); throw; }
+            catch
+            {
+                dailyRuns.Remove(processor.InstanceId);
+                RestoreDailyPolicy(processor);
+                throw;
+            }
         }
         catch (Exception ex) { if (!disposed) processor.AddLog(label + ex.Message, "OrangeRed"); }
         finally
@@ -1626,6 +1642,8 @@ internal sealed class DispatchClock : IDisposable
     public void Dispose()
     {
         disposed = true;
+        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(ScheduledGuildKey), scheduledGuild))
+            AppDomain.CurrentDomain.SetData(ScheduledGuildKey, null);
         if (ReferenceEquals(AppDomain.CurrentDomain.GetData(PrepareForQueueKey), prepareForQueue))
             AppDomain.CurrentDomain.SetData(PrepareForQueueKey, null);
         if (ReferenceEquals(AppDomain.CurrentDomain.GetData(AutoStartForQueueKey), autoStartForQueue))

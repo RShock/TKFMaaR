@@ -359,7 +359,9 @@ internal sealed class TkfmDailyCompletionService : IDisposable
         var task = processor.ViewModel?.TaskItemViewModels.FirstOrDefault(item =>
             item.RunState == TaskRunState.Running && TaskKey(item) == GuildRewardTask);
         // A switch-account subtask can run while the switch row owns the running state.
-        bool selected = task?.IsChecked ?? (processor.ViewModel?.TaskItemViewModels.Any(item =>
+        bool? scheduled = (AppDomain.CurrentDomain.GetData("TKFMaa.Dispatch.Schedule.GuildIncluded")
+            as Func<MaaProcessor, bool?>)?.Invoke(processor);
+        bool selected = scheduled ?? task?.IsChecked ?? (processor.ViewModel?.TaskItemViewModels.Any(item =>
             TaskKey(item) == GuildRewardTask && item.IsChecked) == true);
         string? reason = !selected ? "任务未勾选" : accountSkip ? "当前账号设置了“不要协会奖励”"
             : weekdaySkip ? "仅在周末执行" : null;

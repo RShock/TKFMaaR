@@ -1,5 +1,6 @@
 {
     "GameLoginStart": {
+        "attach": {"scheduled_checked_only": false},
         "action": {
             "type": "Custom",
             "param": {"custom_action": "TkfmAccountSwitch", "custom_action_param": {"mode": "startup"}}
