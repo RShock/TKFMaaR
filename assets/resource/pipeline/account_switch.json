@@ -74,7 +74,7 @@
         },
         "next": ["AccountSwitchNavigate"]
     },
-    "AccountSwitchFormReady": {
+    "__AccountSwitchFormTitleTemplate": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -82,16 +82,26 @@
                     "AccountSwitch/LoginForm720.png",
                     "AccountSwitch/LoginFormScaled720.png"
                 ],
-                "roi": [
-                    240,
-                    160,
-                    260,
-                    290
-                ],
-                "threshold": [
-                    0.91,
-                    0.9
-                ]
+                "roi": [60, 60, 600, 480],
+                "threshold": [0.91, 0.9]
+            }
+        }
+    },
+    "__AccountSwitchFormTitleOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [60, 60, 600, 480],
+                "replace": [["\\s+", ""]],
+                "expected": ["工[口囗][帳帐账][號号]登[入录錄]"]
+            }
+        }
+    },
+    "AccountSwitchFormReady": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["__AccountSwitchFormTitleTemplate", "__AccountSwitchFormTitleOCR"]
             }
         }
     },
@@ -154,7 +164,7 @@
             }
         }
     },
-    "__AccountSwitchEmptyEmail": {
+    "__AccountSwitchEmptyEmailTemplate": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -162,20 +172,30 @@
                     "AccountSwitch/EmptyEmail720.png",
                     "AccountSwitch/EmptyEmailScaled720.png"
                 ],
-                "roi": [
-                    195,
-                    290,
-                    255,
-                    190
-                ],
-                "threshold": [
-                    0.93,
-                    0.9
-                ]
+                "roi": [50, 160, 620, 420],
+                "threshold": [0.93, 0.9]
             }
         }
     },
-    "__AccountSwitchEmptyPassword": {
+    "__AccountSwitchEmptyEmailOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [50, 160, 620, 420],
+                "replace": [["\\s+", ""]],
+                "expected": ["[輸输]入有效[電电][郵邮]地址"]
+            }
+        }
+    },
+    "__AccountSwitchEmptyEmail": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["__AccountSwitchEmptyEmailTemplate", "__AccountSwitchEmptyEmailOCR"]
+            }
+        }
+    },
+    "__AccountSwitchEmptyPasswordTemplate": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -183,20 +203,30 @@
                     "AccountSwitch/EmptyPassword720.png",
                     "AccountSwitch/EmptyPasswordScaled720.png"
                 ],
-                "roi": [
-                    195,
-                    375,
-                    370,
-                    155
-                ],
-                "threshold": [
-                    0.93,
-                    0.9
-                ]
+                "roi": [50, 235, 620, 440],
+                "threshold": [0.93, 0.9]
             }
         }
     },
-    "AccountSwitchChooseMember": {
+    "__AccountSwitchEmptyPasswordOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [50, 235, 620, 440],
+                "replace": [["\\s+", ""]],
+                "expected": ["[輸输]入密[碼码][,，、]?需8[~～〜至－–-]?20字英[數数]混合"]
+            }
+        }
+    },
+    "__AccountSwitchEmptyPassword": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["__AccountSwitchEmptyPasswordTemplate", "__AccountSwitchEmptyPasswordOCR"]
+            }
+        }
+    },
+    "__AccountSwitchMemberTemplate": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -204,16 +234,26 @@
                     "AccountSwitch/MemberLogin720.png",
                     "AccountSwitch/MemberLoginScaled720.png"
                 ],
-                "roi": [
-                    140,
-                    610,
-                    230,
-                    180
-                ],
-                "threshold": [
-                    0.91,
-                    0.9
-                ]
+                "roi": [0, 360, 360, 680],
+                "threshold": [0.91, 0.9]
+            }
+        }
+    },
+    "__AccountSwitchMemberOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [0, 360, 360, 680],
+                "replace": [["\\s+", ""]],
+                "expected": ["工[口囗][會会][員员]登[入录錄]"]
+            }
+        }
+    },
+    "AccountSwitchChooseMember": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["__AccountSwitchMemberTemplate", "__AccountSwitchMemberOCR"]
             }
         },
         "action": {
