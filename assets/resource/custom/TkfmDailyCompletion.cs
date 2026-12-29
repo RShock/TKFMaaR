@@ -725,7 +725,11 @@ internal sealed class TkfmFailureAlerts : IDisposable
             long now = Environment.TickCount64;
             bool pulse = pending.Length > 0 && now / 700 % 2 != 0;
             icons.Refresh(active.Count > 0, pulse);
-            if (pending.Length == 0) { reminder.Reset(); return; }
+            if (pending.Length == 0 || AppDomain.CurrentDomain.GetData("TKFMaa.Popups.Disabled.v1") is true)
+            {
+                reminder.Reset();
+                return;
+            }
             int paused = pending.Count(i => i.Paused);
             int failed = pending.Length - paused;
             reminder.Refresh(now, pulse, newIncident, paused, failed, () => acknowledged.UnionWith(pending));
@@ -780,10 +784,17 @@ internal sealed class TkfmFailureReminder
         badge = new TextBlock { Text = "!", FontSize = 44, FontWeight = FontWeight.Bold, Foreground = Brushes.Crimson };
         summary = new TextBlock { FontSize = 16, FontWeight = FontWeight.SemiBold };
         var view = new Button { Content = "查看任务", Padding = new Thickness(18, 8) };
-        var done = new Button { Content = "已知晓，不再提醒", Padding = new Thickness(14, 8) };
+        var done = new Button { Content = "本次不再提醒", Padding = new Thickness(12, 8) };
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 10, Children = { done, view }
+        };
+        if (AppDomain.CurrentDomain.GetData("TKFMaa.Popups.CreateMuteButton.v1") is Func<Button> createMute)
+            actions.Children.Insert(0, createMute());
         var notice = new Window
         {
-            Title = "TKFMaa · 任务需要处理", Width = 422, SizeToContent = SizeToContent.Height,
+            Title = "TKFMaa · 任务需要处理", Width = 468, SizeToContent = SizeToContent.Height,
             CanResize = false, ShowInTaskbar = false, Topmost = true, ShowActivated = false,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
             Content = new StackPanel
@@ -800,10 +811,9 @@ internal sealed class TkfmFailureReminder
                             summary
                         }}
                     }},
-                    new TextBlock { Text = "请检查任务日志，避免体力满溢。关闭后每分钟再次提醒，确认不会改变任务状态。",
+                    new TextBlock { Text = "请检查任务日志，避免体力满溢。直接关闭后每分钟再次提醒。关闭提醒不会改变任务状态。",
                         TextWrapping = TextWrapping.Wrap, FontSize = 14 },
-                    new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                        Spacing = 10, Children = { done, view } }
+                    actions
                 }
             }
         };

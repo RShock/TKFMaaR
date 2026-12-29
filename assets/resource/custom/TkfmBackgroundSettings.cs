@@ -70,6 +70,7 @@ $replacement = [Diagnostics.Process]::Start($start)
 $replacement.Dispose()
 ";
     private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly TkfmPopupPreferences popups = new();
     private readonly Dictionary<StackPanel, StackPanel> settings = new Dictionary<StackPanel, StackPanel>();
     private readonly EventWaitHandle exitRequest = new EventWaitHandle(false, EventResetMode.AutoReset,
         @"Local\TKFMaaR.DevExit." + Environment.ProcessId);
@@ -291,6 +292,7 @@ $replacement.Dispose()
         var section = new StackPanel { Spacing = 8, Margin = new Thickness(0, 10, 0, 10) };
         section.Children.Add(startup);
         section.Children.Add(error);
+        section.Children.Add(popups.CreateSetting());
         settings.Add(host, section);
         host.Children.Insert(0, section);
 
@@ -352,5 +354,82 @@ $replacement.Dispose()
         }
         foreach (var (host, section) in settings) host.Children.Remove(section);
         settings.Clear();
+        popups.Dispose();
+    }
+}
+
+// The reminder extensions are compiled separately. Share one UI-thread preference and
+// button factory; never reopen appsettings.json on the 150/350 ms refresh timers.
+internal sealed class TkfmPopupPreferences : IDisposable
+{
+    private const string Setting = "TkfmDisableIntrusivePopupsV1";
+    private const string StateKey = "TKFMaa.Popups.Disabled.v1";
+    private const string ButtonKey = "TKFMaa.Popups.CreateMuteButton.v1";
+    private readonly List<ToggleSwitch> switches = new();
+    private bool disabled;
+
+    internal TkfmPopupPreferences()
+    {
+        try { disabled = bool.TryParse(GlobalConfiguration.GetValue(Setting), out var saved) && saved; }
+        catch (Exception ex) { LoggerHelper.Warning("TKFMaa 读取弹窗设置失败，保留默认提醒：" + ex.Message); }
+        AppDomain.CurrentDomain.SetData(StateKey, disabled);
+        AppDomain.CurrentDomain.SetData(ButtonKey, (Func<Button>)CreateMuteButton);
+    }
+
+    internal Control CreateSetting()
+    {
+        var toggle = new ToggleSwitch { Content = "关闭侵入式弹窗", IsChecked = disabled };
+        switches.Add(toggle);
+        var help = new TextBlock
+        {
+            Text = "关闭所有实例的任务故障和体力药水到期弹窗，保留日志和故障图标。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.75
+        };
+        var error = new TextBlock { Text = "无法保存弹窗设置，请检查配置文件写入权限。", IsVisible = false };
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            bool requested = toggle.IsChecked == true;
+            if (requested == disabled) return;
+            error.IsVisible = !Save(requested);
+            toggle.IsChecked = disabled;
+        };
+        return new StackPanel { Spacing = 4, Children = { toggle, help, error } };
+    }
+
+    private Button CreateMuteButton()
+    {
+        var button = new Button { Content = "永远不打扰我", Padding = new Thickness(12, 8) };
+        ToolTip.SetTip(button, "关闭所有实例的故障和药水到期弹窗。可在「设置 → 界面设置」恢复。");
+        button.Click += (_, _) =>
+        {
+            if (!Save(true)) button.Content = "保存失败，重试";
+        };
+        return button;
+    }
+
+    private bool Save(bool value)
+    {
+        try
+        {
+            // GlobalConfiguration can report a write error without throwing.
+            GlobalConfiguration.SetValue(Setting, value.ToString());
+            if (!bool.TryParse(GlobalConfiguration.GetValue(Setting), out var saved) || saved != value) return false;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning("TKFMaa 保存弹窗设置失败：" + ex.Message);
+            return false;
+        }
+        disabled = value;
+        AppDomain.CurrentDomain.SetData(StateKey, value);
+        foreach (var toggle in switches) toggle.IsChecked = value;
+        return true;
+    }
+
+    public void Dispose()
+    {
+        AppDomain.CurrentDomain.SetData(ButtonKey, null);
+        AppDomain.CurrentDomain.SetData(StateKey, null);
+        switches.Clear();
     }
 }

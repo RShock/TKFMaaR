@@ -153,13 +153,16 @@ internal sealed class TkfmStaminaPotionExpiryService : IDisposable
 
     private void FlushWarnings(object? sender, EventArgs args)
     {
+        if (notice == null && pending.Count == 0) return;
+        bool muted = AppDomain.CurrentDomain.GetData("TKFMaa.Popups.Disabled.v1") is true;
+        if (muted) notice?.Close();
         for (int i = pending.Count - 1; i >= 0; i--)
         {
             var warning = pending[i];
             if (warning.Processor.IsTaskRunActive && warning.Item.RunId == warning.RunId) continue;
             pending.RemoveAt(i);
             warning.Processor.AddLog("体力药水即将过期，请自行处理！", Brushes.Red, changeColor: false);
-            if (OperatingSystem.IsAndroid()) continue;
+            if (muted || OperatingSystem.IsAndroid()) continue;
             try { ShowWarning(warning.Processor.InstanceId); }
             catch (Exception ex) { LoggerHelper.Warning("TKFMaa 体力药水提醒弹窗未能显示：" + ex.Message); }
         }
@@ -178,10 +181,14 @@ internal sealed class TkfmStaminaPotionExpiryService : IDisposable
         }
 
         var instances = new TextBlock { Text = names, TextWrapping = TextWrapping.Wrap, FontSize = 14 };
-        var done = new Button
+        var done = new Button { Content = "本次不再提醒", Padding = new Thickness(12, 8) };
+        var actions = new StackPanel
         {
-            Content = "我知道了", HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(22, 8)
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 10, Children = { done }
         };
+        if (AppDomain.CurrentDomain.GetData("TKFMaa.Popups.CreateMuteButton.v1") is Func<Button> createMute)
+            actions.Children.Insert(0, createMute());
         var window = new Window
         {
             Title = "TKFMaa · 体力药水提醒", Width = 420, SizeToContent = SizeToContent.Height,
@@ -203,7 +210,7 @@ internal sealed class TkfmStaminaPotionExpiryService : IDisposable
                         Text = "请及时前往游戏查看剩余时间，手动使用即将过期的药水。",
                         TextWrapping = TextWrapping.Wrap, FontSize = 15
                     },
-                    done
+                    actions
                 }
             }
         };
