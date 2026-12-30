@@ -19,6 +19,9 @@
             "[JumpBack]AccountSwitchDismissProgressLock",
             "[JumpBack]GameCloseAnnouncement",
             "[JumpBack]GameCloseGift",
+            "[JumpBack]GameCloseEventSignIn",
+            "[JumpBack]GameCloseSignIn",
+            "[JumpBack]GameLoginWaitTapScreen",
             "ErolabsLoginSurface",
             "AccountSwitchBlankForm",
             "[JumpBack]AccountSwitchChooseMember",
@@ -48,9 +51,9 @@
         },
         "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1500},
         "post_delay": 800,
-        "max_hit": 1,
+        "max_hit": 3,
         "focus": {
-            "Node.Action.Succeeded": "切换账号：已关闭上一轮的进度未解锁提示，继续识别游戏导航。"
+            "Node.Action.Succeeded": "切换账号：已点击进度未解锁提示的确定按钮，重新识别当前页面。"
         }
     },
     "AccountSwitchRestart": {
