@@ -1570,6 +1570,13 @@ internal sealed class CustomStageEditor : Window
             SetPreview(intermediatePreview, null);
             SetPreview(stagePreview, null);
         };
+        if (add)
+        {
+            // Add calls Remember(). Keep current unset until the form has loaded a draft.
+            Add(false);
+            return;
+        }
+
         string explicitId = (selectedId ?? "").Trim();
         // Opening from a task must never fall back to another profile. That made the editor
         // display an unrelated screenshot while the task still carried the missing ID.
@@ -1596,13 +1603,6 @@ internal sealed class CustomStageEditor : Window
         string label = (name.Text ?? "").Trim();
         if (!string.Equals(label, (string)current.Data["name"], StringComparison.Ordinal))
         {
-        if (add)
-        {
-            // Add calls Remember(). Keep current unset until the form has loaded a draft.
-            Add(false);
-            return;
-        }
-
             current.Data["name"] = label;
             current.RenameOrder = ++renameOrder;
         }
