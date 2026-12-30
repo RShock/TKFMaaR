@@ -467,6 +467,7 @@
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]CommonCloseMainGift",
             "CustomStageOpenExpedition",
+            "CustomStageOpenCard",
             "CustomStageAttackEntry",
             "CustomStageOpenEntry",
             "CustomStageOpenLimitedActivities",
@@ -538,45 +539,11 @@
             "param": {"template": "Common/TopLeftBack720.png"}
         }
     },
-    "__CustomStageEntryFirstCardMatch": {
+    "__CustomStageEntryCardMatch": {
         "enabled": false,
         "recognition": {
             "type": "TemplateMatch",
             "param": {"template": "Common/TopLeftBack720.png"}
-        }
-    },
-    "__CustomStageCaesarSelectedTitle": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {"template": "CustomStage/CaesarSelectedTitle720.png", "roi": [
-                    65,
-                    765,
-                    133,
-                    64
-                ], "threshold": 0.9}
-        }
-    },
-    "__CustomStageCaesarFirstCard": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {"template": "CustomStage/CaesarFirstCard720.png", "roi": [
-                    72,
-                    656,
-                    190,
-                    97
-                ], "threshold": 0.9}
-        }
-    },
-    "__CustomStageConfiguredCaesarSelected": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    "__CustomStageEntryFirstCardMatch",
-                    "__CustomStageCaesarFirstCard",
-                    "__CustomStageCaesarSelectedTitle"
-                ]
-            }
         }
     },
     "__CustomStageConfiguredEventSelected": {
@@ -584,8 +551,7 @@
             "type": "Or",
             "param": {"any_of": [
                     "__CustomStageEntryBannerMatch",
-                    "__CustomStageEntrySelectedTitleMatch",
-                    "__CustomStageConfiguredCaesarSelected"
+                    "__CustomStageEntrySelectedTitleMatch"
                 ]}
         }
     },
@@ -606,7 +572,7 @@
             "param": {
                 "custom_recognition": "TaskCompletionGuard",
                 "custom_recognition_param": {
-                    "required": ["CustomStageLimitedActivitySelected", "__CustomStageEventAttackButton"],
+                    "required": ["__CustomStageEventAttackButton", "CustomStageLimitedActivitySelected"],
                     "absent": [
                         "TkfmRecoveryLoginTarget",
                         "TkfmRecoveryReturnTitleTarget",
@@ -618,6 +584,44 @@
                 }
             }
         }
+    },
+    "CustomStageOpenCard": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["__CustomStageEntryCardMatch", "__CustomStageActivityCardsAvailable"],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {"recheck_roi": [70, 653, 580, 103]},
+                "target": true
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "post_delay": 500,
+        "next": ["[JumpBack]CommonWaitLoading", "CustomStageAttackAfterCard", "CustomStageLimitedListRouter"],
+        "rate_limit": 1000,
+        "max_hit": 3
+    },
+    "CustomStageAttackAfterCard": {
+        "recognition": {"type": "And", "param": {"all_of": ["__CustomStageActivityCardsAvailable"], "box_index": 0}},
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ClickRecognitionCenter",
+                "custom_action_param": {"recheck_roi": [268, 1070, 184, 162]},
+                "target": true
+            }
+        },
+        "pre_wait_freezes": {"time": 300, "target": true, "timeout": 1000},
+        "post_delay": 500,
+        "next": ["CustomStageLimitedListRouter"],
+        "rate_limit": 1000,
+        "max_hit": 3
     },
     "CustomStageProbeFirstActivityCard": {
         "recognition": {"type": "And", "param": {"all_of": ["__CustomStageActivityCardsAvailable"]}},
@@ -1137,6 +1141,7 @@
             "CustomStageScoreBefore",
             "CustomStageScoreResumeList",
             "CustomStageOpenIntermediate",
+            "CustomStageOpenCard",
             "CustomStageAttackEntry",
             "CustomStageOpenEntry",
             "CustomStageOpenLimitedActivities"

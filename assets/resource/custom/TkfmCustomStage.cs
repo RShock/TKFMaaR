@@ -42,7 +42,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     internal const string MealSeedKey = "demon_meal_35_seeded";
     internal const int MealCost = 35;
     internal const string MealEntry = PresetImagesFolder + "/" + MealProfileId + "/entry.png";
-    private const string MealCard = PresetImagesFolder + "/" + MealProfileId + "/card.png";
+    internal const int CardLeft = 70, CardTop = 653, CardWidth = 580, CardHeight = 103;
     private const string PresetImagesFolder = "CustomStage/Presets";
     private const string UserImagesFolder = "UserStages";
     private const string ChristmasPresetFolder = PresetImagesFolder + "/" + ChristmasProfileId;
@@ -191,28 +191,26 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     {
         var profile = ResolveStageProfile(context, processor);
         var plan = new StagePlan(processor, profile);
-        var overrides = ActivityEntryOverrides(plan.Entry);
+        // The original Christmas preset used a banner. Its bundled normal card is still available to old copies.
+        bool christmas = string.Equals(plan.Entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase);
+        bool meal = string.Equals(plan.Entry, MealEntry, StringComparison.OrdinalIgnoreCase);
+        string entry = christmas ? TemplatePath(plan.Resource, ChristmasPresetFolder + "/normal_card.png") : plan.Entry;
+        bool cardOnly = meal || christmas || (bool?)profile["entry_card"] == true;
+        var overrides = ActivityEntryOverrides(entry, cardOnly);
         if (plan.HasIntermediate)
         {
             overrides["CustomStageIntermediateImage"] = StageImage(plan.Resource, plan.Intermediate);
             overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
         }
         ApplySelectionRoute(context, overrides, plan);
-        if (string.Equals(plan.Entry, MealEntry, StringComparison.OrdinalIgnoreCase))
+        if (meal)
         {
-            ApplyPresetEntry(overrides, TemplatePath(plan.Resource, MealCard), plan.Entry, MealProfileName);
             // The counter in the score ROI is an exchange item balance, not an event score.
             overrides["CustomStageScoreConfig"] = new JObject { ["attach"] = new JObject { ["skip_score"] = true } };
             processor.AddLog("[自定义关卡] 魔界饭：不读取活动分数，不按积分限制刷取。", changeColor: false);
         }
-        else if (string.Equals(plan.Entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
-        {
-            // Existing user copies can still reference the original artwork.
-            ApplyPresetEntry(overrides, TemplatePath(plan.Resource, ChristmasPresetFolder + "/normal_card.png"),
-                TemplatePath(plan.Resource, ChristmasPresetFolder + "/normal_banner.png"), "普通版飙雪女郎");
-        }
         ApplyStaminaRules(context, overrides, plan.Cost);
-        processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={plan.Entry}" +
+        processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={entry}" +
             $"，中间入口={(plan.HasIntermediate ? plan.Intermediate : "无")}，关卡={(plan.Route == StageRoute.ByCost ? "随机搜索" : plan.Stage)}。" +
             plan.Description + "。", changeColor: false);
         return RunStageTask(context, processor, "CustomStageWithRecovery", overrides);
@@ -228,9 +226,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         return result.Status == MaaJobStatus.Succeeded;
     }
 
-    private static JObject ActivityEntryOverrides(string entry)
+    private static JObject ActivityEntryOverrides(string entry, bool cardOnly)
     {
-        return new JObject
+        var overrides = new JObject
         {
             // After the score check, resume the verified list or reopen the activity.
             ["DailyStaminaBattleStartAttempt"] = new JObject
@@ -239,10 +237,11 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             },
             ["DailyStaminaPresetRouteStart"] = new JObject { ["next"] = new JArray("CustomStageActivityRouter") },
             ["CustomStageOpenLimitedActivities"] = new JObject { ["enabled"] = true },
-            ["CustomStageEntryImage"] = ImageRecognition(entry, new JArray(0, 160, 720, 1000)),
-            ["__CustomStageEntryBannerMatch"] = ImageRecognition(entry, new JArray(70, 252, 580, 397)),
-            ["__CustomStageEntrySelectedTitleMatch"] = ImageRecognition(entry, new JArray(70, 750, 580, 100)),
-            ["__CustomStageEntryFirstCardMatch"] = ImageRecognition(entry, new JArray(70, 653, 194, 103)),
+            ["__CustomStageEntryCardMatch"] = ImageRecognition(entry, new JArray(CardLeft, CardTop, CardWidth, CardHeight)),
+            // Old recordings have no crop coordinates. Try the card row first, then their original image route.
+            ["CustomStageAttackEntry"] = new JObject { ["enabled"] = !cardOnly },
+            ["CustomStageOpenEntry"] = new JObject { ["enabled"] = !cardOnly },
+            ["CustomStageProbeFirstActivityCard"] = new JObject { ["enabled"] = !cardOnly },
             ["DailyStaminaReturnMainFromStageList"] = new JObject
             {
                 ["recognition"] = new JObject
@@ -260,6 +259,13 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 ["action"] = new JObject { ["type"] = "DoNothing" }, ["next"] = new JArray()
             }
         };
+        if (!cardOnly)
+        {
+            overrides["CustomStageEntryImage"] = ImageRecognition(entry, new JArray(0, 160, 720, 1000));
+            overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(entry, new JArray(70, 252, 580, 397));
+            overrides["__CustomStageEntrySelectedTitleMatch"] = ImageRecognition(entry, new JArray(70, 750, 580, 100));
+        }
+        return overrides;
     }
 
     private static JObject StageImage(string resource, string path) =>
@@ -345,35 +351,6 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(nodes), ["box_index"] = 0 }
     };
 
-    private static void ApplyPresetEntry(JObject overrides, string card, string banner, string activity)
-    {
-        // The thumbnail selects the event; only the large preview authorizes entry.
-        overrides["CustomStageEntryImage"] = ImageRecognition(card, new JArray(70, 653, 580, 103));
-        overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(banner, new JArray(70, 252, 580, 397));
-        overrides["__CustomStageConfiguredEventSelected"] = new JObject
-        {
-            ["recognition"] = AllOf("__CustomStageEntryBannerMatch")
-        };
-        overrides["CustomStageProbeFirstActivityCard"] = new JObject { ["enabled"] = false };
-        overrides["CustomStageAttackEntry"] = new JObject
-        {
-            ["action"] = new JObject
-            {
-                ["param"] = new JObject
-                {
-                    ["custom_action_param"] = new JObject
-                    {
-                        ["recheck_roi"] = new JArray(268, 1070, 184, 162), ["log_input"] = true
-                    }
-                }
-            },
-            ["focus"] = new JObject
-            {
-                ["Node.Action.Succeeded"] = $"自定义关卡：已复核{activity}大图并点击进击。"
-            }
-        };
-    }
-
     private static void ApplyImageRoute(JObject overrides, bool scoreAtIntermediate)
     {
         // Recognize the two configured destinations again after every click or interruption.
@@ -385,6 +362,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         }
         next.Add("CustomStageScoreResumeList");
         next.Add("CustomStageOpenExpedition");
+        next.Add("CustomStageOpenCard");
         next.Add("CustomStageAttackEntry");
         next.Add("CustomStageOpenEntry");
         next.Add("CustomStageOpenLimitedActivities");
@@ -866,8 +844,12 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         string allowedFolder = Path.GetFullPath(Path.Combine(imageRoot, bundled ? PresetImagesFolder : UserImagesFolder))
             + Path.DirectorySeparatorChar;
         string path = Path.GetFullPath(Path.Combine(imageRoot, relative));
-        if (!path.StartsWith(allowedFolder, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
-            throw new InvalidOperationException("配置截图缺失，请重新截取并保存配置");
+        if (!path.StartsWith(allowedFolder, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("配置截图路径无效，请重新选择关卡");
+        if (!File.Exists(path))
+            throw new InvalidOperationException(bundled
+                ? $"缺少预置关卡图片 {image}，请重新加载资源或更新完整包"
+                : $"配置截图缺失：{image}，请重新截取并保存配置");
         using (var bitmap = SKBitmap.Decode(path))
             if (bitmap == null || bitmap.Width < 16 || bitmap.Height < 16 || bitmap.Width > 720 || bitmap.Height > 1280)
                 throw new InvalidOperationException("配置截图损坏或大小无效，请重新截取");
@@ -965,6 +947,7 @@ internal sealed class CustomStageUI : IDisposable
             // Renames are harmless. Changed cost or image paths can redirect a battle.
             foreach (var key in new[] { "cost", "entry", "intermediate", "stage", "page" })
                 record[key] = matches[0][key]?.DeepClone();
+            if ((bool?)matches[0]["entry_card"] == true) record["entry_card"] = true;
         }
         else if (!string.IsNullOrEmpty(profileId) || string.IsNullOrEmpty(caseName) || caseName == UnresolvedStaminaCase)
             throw new InvalidOperationException("关卡选择缺失或冲突");
@@ -1458,6 +1441,80 @@ internal sealed class CustomStageUI : IDisposable
 
 internal enum CustomStageImageRole { Entry, Intermediate, Stage }
 
+// Examples are compressed excerpts of device captures, never recognition templates.
+internal static class CustomStageExamples
+{
+    internal static Button Help(Window owner, string resource, CustomStageImageRole role)
+    {
+        string label = CustomStageCapture.ImageLabel(role) + "截图示例";
+        var button = new Button
+        {
+            Content = "?", Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, CornerRadius = new CornerRadius(14),
+            FontSize = 16, FontWeight = FontWeight.SemiBold, Padding = new Thickness(0),
+            HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+            VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+        };
+        ToolTip.SetTip(button, label);
+        Avalonia.Automation.AutomationProperties.SetName(button, label);
+        button.Click += async (_, __) =>
+        {
+            try { await Show(owner, resource, role, label); }
+            catch (Exception ex) { LoggerHelper.Error("TKFMaa 截图示例：" + ex.Message); }
+        };
+        return button;
+    }
+
+    private static async Task Show(Window owner, string resource, CustomStageImageRole role, string label)
+    {
+        // Coordinates are in the 720p excerpt's local space. Scale frame and image as a single visual.
+        var (file, width, height, box, tip) = role switch
+        {
+            CustomStageImageRole.Intermediate => ("intermediate", 480, 320, new Rect(317, 100, 84, 88),
+                "进入活动后，还要再点一次才能看到关卡列表时，框选按钮上的固定图案，例如红框里的小屋。直接进入地图的活动请留空。"),
+            CustomStageImageRole.Stage => ("stage", 560, 300, new Rect(92, 204, 122, 40),
+                "固定刷某一关时，只框选关卡名称，例如红框里的「过弯特训」。避开星级和体力数字。按体力随机找关时请留空。"),
+            _ => ("entry", 600, 360, new Rect(48, 203, 120, 45),
+                "活动封面（大图）可能随版本变化，请优先截取下方的小图。在三个位置中找到目标活动，只框选一张小图里的名称或标志，不要把相邻小图框进来。")
+        };
+        var dialog = new Window
+        {
+            Title = label, Width = 500, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
+        };
+        var body = new StackPanel { Spacing = 12, Margin = new Thickness(20) };
+        body.Children.Add(new TextBlock { Text = label, FontSize = 18, FontWeight = FontWeight.SemiBold });
+        var path = Path.Combine(resource, "custom", "examples", file + ".jpg");
+        using var bitmap = File.Exists(path) ? new Bitmap(path) : null;
+        if (bitmap != null)
+        {
+            var canvas = new Canvas { Width = width, Height = height };
+            canvas.Children.Add(new Image { Source = bitmap, Width = width, Height = height, Stretch = Stretch.Fill });
+            // Keep the outline outside the recommended crop so it doesn't obscure text.
+            void Outline(IBrush brush, double thickness)
+            {
+                var rect = new Rectangle
+                {
+                    Stroke = brush, StrokeThickness = thickness,
+                    Width = box.Width + 8, Height = box.Height + 8, RadiusX = 4, RadiusY = 4
+                };
+                Canvas.SetLeft(rect, box.X - 4); Canvas.SetTop(rect, box.Y - 4);
+                canvas.Children.Add(rect);
+            }
+            Outline(Brushes.White, 7);
+            Outline(Brushes.Red, 4);
+            body.Children.Add(new Viewbox { Child = canvas, Stretch = Stretch.Uniform, Height = 460.0 * height / width });
+        }
+        body.Children.Add(new TextBlock { Text = tip, TextWrapping = TextWrapping.Wrap });
+        var close = new Button { Content = "知道了", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
+        close.Click += (_, __) => dialog.Close();
+        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(); } };
+        body.Children.Add(close);
+        dialog.Content = body;
+        await dialog.ShowDialog(owner);
+    }
+}
+
 internal sealed class CustomStageDraft
 {
     internal readonly JObject Data;
@@ -1529,13 +1586,13 @@ internal sealed class CustomStageEditor : Window
         form.Children.Add(name);
         form.Children.Add(new TextBlock { Text = "每次消耗体力（用于体力不足判断）" });
         form.Children.Add(cost);
-        form.Children.Add(Button("设置活动入口截图", async () => await Capture(CustomStageImageRole.Entry)));
+        AddCaptureRow("设置活动入口截图", CustomStageImageRole.Entry);
         form.Children.Add(entryPreview);
-        form.Children.Add(Button("设置中间入口截图（可选）", async () => await Capture(CustomStageImageRole.Intermediate)));
+        AddCaptureRow("设置中间入口截图（可选）", CustomStageImageRole.Intermediate);
         form.Children.Add(intermediatePreview);
         clearIntermediate = Button("清除中间入口截图", ClearIntermediate);
         form.Children.Add(clearIntermediate);
-        form.Children.Add(Button("设置关卡截图", async () => await Capture(CustomStageImageRole.Stage)));
+        AddCaptureRow("设置关卡截图", CustomStageImageRole.Stage);
         form.Children.Add(randomStageHint);
         form.Children.Add(unsupportedCost);
         form.Children.Add(stagePreview);
@@ -1618,6 +1675,14 @@ internal sealed class CustomStageEditor : Window
             status.Text = explicitId.Length > 0
                 ? "当前任务选择的关卡已删除或未配置，请从列表重新选择，不能沿用其他配置的截图。"
                 : "当前任务尚未选择自定义关卡，请先选择或新增配置。";
+    }
+
+    private void AddCaptureRow(string label, CustomStageImageRole role)
+    {
+        var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+        row.Children.Add(Button(label, async () => await Capture(role)));
+        row.Children.Add(CustomStageExamples.Help(this, resource, role));
+        form.Children.Add(row);
     }
 
     private static Button Button(string text, Action action)
@@ -1856,6 +1921,8 @@ internal sealed class CustomStageEditor : Window
                     break;
                 default:
                     selected.Entry = result.Template;
+                    if (result.IsCard) selected.Data["entry_card"] = true;
+                    else selected.Data.Remove("entry_card");
                     break;
             }
             Load();
@@ -1996,6 +2063,7 @@ internal sealed class CustomStageEditor : Window
 internal sealed class CustomStageSelection
 {
     internal byte[] Template, Page;
+    internal bool IsCard;
 }
 
 internal sealed class CustomStageCapture : Window
@@ -2038,7 +2106,7 @@ internal sealed class CustomStageCapture : Window
         {
             CustomStageImageRole.Stage => "找到目标关卡。点击“截取”，再框选关卡名称。",
             CustomStageImageRole.Intermediate => "进入活动，找到通往关卡列表的按钮。点击“截取”，再框选按钮上的稳定图案。",
-            _ => "在游戏中打开“出征 → 限时活动”。点击“截取”，再框选目标活动。"
+            _ => "打开“出征 → 限时活动”，点击“截取”。大封面可能随版本变化，优先框选下方一张活动小图中的名称或标志。"
         };
         canvas.Children.Add(image); canvas.Children.Add(selection);
         canvas.PointerPressed += (_, e) =>
@@ -2087,7 +2155,9 @@ internal sealed class CustomStageCapture : Window
                 finally { if (!closed) refresh.IsEnabled = true; }
             }
             canSelect = true;
-            hint.Text = "拖框选中" + ImageLabel(role) + "的稳定文字或图案，避开倒计时和动画。";
+            hint.Text = role == CustomStageImageRole.Entry
+                ? "优先框选大封面下方的目标小图，只截一张卡内的名称或标志。点击问号查看示例。"
+                : "拖框选中" + ImageLabel(role) + "的稳定文字或图案，避开倒计时和动画。";
             message.Text = "画面已冻结。按住鼠标左键并拖动，框选需要识别的图片。";
         };
         refresh.Click += async (_, __) =>
@@ -2104,6 +2174,9 @@ internal sealed class CustomStageCapture : Window
             {
                 EnsureLiveView();
                 var result = new CustomStageSelection { Template = TkfmCustomStage.Crop(frame, left, top, width, height) };
+                result.IsCard = role == CustomStageImageRole.Entry
+                    && left >= TkfmCustomStage.CardLeft && left + width <= TkfmCustomStage.CardLeft + TkfmCustomStage.CardWidth
+                    && top >= TkfmCustomStage.CardTop && top + height <= TkfmCustomStage.CardTop + TkfmCustomStage.CardHeight;
                 if (captureListMarker) result.Page = TkfmCustomStage.Crop(frame, 50, 60, 600, 80);
                 Close(result);
             }
@@ -2120,7 +2193,12 @@ internal sealed class CustomStageCapture : Window
         var buttons = new WrapPanel();
         foreach (var button in new[] { freeze, refresh, confirm, exit }) { button.Margin = new Thickness(0, 0, 8, 4); buttons.Children.Add(button); }
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(16) };
-        grid.Children.Add(hint);
+        var header = new DockPanel();
+        var help = CustomStageExamples.Help(this, resource, role);
+        help.Margin = new Thickness(10, 0, 0, 0);
+        DockPanel.SetDock(help, Dock.Right);
+        header.Children.Add(help); header.Children.Add(hint);
+        grid.Children.Add(header);
         var viewer = new Viewbox { Child = canvas, Stretch = Stretch.Uniform, Margin = new Thickness(0, 10) };
         Grid.SetRow(viewer, 1); grid.Children.Add(viewer);
         Grid.SetRow(message, 2); message.Margin = new Thickness(0, 5); grid.Children.Add(message);
