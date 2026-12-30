@@ -199,9 +199,10 @@ def page_offset(first: Page, second: Page, moving_right: bool = False) -> int | 
 
 
 def selected(page: Page, card: Card) -> bool:
-    left = card.left + 12
+    # After a forward swipe the selected card can straddle the left edge.
+    left = max(STRIP_LEFT, card.left + 12)
     right = card.left + CARD_WIDTH - 12
-    if left < STRIP_LEFT or right > STRIP_RIGHT:
+    if right - left < 32 or right > STRIP_RIGHT:
         return False
     top = page.image[598:603, left:right].astype(np.int16)
     bottom = page.image[918:923, left:right].astype(np.int16)
@@ -338,7 +339,6 @@ class RosterScan:
         if forward:
             begin = min(632, page.cards[-1].icon_x + 14)
             anchor = next((card for card in reversed(page.cards) if card.fully_visible), page.cards[-1])
-            # Keep enough of the rightmost complete card to align the next frame.
             distance = min(250 if short else 424, max(80, anchor.icon_x - 86))
             end = max(77, begin - distance)
             duration = 930
@@ -369,7 +369,8 @@ class RosterScan:
         self.check_running()
         card = page.cards[index]
         if not selected(page, card):
-            if not click_point(self.context, (card.left + CARD_WIDTH // 2, 687)):
+            click_x = (max(STRIP_LEFT, card.left) + card.left + CARD_WIDTH) // 2
+            if not click_point(self.context, (click_x, 687)):
                 raise ScanError("选卡点击未成功发送")
             current = self.stable_page(previous=page, target=index)
         else:
@@ -397,9 +398,11 @@ class RosterScan:
                 if confirmed_id is not None:
                     evidence = votes[confirmed_id]
                     exact_names = [label for distance, label in evidence if distance == 0]
-                    if confirmed_id not in self.seen_ids:
+                    # Give fuzzy repeats the remaining reads to resolve to a different ID.
+                    repeat = confirmed_id in self.seen_ids
+                    if not repeat or len(exact_names) >= 2 or attempt + 1 == MAX_CARD_READS:
                         confirmed_name = exact_names[0] if exact_names else SSR[confirmed_id]["sc"]
-                        if len(exact_names) < 2:
+                        if not repeat and len(exact_names) < 2:
                             print(
                                 f"[扫描角色卡池] 第{len(self.entries) + 1}张通过编辑距离复核为"
                                 f"{confirmed_name}（ID {confirmed_id}），OCR={readings!r}，"
@@ -473,7 +476,8 @@ class RosterScan:
         ocr_candidates: list[str] | None = None,
     ) -> None:
         if card_id in self.seen_ids:
-            raise ScanError(f"重复读到角色 {name}（ID {card_id}）")
+            print(f"[扫描角色卡池] 跳过已读取角色 {name}（ID {card_id}）。", flush=True)
+            return
         if card_id is not None:
             self.seen_ids.add(card_id)
         entry = {"name": name, "id": card_id}
@@ -503,34 +507,37 @@ class RosterScan:
     def scan(self) -> None:
         page = self.rewind()
         print("[扫描角色卡池] 已定位列表起点，开始逐张读取。", flush=True)
-        origin = stationary = 0
+        # The cursor advances even when a repeated ID adds no export row.
+        index = stationary = 0
         for _ in range(MAX_SWIPES):
-            while len(self.entries) < origin + len(page.cards):
-                index = len(self.entries) - origin
-                if index < 0:
-                    raise ScanError("翻页后有未读取卡片位于当前画面左侧")
-                if not page.cards[index].fully_visible:
+            while index < len(page.cards):
+                # Left-clipped cards still show the numeral. Defer only the right edge.
+                if page.cards[index].left + CARD_WIDTH > STRIP_RIGHT + 2:
                     break
                 page, offset = self.read_card(page, index)
-                origin += offset
+                index = index - offset + 1
 
             new = self.swipe(page, forward=True, short=stationary > 0)
             if same_view(page, new):
                 stationary += 1
                 if stationary >= 2:
-                    if self.entries and len(self.entries) == origin + len(new.cards) and new.cards[-1].fully_visible:
+                    if self.entries and index == len(new.cards) and new.cards[-1].fully_visible:
                         self.resolve_levels()
                         return
                     raise ScanError("列表无法继续滑动，但尾部卡片未能全部读完")
             else:
                 offset = page_offset(page, new, moving_right=True)
-                if offset is None or origin + offset > len(self.entries):
-                    raise ScanError("无法用重叠卡片确认翻页连续性")
-                unread = len(self.entries) - origin - offset
-                if 0 <= unread < len(new.cards) and new.cards[unread].left < STRIP_LEFT - 2:
-                    raise ScanError("下一张未读取的卡片已被左侧遮挡")
+                if offset is not None and offset <= index:
+                    index -= offset
+                else:
+                    # Even a selected card may be new. Read from the left and let
+                    # confirmed IDs handle any repeats instead of guessing a gap.
+                    index = 0
+                    print(
+                        f"[扫描角色卡池] 未匹配到翻页重叠，已记录 {len(self.entries)} 张，从左侧继续读取。",
+                        flush=True,
+                    )
                 stationary = 0
-                origin += offset
             page = new
         raise ScanError("超过滑动上限，未确认卡池末尾")
 
