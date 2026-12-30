@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 OPTION_NAME = "体力消耗关卡"
-CHRISTMAS_PRESET = "圣诞45体"
+CUSTOM_STAGE_PRESET = "魔界饭"
 REGULAR_AUTO_CLEAR_MODE = "regular_auto_clear"
 REGULAR_AUTO_CLEAR_SENTINEL = "__REGULAR_ACTIVITY_CLEAR__"
 
@@ -528,8 +528,8 @@ def build_cases(config):
     )
     # Keep old indices stable. The extension resolves this initial selection to
     # the instance's preset and records it before any stamina task can run.
-    if config.get("default_case") == CHRISTMAS_PRESET:
-        cases.append({"name": CHRISTMAS_PRESET})
+    if config.get("default_case") == CUSTOM_STAGE_PRESET:
+        cases.append({"name": CUSTOM_STAGE_PRESET})
     return cases
 
 

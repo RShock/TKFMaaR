@@ -217,6 +217,7 @@ internal static class UserDataMigration
             if (instance["TaskItems"] is not JsonArray tasks) continue;
             var original = instance.DeepClone();
             SplitDailyAffairs(instance, tasks, definition);
+            RetireChristmasStage(root, Path.GetFileNameWithoutExtension(path), instance, tasks);
             ShopOptionsMigration.Apply(instance, tasks, definition);
             var launch = tasks.OfType<JsonObject>().FirstOrDefault(task => task["entry"]?.ToString() == "GameLoginStart");
             if (launch != null)
@@ -281,6 +282,82 @@ internal static class UserDataMigration
             current.Insert(index, daily["name"]?.ToString() + "<|||>" + entry);
         }
         instance[marker] = true;
+    }
+
+    // Only TaskItems holds configured copies. Keep the stamina catalogue entry in CurrentTasks
+    // so MFA does not recreate a removed row with the new event or inherit its spending options.
+    private static void RetireChristmasStage(string root, string instanceId, JsonObject instance, JsonArray tasks)
+    {
+        const string marker = "TkfmRetiredChristmas45V1";
+        if (instance[marker] is JsonValue flag && flag.TryGetValue<bool>(out bool retired) && retired) return;
+        const string id = "tkfm-christmas-45";
+        const string name = "圣诞45体";
+        const string folder = "CustomStage/Presets/tkfm-christmas-45/";
+        int originalCount = tasks.Count;
+        var config = instance["TkfmCustomStageProfilesV1"] as JsonObject;
+        var profiles = config?["profiles"] as JsonArray;
+        if (config != null && (config["version"]?.ToString() != "1" || profiles == null)) return;
+        var matches = profiles?.OfType<JsonObject>().Where(p => p["id"]?.ToString() == id).ToArray() ?? [];
+        if (matches.Length > 1) return;
+        var preset = matches.FirstOrDefault();
+        static string? PathOf(JsonObject profile, string key) => profile[key]?.ToString().Replace('\\', '/');
+        if (preset != null)
+        {
+            // Editing or overwriting a preset can keep its ID. Never retire such a user profile.
+            if (preset["name"]?.ToString() != name || preset["cost"]?.ToString() != "45"
+                || PathOf(preset, "entry") is not (folder + "entry.png" or "DailyStamina/ChristmasEvent720.png")
+                || PathOf(preset, "intermediate") is not (folder + "intermediate.png" or "DailyStamina/ChristmasHouse720.png")
+                || PathOf(preset, "stage") is not (folder + "stage.png" or "DailyStamina/ChristmasTraining03_720.png")
+                || PathOf(preset, "page") is not (null or "" or "DailyStamina/ChristmasStageList720.png")) return;
+            profiles!.Remove(preset);
+            if (config!["selected"]?.ToString() == id) config["selected"] = "";
+        }
+
+        bool nameInUse = profiles?.OfType<JsonObject>().Any(p => p["name"]?.ToString().Trim() == name) == true;
+        foreach (var row in tasks.OfType<JsonObject>().Where(t => t["entry"]?.ToString() is "DailyStaminaStart" or "CustomStageStart").ToArray())
+        {
+            var options = row["option"] as JsonArray;
+            var stage = options?.OfType<JsonObject>().FirstOrDefault(o => o["name"]?.ToString() == "体力消耗关卡");
+            var data = stage?["data"] as JsonObject;
+            var child = (stage?["sub_options"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(o => o["name"]?.ToString() == "自定义关卡编号");
+            var patch = (row["pipeline_override"] as JsonObject)?["CustomStageConfig"] as JsonObject;
+            var legacy = options?.OfType<JsonObject>().FirstOrDefault(o => o["name"]?.ToString() == "自定义关卡配置名");
+            string? choice = data?["stamina_case_name"]?.ToString();
+            string? oldName = (legacy?["data"] as JsonObject)?["配置名"]?.ToString().Trim();
+            if (choice is not (null or "" or name or "__TKFM_CUSTOM_STAGE__" or "__TKFM_STAMINA_RESELECT__")
+                || oldName is not (null or "" or name)) continue;
+            var ids = new[] { data?["custom_stage_profile_id"], (child?["data"] as JsonObject)?["profile_id"],
+                (patch?["attach"] as JsonObject)?["profile_id"] }
+                .Select(value => value?.ToString().Trim()).Where(value => !string.IsNullOrEmpty(value)).ToArray();
+            if (ids.Any(value => value != id)) continue;
+            bool namedPreset = !nameInUse && (choice == name || (oldName == name && preset != null));
+            if (ids.Length == 0 && !namedPreset && choice != "__TKFM_CUSTOM_STAGE__") continue;
+
+            // A row with an independent record must never be deleted on a conflicting transport ID.
+            string? rowId = data?["stamina_row_id"]?.ToString();
+            if (!string.IsNullOrEmpty(rowId))
+            {
+                if (!Guid.TryParseExact(rowId, "N", out _)) continue;
+                string record = Path.Combine(root, "userdata", "stamina",
+                    Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(instanceId)), rowId + ".json");
+                try
+                {
+                    CheckPath(root, record);
+                    if (File.Exists(record))
+                    {
+                        var saved = ReadObject(record);
+                        if (saved["profile_id"]?.ToString() != id || saved["case_name"]?.ToString() != "__TKFM_CUSTOM_STAGE__")
+                            continue;
+                        tasks.Remove(row);
+                        continue;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { continue; }
+            }
+            if (ids.Length > 0 || namedPreset) tasks.Remove(row);
+        }
+        if (preset != null || tasks.Count != originalCount) instance[marker] = true;
     }
 
     private static void MigrateSchedule(JsonObject instance, JsonArray tasks, JsonObject launch)

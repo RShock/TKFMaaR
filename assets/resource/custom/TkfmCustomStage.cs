@@ -37,7 +37,12 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     internal const string ConfigKey = "TkfmCustomStageProfilesV1";
     internal const string ChristmasProfileId = "tkfm-christmas-45";
     internal const string ChristmasProfileName = "圣诞45体";
-    internal const string ChristmasSeedKey = "christmas_profile_seeded";
+    internal const string MealProfileId = "tkfm-demon-meal-35";
+    internal const string MealProfileName = "魔界饭";
+    internal const string MealSeedKey = "demon_meal_35_seeded";
+    internal const int MealCost = 35;
+    internal const string MealEntry = PresetImagesFolder + "/" + MealProfileId + "/entry.png";
+    private const string MealCard = PresetImagesFolder + "/" + MealProfileId + "/card.png";
     private const string PresetImagesFolder = "CustomStage/Presets";
     private const string UserImagesFolder = "UserStages";
     private const string ChristmasPresetFolder = PresetImagesFolder + "/" + ChristmasProfileId;
@@ -193,8 +198,19 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             overrides["CustomStageOpenIntermediate"] = new JObject { ["enabled"] = true };
         }
         ApplySelectionRoute(context, overrides, plan);
-        if (string.Equals(plan.Entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
-            ApplyChristmasNormalEntry(overrides, plan.Resource);
+        if (string.Equals(plan.Entry, MealEntry, StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyPresetEntry(overrides, TemplatePath(plan.Resource, MealCard), plan.Entry, MealProfileName);
+            // The counter in the score ROI is an exchange item balance, not an event score.
+            overrides["CustomStageScoreConfig"] = new JObject { ["attach"] = new JObject { ["skip_score"] = true } };
+            processor.AddLog("[自定义关卡] 魔界饭：不读取活动分数，不按积分限制刷取。", changeColor: false);
+        }
+        else if (string.Equals(plan.Entry, ChristmasPresetFolder + "/entry.png", StringComparison.OrdinalIgnoreCase))
+        {
+            // Existing user copies can still reference the original artwork.
+            ApplyPresetEntry(overrides, TemplatePath(plan.Resource, ChristmasPresetFolder + "/normal_card.png"),
+                TemplatePath(plan.Resource, ChristmasPresetFolder + "/normal_banner.png"), "普通版飙雪女郎");
+        }
         ApplyStaminaRules(context, overrides, plan.Cost);
         processor.AddLog($"[自定义关卡] 使用配置“{(string)profile["name"]}”，ID={(string)profile["id"]}，入口={plan.Entry}" +
             $"，中间入口={(plan.HasIntermediate ? plan.Intermediate : "无")}，关卡={(plan.Route == StageRoute.ByCost ? "随机搜索" : plan.Stage)}。" +
@@ -329,12 +345,9 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         ["type"] = "And", ["param"] = new JObject { ["all_of"] = new JArray(nodes), ["box_index"] = 0 }
     };
 
-    private static void ApplyChristmasNormalEntry(JObject overrides, string resource)
+    private static void ApplyPresetEntry(JObject overrides, string card, string banner, string activity)
     {
-        // Hard Mode shares the title suffix. Select by card artwork and authorize
-        // entry only from the normal event's large preview, even after a reorder.
-        string card = TemplatePath(resource, ChristmasPresetFolder + "/normal_card.png");
-        string banner = TemplatePath(resource, ChristmasPresetFolder + "/normal_banner.png");
+        // The thumbnail selects the event; only the large preview authorizes entry.
         overrides["CustomStageEntryImage"] = ImageRecognition(card, new JArray(70, 653, 580, 103));
         overrides["__CustomStageEntryBannerMatch"] = ImageRecognition(banner, new JArray(70, 252, 580, 397));
         overrides["__CustomStageConfiguredEventSelected"] = new JObject
@@ -356,7 +369,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             },
             ["focus"] = new JObject
             {
-                ["Node.Action.Succeeded"] = "自定义关卡：已复核普通版飙雪女郎大图并点击进击。"
+                ["Node.Action.Succeeded"] = $"自定义关卡：已复核{activity}大图并点击进击。"
             }
         };
     }
@@ -439,14 +452,18 @@ public sealed class TkfmCustomStage : IMaaCustomAction
     {
         if (!context.GetNodeData("CustomStageScoreConfig", out var raw)) return false;
         var settings = JObject.Parse(raw)["attach"];
-        bool protect = (bool?)settings?["enabled"] ?? true;
+        bool skipScore = (bool?)settings?["skip_score"] == true;
+        bool protect = !skipScore && ((bool?)settings?["enabled"] ?? true);
         int limit = (int?)settings?["limit_thousands"] ?? 150;
         if (limit < 1 || limit > 999) limit = 150;
-        int? score = ReadActivityScore(context);
+        int? score = skipScore ? null : ReadActivityScore(context);
         if (Cancelled(context, processor)) return false;
-        string label = phase == "before" ? "刷取前" : "刷取后";
-        processor.AddLog("[自定义关卡] " + label + "分数："
-            + (score?.ToString("N0", CultureInfo.InvariantCulture) ?? "未识别到分数，本次不设分数上限"), changeColor: false);
+        if (!skipScore)
+        {
+            string label = phase == "before" ? "刷取前" : "刷取后";
+            processor.AddLog("[自定义关卡] " + label + "分数："
+                + (score?.ToString("N0", CultureInfo.InvariantCulture) ?? "未识别到分数，本次不设分数上限"), changeColor: false);
+        }
 
         // A scoreless start uses the normal battle/sweep route. A protected round must
         // replace the previous budget even when the current screen has no readable score.
@@ -787,21 +804,6 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         if (config.HasValues && (int?)config["version"] != 1)
             throw new InvalidOperationException("配置版本不受支持，请使用对应版本的助手");
         bool changed = false;
-        if ((bool?)config[ChristmasSeedKey] != true)
-        {
-            config["version"] = 1;
-            config[ChristmasSeedKey] = true;
-            var profiles = config["profiles"] as JArray ?? new JArray();
-            if (config["profiles"] is not JArray) config["profiles"] = profiles;
-            var names = profiles.OfType<JObject>().Select(profile => ((string)profile["name"])?.Trim())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            string name = ChristmasProfileName;
-            for (int suffix = 2; names.Contains(name); suffix++) name = $"{ChristmasProfileName} ({suffix})";
-            var profile = new JObject { ["id"] = ChristmasProfileId, ["name"] = name, ["cost"] = 45 };
-            foreach (var image in PresetImageMigrations) profile[image.Field] = image.NewPath;
-            profiles.AddFirst(profile);
-            changed = true;
-        }
         if (config["profiles"] is JArray savedProfiles)
             foreach (var profile in savedProfiles.OfType<JObject>())
             {
@@ -814,6 +816,27 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 if (((string)profile["page"])?.Replace('\\', '/') == LegacyChristmasList)
                     changed |= profile.Remove("page");
             }
+        if ((bool?)config[MealSeedKey] != true)
+        {
+            config["version"] = 1;
+            config[MealSeedKey] = true;
+            var profiles = config["profiles"] as JArray ?? new JArray();
+            if (config["profiles"] is not JArray) config["profiles"] = profiles;
+
+            // Startup migration retires the original Christmas rows before MFA loads any tasks.
+            if (!profiles.OfType<JObject>().Any(p => (string)p["id"] == MealProfileId))
+            {
+                var names = profiles.OfType<JObject>().Select(p => ((string)p["name"])?.Trim())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                string name = MealProfileName;
+                for (int suffix = 2; names.Contains(name); suffix++) name = $"{MealProfileName} ({suffix})";
+                profiles.AddFirst(new JObject
+                {
+                    ["id"] = MealProfileId, ["name"] = name, ["cost"] = MealCost, ["entry"] = MealEntry
+                });
+            }
+            changed = true;
+        }
         if (changed) processor.InstanceConfiguration.SetValue(ConfigKey, (JObject)config.DeepClone());
         return config;
     }
@@ -1160,14 +1183,21 @@ internal sealed class CustomStageUI : IDisposable
                 {
                     // A newly added task gets a distinct preset case. Never reinterpret old index 0 or 1.
                     if (name.Length == 0 && id.Length == 0 && option.Data is not { Count: > 0 }
-                        && definition.DefaultCase == TkfmCustomStage.ChristmasProfileName
+                        && definition.DefaultCase == TkfmCustomStage.MealProfileName
                         && option.Index is int initial && initial >= 0
                         && definition.Cases.ElementAtOrDefault(initial)?.Name == definition.DefaultCase)
                     {
-                        var preset = SelectionRecord(processor, CaseName, TkfmCustomStage.ChristmasProfileId);
-                        if ((int?)preset["cost"] != 45 || string.IsNullOrWhiteSpace((string)preset["stage"]))
-                            throw new InvalidOperationException("预置活动关卡已更改，无法确认是 45 体关卡");
-                        name = TkfmCustomStage.ChristmasProfileName;
+                        name = TkfmCustomStage.MealProfileName;
+                    }
+                    if (name == TkfmCustomStage.MealProfileName && (id.Length == 0 || id == TkfmCustomStage.MealProfileId))
+                    {
+                        var preset = SelectionRecord(processor, CaseName, TkfmCustomStage.MealProfileId);
+                        if ((int?)preset["cost"] != TkfmCustomStage.MealCost || (string)preset["entry"] != TkfmCustomStage.MealEntry
+                            || !string.IsNullOrWhiteSpace((string)preset["intermediate"])
+                            || !string.IsNullOrWhiteSpace((string)preset["stage"]))
+                            throw new InvalidOperationException("预置魔界饭已更改，无法确认是随机 35 体关卡");
+                        name = CaseName;
+                        id = TkfmCustomStage.MealProfileId;
                     }
                     // Old versions stamped the default daily case even when the real choice was lost.
                     // Only a named legacy preset or an explicit custom profile can migrate safely.
@@ -1360,7 +1390,7 @@ internal sealed class CustomStageUI : IDisposable
         string caseName = Field(option, StaminaCaseDataKey);
         string signature = config.ToString(Formatting.None) + "|" + caseName + "|" + id;
         if (row.Signature == signature) return;
-        var choices = definition.Cases.Where(item => item.Name != CaseName && item.Name != TkfmCustomStage.ChristmasProfileName)
+        var choices = definition.Cases.Where(item => item.Name != CaseName && item.Name != TkfmCustomStage.MealProfileName)
             .Select(item => new CustomStageChoice
         {
             Label = string.IsNullOrEmpty(item.DisplayName) ? item.Name : item.DisplayName, StaminaCase = item.Name
@@ -1944,7 +1974,7 @@ internal sealed class CustomStageEditor : Window
             }
             processor.InstanceConfiguration.SetValue(TkfmCustomStage.ConfigKey, new JObject
             {
-                ["version"] = 1, [TkfmCustomStage.ChristmasSeedKey] = true, ["selected"] = selectedId, ["profiles"] = saved
+                ["version"] = 1, [TkfmCustomStage.MealSeedKey] = true, ["selected"] = selectedId, ["profiles"] = saved
             });
             drafts.Clear();
             foreach (var item in saved.OfType<JObject>())
