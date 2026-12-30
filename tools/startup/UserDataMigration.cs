@@ -109,7 +109,7 @@ internal static class UserDataMigration
         {
             CheckPath(root, definitionPath);
             var definition = ReadObject(definitionPath);
-            PlanConfigChanges(root, definition, edits);
+            PlanConfigChanges(root, definition, edits, report);
         }
 
         string target = Path.Combine(root, "userdata", "resource", "image", "UserStages");
@@ -183,7 +183,8 @@ internal static class UserDataMigration
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static void PlanConfigChanges(string root, JsonObject definition, Dictionary<string, JsonObject> edits)
+    private static void PlanConfigChanges(string root, JsonObject definition, Dictionary<string, JsonObject> edits,
+        Action<string> report)
     {
         string configPath = Path.Combine(root, "config", "config.json");
         CheckPath(root, configPath);
@@ -217,7 +218,7 @@ internal static class UserDataMigration
             if (instance["TaskItems"] is not JsonArray tasks) continue;
             var original = instance.DeepClone();
             SplitDailyAffairs(instance, tasks, definition);
-            RetireChristmasStage(root, Path.GetFileNameWithoutExtension(path), instance, tasks);
+            MigrateChristmasStage(root, Path.GetFileNameWithoutExtension(path), instance, tasks, definition, report);
             ShopOptionsMigration.Apply(instance, tasks, definition);
             var launch = tasks.OfType<JsonObject>().FirstOrDefault(task => task["entry"]?.ToString() == "GameLoginStart");
             if (launch != null)
@@ -284,16 +285,89 @@ internal static class UserDataMigration
         instance[marker] = true;
     }
 
-    // Only TaskItems holds configured copies. Keep the stamina catalogue entry in CurrentTasks
-    // so MFA does not recreate a removed row with the new event or inherit its spending options.
-    private static void RetireChristmasStage(string root, string instanceId, JsonObject instance, JsonArray tasks)
+    private const string ChristmasV1 = "TkfmRetiredChristmas45V1";
+    private const string ChristmasV2 = "TkfmRetiredChristmas45V2";
+
+    private static bool Marked(JsonObject instance, string key) =>
+        instance[key] is JsonValue flag && flag.TryGetValue<bool>(out bool done) && done;
+
+    private static void MigrateChristmasStage(string root, string instanceId, JsonObject instance, JsonArray tasks,
+        JsonObject definition, Action<string> report)
     {
-        const string marker = "TkfmRetiredChristmas45V1";
-        if (instance[marker] is JsonValue flag && flag.TryGetValue<bool>(out bool retired) && retired) return;
+        if (Marked(instance, ChristmasV2)) return;
+        if (!Marked(instance, ChristmasV1))
+        {
+            RetireChristmasStage(root, instanceId, instance, tasks);
+            if (Marked(instance, ChristmasV1)) instance[ChristmasV2] = true;
+            return;
+        }
+
+        // V1 alone means 2.9.5 ran. Decide once, even if the user already replaced the row:
+        // a later manual deletion must not trigger another restore.
+        try
+        {
+            RestoreChristmasRows(root, instanceId, tasks, definition);
+            instance[ChristmasV2] = true;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            report($"无法读取 {instanceId} 的体力迁移备份，保留现有配置：{ex.Message}");
+        }
+    }
+
+    private static IEnumerable<string?> StaminaIds(IEnumerable<JsonObject> rows)
+    {
+        foreach (var row in rows.Where(r => r["entry"]?.ToString() is "DailyStaminaStart" or "CustomStageStart"))
+        {
+            var stage = (row["option"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(o => o["name"]?.ToString() == "体力消耗关卡");
+            yield return (stage?["data"] as JsonObject)?["stamina_row_id"]?.ToString();
+        }
+    }
+
+    private static void RestoreChristmasRows(string root, string instanceId, JsonArray tasks, JsonObject definition)
+    {
+        string backup = Path.Combine(root, "backup");
+        CheckPath(root, backup);
+        if (!Directory.Exists(backup)) return;
+        foreach (string directory in Directory.EnumerateDirectories(backup, "userdata-*").OrderDescending(StringComparer.Ordinal))
+        {
+            // Only the timestamped migration snapshots created by Apply, not user-made copies.
+            var parts = Path.GetFileName(directory).Split('-');
+            if (parts.Length != 4 || parts[1].Length != 8 || parts[2].Length != 6
+                || !Guid.TryParseExact(parts[3], "N", out _)) continue;
+            string path = Path.Combine(directory, "config", "instances", instanceId + ".json");
+            CheckPath(root, path);
+            if (!File.Exists(path)) continue;
+            var before = ReadObject(path);
+            if (Marked(before, ChristmasV1)) continue;
+            // Only the last pre-V1 snapshot is relevant. Never search older revisions for a missing task.
+            if (Marked(before, ChristmasV2) || before["TaskItems"] is not JsonArray oldTasks) return;
+            SplitDailyAffairs(before, oldTasks, definition);
+            var removed = new HashSet<JsonObject>();
+            RetireChristmasStage(root, instanceId, before, oldTasks, removed);
+            if (removed.Count == 0) return;
+
+            // Compare surviving stamina identities, not just the total count. A newly added
+            // row (including one without a selection yet) takes precedence over the backup.
+            var survivors = oldTasks.OfType<JsonObject>().Where(row => !removed.Contains(row));
+            var ids = StaminaIds(survivors).ToArray();
+            if (ids.Any(string.IsNullOrEmpty) || !ids.SequenceEqual(StaminaIds(tasks.OfType<JsonObject>()))
+                || StaminaIds(removed).Any(id => id != null && ids.Contains(id))) return;
+
+            // Restore only the lost rows, never account data, schedules or other task edits.
+            foreach (var row in oldTasks.OfType<JsonObject>().Where(removed.Contains))
+                tasks.Insert(Math.Min(oldTasks.IndexOf(row), tasks.Count), row.DeepClone());
+            return;
+        }
+    }
+
+    private static void RetireChristmasStage(string root, string instanceId, JsonObject instance, JsonArray tasks,
+        HashSet<JsonObject>? affected = null)
+    {
         const string id = "tkfm-christmas-45";
         const string name = "圣诞45体";
         const string folder = "CustomStage/Presets/tkfm-christmas-45/";
-        int originalCount = tasks.Count;
         var config = instance["TkfmCustomStageProfilesV1"] as JsonObject;
         var profiles = config?["profiles"] as JsonArray;
         if (config != null && (config["version"]?.ToString() != "1" || profiles == null)) return;
@@ -311,6 +385,7 @@ internal static class UserDataMigration
                 || PathOf(preset, "page") is not (null or "" or "DailyStamina/ChristmasStageList720.png")) return;
             profiles!.Remove(preset);
             if (config!["selected"]?.ToString() == id) config["selected"] = "";
+            instance[ChristmasV1] = true;
         }
 
         bool nameInUse = profiles?.OfType<JsonObject>().Any(p => p["name"]?.ToString().Trim() == name) == true;
@@ -334,7 +409,8 @@ internal static class UserDataMigration
             bool namedPreset = !nameInUse && (choice == name || (oldName == name && preset != null));
             if (ids.Length == 0 && !namedPreset && choice != "__TKFM_CUSTOM_STAGE__") continue;
 
-            // A row with an independent record must never be deleted on a conflicting transport ID.
+            // Never change a selection when an independent record contradicts the transport fields.
+            bool confirmed = ids.Length > 0 || namedPreset;
             string? rowId = data?["stamina_row_id"]?.ToString();
             if (!string.IsNullOrEmpty(rowId))
             {
@@ -349,15 +425,41 @@ internal static class UserDataMigration
                         var saved = ReadObject(record);
                         if (saved["profile_id"]?.ToString() != id || saved["case_name"]?.ToString() != "__TKFM_CUSTOM_STAGE__")
                             continue;
-                        tasks.Remove(row);
-                        continue;
+                        confirmed = true;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { continue; }
             }
-            if (ids.Length > 0 || namedPreset) tasks.Remove(row);
+            if (!confirmed) continue;
+            instance[ChristmasV1] = true;
+            if (row["entry"]?.ToString() == "CustomStageStart")
+            {
+                tasks.Remove(row);
+                continue;
+            }
+
+            // A preset is only an option on DailyStaminaStart. Never remove its containing task
+            // or allow the frontend to interpret a blank option as the new default activity.
+            if (options == null) row["option"] = options = new JsonArray();
+            if (stage == null)
+            {
+                stage = new JsonObject { ["name"] = "体力消耗关卡" };
+                options.Insert(0, stage);
+            }
+            if (data == null) stage["data"] = data = new JsonObject();
+            stage["index"] = -1;
+            data["stamina_case_name"] = "__TKFM_STAMINA_RESELECT__";
+            data.Remove("custom_stage_profile_id");
+            if (child != null) ((JsonArray)stage["sub_options"]!).Remove(child);
+            if (legacy != null) options.Remove(legacy);
+            if (row["pipeline_override"] is JsonObject overrides)
+            {
+                overrides.Remove("CustomStageConfig");
+                overrides.Remove("DailyStaminaExpectedCase");
+                overrides.Remove("DailyStaminaAppliedCase");
+            }
+            affected?.Add(row);
         }
-        if (preset != null || tasks.Count != originalCount) instance[marker] = true;
     }
 
     private static void MigrateSchedule(JsonObject instance, JsonArray tasks, JsonObject launch)

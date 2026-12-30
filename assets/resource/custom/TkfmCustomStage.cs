@@ -823,7 +823,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             var profiles = config["profiles"] as JArray ?? new JArray();
             if (config["profiles"] is not JArray) config["profiles"] = profiles;
 
-            // Startup migration retires the original Christmas rows before MFA loads any tasks.
+            // Seeding a new preset must not select it for an existing task with an expired choice.
             if (!profiles.OfType<JObject>().Any(p => (string)p["id"] == MealProfileId))
             {
                 var names = profiles.OfType<JObject>().Select(p => ((string)p["name"])?.Trim())

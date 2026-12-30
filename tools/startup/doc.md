@@ -7,7 +7,8 @@
 
 ## 模块
 
-- `UserDataMigration.RetireChristmasStage` 在拆分日常本后移除未改动的「圣诞45体」预置及明确关联的旧任务行，保留 `CurrentTasks` 的消耗体力入口。核对配置 ID、名称、体力、图片及可用的独立记录；不按索引删除，不改选新活动，不删除用户截图或历史记录。
+- `UserDataMigration.RetireChristmasStage` 只移除未改动的「圣诞45体」预置和明确关联的独立 `CustomStageStart`。关卡过期不能删除 `TaskItems` 内的 `DailyStaminaStart`；仅清除该行的关卡引用并标为待重选，保留勾选、顺序、资源设置和独立记录。
+- `RestoreChristmasRows` 只对有旧清理标记且未处理过修复的实例，从同目录最近的迁移前备份重建误删行。核对未删体力行的标识，手动补回或证据不足时不插入。不得还原整份配置或在用户后续删行时再次补回。
 - `StartupHook.cs` 在任何前端路径读取前处理安装目录兼容，然后注册错误日志导出、日志留存、定时任务引导及模拟器连接兼容入口。除安装目录无法兼容外，附属步骤失败只写日志，不弹窗、不阻断前端启动。
 - `InstallRootCompatibility.cs` 在 Windows 盘符根目录运行时，将当前进程基目录表示为 `D:\.\`，避免 MFAAvalonia 去尾斜杠后将 `D:` 传给 Agent。普通目录及有效 UNC 不改动，不更改工作目录。无法安全解析时恢复原值、记录日志，并在交互启动时异步提示使用独立文件夹。
 - `UserDataMigration.SplitDailyAffairs` 在前端读取配置前将旧体力行拆为日常本与体力行，分别沿用原勾选，迁移三项门票模式并保留关卡标识。同步 `CurrentTasks` 和 `TaskItems`，完成后不得因用户取消勾选、删除或排序而重新插入。开发与发布共用本迁移。
