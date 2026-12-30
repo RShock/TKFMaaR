@@ -1576,15 +1576,11 @@ internal sealed class CustomStageEditor : Window
         current = explicitId.Length > 0
             ? drafts.FirstOrDefault(d => (string)d.Data["id"] == explicitId)
             : null;
-        if (add) Add(false);
-        else
-        {
-            RefreshChoices();
-            if (current == null)
-                status.Text = explicitId.Length > 0
-                    ? "当前任务选择的关卡已删除或未配置，请从列表重新选择，不能沿用其他配置的截图。"
-                    : "当前任务尚未选择自定义关卡，请先选择或新增配置。";
-        }
+        RefreshChoices();
+        if (current == null)
+            status.Text = explicitId.Length > 0
+                ? "当前任务选择的关卡已删除或未配置，请从列表重新选择，不能沿用其他配置的截图。"
+                : "当前任务尚未选择自定义关卡，请先选择或新增配置。";
     }
 
     private static Button Button(string text, Action action)
@@ -1600,6 +1596,13 @@ internal sealed class CustomStageEditor : Window
         string label = (name.Text ?? "").Trim();
         if (!string.Equals(label, (string)current.Data["name"], StringComparison.Ordinal))
         {
+        if (add)
+        {
+            // Add calls Remember(). Keep current unset until the form has loaded a draft.
+            Add(false);
+            return;
+        }
+
             current.Data["name"] = label;
             current.RenameOrder = ++renameOrder;
         }
@@ -1882,8 +1885,12 @@ internal sealed class CustomStageEditor : Window
                 // Old profiles with missing files must not block an unrelated save.
                 if (selected || overwriting || hasCaptures || !JToken.DeepEquals(item, draft.SavedData))
                 {
-                    if (label.Length == 0 || label.Length > 64 || label.Any(char.IsControl))
-                        throw new InvalidOperationException("配置名称须为 1-64 字，且不能包含控制字符");
+                    if (label.Length == 0)
+                        throw new InvalidOperationException($"列表第 {drafts.IndexOf(draft) + 1} 项的配置名称不能为空");
+                    if (label.Length > 64)
+                        throw new InvalidOperationException($"列表第 {drafts.IndexOf(draft) + 1} 项的配置名称不能超过 64 字");
+                    if (label.Any(char.IsControl))
+                        throw new InvalidOperationException($"列表第 {drafts.IndexOf(draft) + 1} 项的配置名称包含控制字符，请重新输入");
                     if (!int.TryParse((string)item["cost_text"] ?? draft.StoredCostText, out var value)
                         || !TkfmCustomStage.ValidStageCost(value))
                         throw new InvalidOperationException($"“{label}”的体力消耗须为1-999的整数");
