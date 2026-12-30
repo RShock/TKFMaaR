@@ -79,6 +79,7 @@ class TrainingSession:
     room: int = 3
     capacity: tuple[int, int] | None = None
     no_items: bool = False
+    no_target: bool = False
     empty_tiers: dict[str, set[int | None]] = field(default_factory=dict)
     empty_tabs: set[str] = field(default_factory=set)
     unresolved_tabs: dict[str, str] = field(default_factory=dict)
@@ -97,6 +98,13 @@ class TrainingSession:
     finishing_item_used: bool = False
     read_failures: int = 0
     last_log: str = ""
+
+    @property
+    def can_finish_on_main(self) -> bool:
+        # An empty visit ends this task, not the account. Never settle a batch by skipping it.
+        return self.pending is None and (
+            self.goal_met or self.energy_reserve_reached or self.no_items or self.no_target or self.mode == "fallback"
+        )
 
 
 _SESSIONS = ControllerSessions[TrainingSession]()
@@ -594,6 +602,7 @@ def _stop_at_budget(session, energy):
         session.energy_reserve_reached = True
         session.stop = f"已保留最后{ENERGY_RESERVE}点调教点，停止消耗"
     elif energy == 0:
+        session.energy_reserve_reached = True
         session.stop = "调教点已为0，无可继续使用的点数"
     return bool(session.stop)
 
@@ -621,7 +630,8 @@ def _finish_room(session, energy):
         )
     if not _stop_at_budget(session, energy):
         if session.last_completed_at_confirmed == session.confirmed:
-            session.stop = "再次进入已完成的房间且没有新的消耗，停止重进"
+            session.no_target = True
+            session.stop = "重新筛选后仍进入已满房间，未找到新的可调教对象"
         else:
             session.last_completed_at_confirmed = session.confirmed
             session.reenter = True
@@ -970,7 +980,7 @@ class DailyTrainingPrepareFailureResume(CustomAction):
         if session.stop == RETRYABLE_READ_STOP:
             session.stop = ""
             session.read_failures = 0
-        if session.stop and not (session.goal_met or session.energy_reserve_reached or session.no_items):
+        if session.stop and not session.can_finish_on_main:
             _log(session, f"继续任务：安全停止条件仍有效。{session.stop}")
             return False
         _log(session, f"继续任务：保留本轮已确认{session.confirmed}次、已发出{session.issued}次及原目标。")
@@ -984,7 +994,6 @@ class DailyTrainingState(CustomRecognition):
             session = _session(context)
             mode = _param(argv.custom_recognition_param).get("mode", "active")
             stopped = bool(session.stop) and (session.pending is None or session.settlement_abandoned)
-            queue_can_continue = session.goal_met or session.energy_reserve_reached or session.no_items or session.mode == "fallback"
             if mode == "finished":
                 hit = stopped or session.reenter
             elif mode == "no_items":
@@ -992,11 +1001,11 @@ class DailyTrainingState(CustomRecognition):
             elif mode == "items_used":
                 hit = session.confirmed > 0 and not session.no_items
             elif mode == "goal_met":
-                hit = stopped and queue_can_continue
+                hit = stopped and session.can_finish_on_main
             elif mode == "incomplete":
-                hit = stopped and not queue_can_continue
-            elif mode == "fallback":
-                hit = session.mode == "fallback"
+                hit = stopped and not session.can_finish_on_main
+            elif mode == "no_target":
+                hit = session.no_target and session.pending is None
             elif mode == "clear_group":
                 # The next room visit resets the filters after reopening the panel.
                 hit = stopped and session.group_filter_active
@@ -1094,7 +1103,11 @@ class DailyTrainingPriorityFallback(CustomAction):
         if kind == "bonus_missing":
             _use_priority_fallback(session, "3秒内未找到加成角色菜单")
         elif kind == "empty_after_fallback":
-            session.stop = "放宽筛选后仍无可调教角色"
+            if session.pending is not None or session.stop or session.group_filter_active:
+                return False
+            session.no_target = True
+            session.stop = "可调教列表为空"
+            _log(session, "未找到可调教角色，返回主页后继续下一项。")
         else:
             return False
         return True
@@ -1106,7 +1119,9 @@ class DailyTrainingReportResult(CustomAction):
         session = _session(context)
         failed = _param(argv.custom_action_param).get("failed") is True
         plan = f"计划{session.limit}次" if session.limit is not None else "计划次数未确定"
-        if session.goal_met:
+        if not failed and session.no_target:
+            result = "无可调教角色，已返回主页，继续当前账号的下一项"
+        elif session.goal_met:
             result = "已达成" if not failed else "次数已达成，任务流程异常结束"
         else:
             result = "未达成" if failed else "提前结束，未达成计划"
@@ -1259,6 +1274,8 @@ class DailyTrainingClosePrompt(CustomAction):
             session = _session(context)
             kind = _param(argv.custom_action_param).get("kind")
             if kind in {"energy", "shortage"}:
+                if kind == "energy" and not session.stop and session.pending is None:
+                    session.energy_reserve_reached = True
                 session.stop = "点数不足" if kind == "energy" else "道具不足或出现购买提示"
                 image = capture_frame(context)
                 if image is None:

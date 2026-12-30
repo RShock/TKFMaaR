@@ -26,6 +26,7 @@
             "DailyTrainingGoalMetOnMain",
             "DailyTrainingStoppedOnMain",
             "DailyTrainingReenterOnMain",
+            "DailyTrainingReturnFromEmptyFallback",
             "DailyTrainingOpenFromMain",
             "[JumpBack]CommonEnsureMain"
         ],
@@ -381,27 +382,19 @@
         },
         "post_delay": 400,
         "next": [
-            "DailyTrainingFinishEmptyFallback",
             "DailyTrainingReopenEmptyBonus",
-            "DailyTrainingEmptyAfterFallback",
+            "DailyTrainingFinishEmptyFallback",
             "DailyTrainingEnterNextRoom"
         ],
         "max_hit": 4
     },
     "DailyTrainingReopenEmptyBonus": {
         "recognition": {
-            "type": "Custom",
+            "type": "And",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingFilterButton",
-                        "__DailyCharacterUpgradeEmptyFilter"
-                    ],
-                    "absent": [
-                        "__DailyCharacterUpgradeFilterTitle"
-                    ]
-                }
+                "all_of": [
+                    "DailyTrainingEmptyAfterFallback"
+                ]
             }
         },
         "action": {
@@ -442,13 +435,6 @@
                     ]
                 }
             }
-        },
-        "next": [
-            "TkfmTaskFailure"
-        ],
-        "timeout": 1,
-        "focus": {
-            "Node.Recognition.Succeeded": "关闭加成后仍无可调教角色，本轮调教结束。"
         }
     },
     "__DailyTrainingBonusLabelTop": {
@@ -678,7 +664,10 @@
         },
         "next": [
             "DailyTrainingFinishEmptyFallback",
-            "DailyTrainingEnterNextRoom",
+            "DailyTrainingEnterNextRoom"
+        ],
+        "timeout": 3500,
+        "on_error": [
             "DailyTrainingReturnMainFromRoomList"
         ],
         "pre_wait_freezes": {
@@ -1061,7 +1050,8 @@
             "[JumpBack]CommonCloseMainGift",
             "DailyTrainingGoalMetOnMain",
             "DailyTrainingStoppedOnMain",
-            "DailyTrainingReenterOnMain"
+            "DailyTrainingReenterOnMain",
+            "DailyTrainingReturnFromEmptyFallback"
         ],
         "timeout": 1500,
         "on_error": [
@@ -1984,13 +1974,13 @@
             }
         }
     },
-    "__DailyTrainingLowMaterialFallback": {
+    "__DailyTrainingNoTarget": {
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "DailyTrainingState",
                 "custom_recognition_param": {
-                    "mode": "fallback"
+                    "mode": "no_target"
                 }
             }
         }
@@ -2177,18 +2167,11 @@
     },
     "DailyTrainingReopenEmptyGroup": {
         "recognition": {
-            "type": "Custom",
+            "type": "And",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingFilterButton",
-                        "__DailyCharacterUpgradeEmptyFilter"
-                    ],
-                    "absent": [
-                        "__DailyCharacterUpgradeFilterTitle"
-                    ]
-                }
+                "all_of": [
+                    "DailyTrainingEmptyAfterFallback"
+                ]
             }
         },
         "action": {
@@ -2341,19 +2324,12 @@
     },
     "DailyTrainingFinishEmptyFallback": {
         "recognition": {
-            "type": "Custom",
+            "type": "And",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingFilterButton",
-                        "__DailyCharacterUpgradeEmptyFilter",
-                        "__DailyTrainingLowMaterialFallback"
-                    ],
-                    "absent": [
-                        "__DailyCharacterUpgradeFilterTitle"
-                    ]
-                }
+                "all_of": [
+                    "DailyTrainingEmptyAfterFallback",
+                    "__DailyTrainingActive"
+                ]
             }
         },
         "action": {
@@ -2371,18 +2347,12 @@
     },
     "DailyTrainingReturnFromEmptyFallback": {
         "recognition": {
-            "type": "Custom",
+            "type": "And",
             "param": {
-                "custom_recognition": "TaskCompletionGuard",
-                "custom_recognition_param": {
-                    "required": [
-                        "__DailyTrainingFilterButton",
-                        "__DailyCharacterUpgradeEmptyFilter"
-                    ],
-                    "absent": [
-                        "__DailyCharacterUpgradeFilterTitle"
-                    ]
-                }
+                "all_of": [
+                    "__DailyTrainingNoTarget",
+                    "DailyTrainingEmptyAfterFallback"
+                ]
             }
         },
         "action": {
