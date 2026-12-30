@@ -95,12 +95,12 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "__GameSignInTouchScreen"}
+                "custom_action": "TkfmSignInClick",
+                "custom_action_param": {}
             }
         },
         "focus": {
-            "Node.Action.Starting": "识别到非月卡 TOUCH SCREEN，点击提示后重新判断当前页面。"
+            "Node.Action.Starting": "识别到非月卡 TOUCH SCREEN，复核提示后再点击。"
         },
         "pre_delay": 0,
         "post_delay": 1000,
@@ -266,11 +266,11 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
+                "custom_action": "TkfmSignInClick",
                 "custom_action_param": {}
             }
         },
-        "max_hit": 2,
+        "max_hit": 3,
         "post_delay": 800,
         "pre_wait_freezes": {
             "time": 300,
@@ -278,7 +278,7 @@
             "timeout": 1500
         },
         "focus": {
-            "Node.Action.Starting": "检测到活动签到页的“结束时间”四字，点击文字中心，继续识别启动页面。"
+            "Node.Action.Starting": "检测到活动签到页的“结束时间”，复核文字位置后再点击。"
         }
     },
     "__GameAnnouncementCloseButton": {
@@ -394,11 +394,11 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryMonthlyCardTarget"}
+                "custom_action": "TkfmSignInClick",
+                "custom_action_param": {}
             }
         },
-        "max_hit": 1,
+        "max_hit": 3,
         "post_delay": 800,
         "next": [
             "GameLoginDispatch"
@@ -409,7 +409,7 @@
             "timeout": 1500
         },
         "focus": {
-            "Node.Action.Starting": "检测到“魔王月卡”和底部 TOUCH SCREEN，点击文字中心一次，继续通过登录分发器处理公告和广告；本任务不重复补点。"
+            "Node.Action.Starting": "识别到魔王月卡和底部 TOUCH SCREEN，点击前再次确认当前画面。"
         }
     },
     "__GameGiftPage": {

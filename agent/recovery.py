@@ -13,7 +13,7 @@ import numpy as np
 
 from common import ControllerSessions, param_dict, param_mode
 from interaction import ClickRecognitionCenter
-from maa_ops import android_back, capture_frame, check_frame
+from maa_ops import android_back, box_center, capture_frame, check_frame, click_point
 from recovery_policy import (
     COMMON_RECOVERY_LIMIT, LOGIN_RECOVERY_LIMIT, LOGIN_RECOVERY_SECONDS, NO_RECOVERY_TARGET,
     RESOURCE_WAIT_SECONDS, LoadFrame, LoadingWindow, LoginRecovery, RecoveryBudget,
@@ -21,6 +21,8 @@ from recovery_policy import (
 
 
 COMMON_RECOVERY_ANCHOR = "TkfmCommonRecoveryState"
+MONTHLY_TARGET = "TkfmRecoveryMonthlyCardTarget"
+MONTHLY_LIMIT = 3
 _LOGINS = ControllerSessions[LoginRecovery]()
 LOADING_POLL_SECONDS = 0.25
 LOADING_STRIP = (200, 1212, 320, 28)
@@ -248,6 +250,10 @@ class TkfmRecoveryWebPageUnavailable(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=None, detail={"reason": reason, "white_box": white_box})
 
 
+def _monthly_hits(context):
+    return context.get_hit_count("TkfmRecoverySignIn") + context.get_hit_count("GameCloseSignIn")
+
+
 @AgentServer.custom_recognition("TkfmRecoveryPopup")
 class TkfmRecoveryPopup(CustomRecognition):
     def analyze(self, context, argv):
@@ -258,14 +264,12 @@ class TkfmRecoveryPopup(CustomRecognition):
                 "GameCloseGift",
                 "GameCloseAnnouncement",
                 "GameCloseEventSignIn",
-                "TkfmRecoveryMonthlyCardTarget",
+                MONTHLY_TARGET,
                 "TkfmRecoveryBackButtonTarget",
             ):
                 return self._miss("invalid_popup_target")
-            if target == "TkfmRecoveryMonthlyCardTarget" and (
-                context.get_hit_count("TkfmRecoverySignIn") + context.get_hit_count("GameCloseSignIn") >= 1
-            ):
-                return self._miss("monthly_card_already_clicked_once")
+            if target == MONTHLY_TARGET and _monthly_hits(context) >= MONTHLY_LIMIT:
+                return self._miss("monthly_card_attempts_exhausted")
 
             result = context.run_recognition(target, argv.image)
             if result is None or not result.hit:
@@ -318,6 +322,60 @@ def _record_recovery(context, target, mode, entry):
     if updated.used != current.used:
         print(f"[异常恢复] {entry} / {mode} / {target}：无进展次数 {updated.used}/{COMMON_RECOVERY_LIMIT}。", flush=True)
     return True
+
+
+@AgentServer.custom_action("TkfmSignInClick")
+class TkfmSignInClick(CustomAction):
+    # Recheck the visual target, not the outer node: Maa has already counted this hit.
+    TARGETS = {
+        "GameCloseSignIn": MONTHLY_TARGET,
+        "TkfmRecoverySignIn": MONTHLY_TARGET,
+        "TkfmRecoveryLoginMonthlyCard": MONTHLY_TARGET,
+        "GameCloseEventSignIn": "GameCloseEventSignIn",
+        "TkfmRecoveryEventSignIn": "GameCloseEventSignIn",
+        "TkfmRecoveryLoginEventSignIn": "GameCloseEventSignIn",
+        "GameLoginWaitTapScreen": "__GameSignInTouchScreen",
+    }
+
+    def run(self, context, argv):
+        try:
+            node = argv.node_name
+            target = self.TARGETS[node]
+            child = node in ("TkfmRecoveryLoginMonthlyCard", "TkfmRecoveryLoginEventSignIn")
+            login = _LOGINS.require(context) if child else None
+            if target == MONTHLY_TARGET:
+                if login is not None:
+                    login.monthly_attempts += 1
+                    attempt = login.monthly_attempts
+                else:
+                    attempt = _monthly_hits(context)
+                if not 1 <= attempt <= MONTHLY_LIMIT:
+                    return False
+                suffix = "，本轮额度已用尽，不再补点" if attempt == MONTHLY_LIMIT else ""
+                print(f"[月卡签到] {node} 第 {attempt}/{MONTHLY_LIMIT} 次尝试{suffix}。", flush=True)
+
+            image = capture_frame(context)
+            if image is None:
+                return False
+            absent = () if target == MONTHLY_TARGET else ("TkfmRecoveryMonthlyCardTitle",)
+            fresh = check_frame(context, image, required=(target,), absent=absent)
+            if not fresh.passed:
+                if fresh.reason == "recognition_unavailable":
+                    return False
+                print(f"[签到] {node} 复核时画面已变化，跳过点击并重新识别。", flush=True)
+                return True
+            point = box_center(fresh.box)
+            if point is None or (login is not None and not login.active(time.monotonic())):
+                return False
+            if not child and node != "GameCloseEventSignIn":
+                if not _record_recovery(context, target, "click", argv.task_detail.entry):
+                    return False
+            sent = click_point(context, point)
+            print(f"[签到] {node} 点击 {point}，输入返回{'成功' if sent else '失败'}。", flush=True)
+            return sent
+        except Exception as error:
+            print(f"[签到] {argv.node_name} 复核或点击失败：{error}", flush=True)
+            return False
 
 
 @AgentServer.custom_action("TkfmRecoveryCommonAction")

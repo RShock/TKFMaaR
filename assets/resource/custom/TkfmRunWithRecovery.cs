@@ -462,7 +462,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
     }
 
     private static bool ResetAccountStage(IMaaContext context) => ResetRecovery(context,
-        new[] { CastleRecovery, "TkfmRecoverySignIn", "GameCloseSignIn", TouchReward });
+        new[] { CastleRecovery, "TkfmRecoveryEventSignIn", "TkfmRecoverySignIn", "GameCloseSignIn", TouchReward });
 
     private static void ResetAccountMemberLogin(IMaaContext context) =>
         ClearHits(context, new[] { MemberLogin, MemberLoginSucceeded });
@@ -1124,7 +1124,7 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
                 ["TkfmRecoveryLoginTapTitle"] = 5, ["TkfmRecoveryLoginCancelExit"] = 3,
                 [networkConfirm] = 2, ["TkfmRecoveryLoginAdvertisement"] = 4,
                 ["TkfmRecoveryLoginAnnouncement"] = 3, ["TkfmRecoveryLoginEventSignIn"] = 3,
-                ["TkfmRecoveryLoginMonthlyCard"] = 1
+                ["TkfmRecoveryLoginMonthlyCard"] = 3
             })
             {
                 context.GetHitCount(control.Key, out var used);

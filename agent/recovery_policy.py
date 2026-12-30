@@ -50,6 +50,7 @@ class RecoveryBudget:
 class LoginRecovery:
     deadline: float | None
     pending: str | None
+    monthly_attempts: int = 0
 
     def active(self, now):
         return self.deadline is not None and now < self.deadline

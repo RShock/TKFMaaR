@@ -499,8 +499,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "GameCloseEventSignIn"}
+                "custom_action": "TkfmSignInClick",
+                "custom_action_param": {}
             }
         },
         "pre_wait_freezes": {
@@ -509,12 +509,13 @@
             "timeout": 1500
         },
         "post_delay": 800,
+        "max_hit": 3,
         "timeout": 10000,
         "next": [
             "GameLoginEnsureReady"
         ],
         "focus": {
-            "Node.Action.Starting": "异常恢复：检测到活动签到页的“结束时间”，点击文字中心；随后继续处理月度签到等登录页面，确认出征后再返回原步骤。"
+            "Node.Action.Starting": "异常恢复：识别到活动签到，复核“结束时间”后点击并重新判断页面。"
         }
     },
     "TkfmRecoveryBackButtonTarget": {
@@ -572,8 +573,8 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "TkfmRecoveryCommonAction",
-                "custom_action_param": {"mode": "click", "target": "TkfmRecoveryMonthlyCardTarget"}
+                "custom_action": "TkfmSignInClick",
+                "custom_action_param": {}
             }
         },
         "pre_wait_freezes": {
@@ -582,12 +583,12 @@
             "timeout": 1500
         },
         "post_delay": 800,
-        "max_hit": 1,
+        "max_hit": 3,
         "next": [
             "GameLoginDispatch"
         ],
         "focus": {
-            "Node.Action.Starting": "异常恢复：检测到“魔王月卡”和底部 TOUCH SCREEN，点击 TOUCH SCREEN 中心恰好一次，随后复用登录流程关闭公告和广告，看到无遮挡的出征后再继续原任务。"
+            "Node.Action.Starting": "识别到魔王月卡和底部 TOUCH SCREEN，点击前再次确认当前画面。"
         }
     },
     "TkfmRecoveryBackButton": {
@@ -1387,7 +1388,7 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
+                "custom_action": "TkfmSignInClick",
                 "custom_action_param": {}
             }
         },
@@ -1405,7 +1406,7 @@
         ],
         "max_hit": 3,
         "focus": {
-            "Node.Action.Starting": "异常恢复：已确认活动签到结束时间，点击目标中心，继续登录。"
+            "Node.Action.Starting": "异常恢复：识别到活动签到，复核“结束时间”后继续登录。"
         }
     },
     "TkfmRecoveryLoginMonthlyCard": {
@@ -1425,7 +1426,7 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "ClickRecognitionCenter",
+                "custom_action": "TkfmSignInClick",
                 "custom_action_param": {}
             }
         },
@@ -1441,9 +1442,9 @@
         "on_error": [
             "TkfmTaskFailure"
         ],
-        "max_hit": 1,
+        "max_hit": 3,
         "focus": {
-            "Node.Action.Starting": "异常恢复：已确认魔王月卡和TOUCH SCREEN，本次登录点击中点恰好一次，继续登录。"
+            "Node.Action.Starting": "识别到魔王月卡和底部 TOUCH SCREEN，点击前再次确认当前画面。"
         }
     }
 }
