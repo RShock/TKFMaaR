@@ -1196,7 +1196,8 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
 
     private static string GamePackage(MaaProcessor processor)
     {
-        string resource = processor.ViewModel?.CurrentResource;
+        string resource = (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveResource")
+            as Func<MaaProcessor, string>)?.Invoke(processor) ?? processor.ViewModel?.CurrentResource;
         return resource == "官服" ? "com.pinkcore.tkfm"
             : resource == "erolab服务器" ? "com.pinkcore.tkfm.erolabs"
             : throw new InvalidOperationException("无法确定资源类型对应的游戏包名：" + resource);

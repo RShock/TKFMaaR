@@ -1,5 +1,7 @@
 # 领取体力（DailyFriendStamina）
 
+[切号](account_switch.md)确认身份后，仅本任务成功才在本地 05:00 换日前跳过后续轮次。身份或完成状态未知时照常执行，不影响「消耗体力」。
+
 入口：`DailyFriendStaminaStart`；实现：`assets/resource/pipeline/daily_friend_stamina.json`。
 入口保留[统一异常恢复](task_recovery.md)。页面动作按当前截图选择，不保存逐步点击进度，也不为每次点击串联确认节点。
 

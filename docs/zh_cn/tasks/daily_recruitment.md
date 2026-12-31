@@ -1,5 +1,7 @@
 # 全境征才（DailyRecruitment）
 
+[切号](account_switch.md)确认身份后，本任务成功才会在本地 05:00 换日前跳过后续轮次。首次执行仍按配置的征才总次数处理；状态未知时照常执行。
+
 主页召唤入口改用Common/MainSummonButton720.png；底部全境征才页签及顶部全境征才标题分别使用FullRegionTab720.png和OverviewTitle720.png。固定导航恢复默认匹配方法；主页召唤入口阈值恢复0.72，其他新导航模板为0.85，选中词条的method=10001及0.9阈值保留，保留原点击中点和次数限制。动态词条、刷新数量及尚未替换的栏位状态和安全复核继续OCR。
 
 入口节点：`DailyRecruitmentStart`；实现文件：`assets/resource/pipeline/daily_recruitment.json`、`agent/recruitment.py`。

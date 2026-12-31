@@ -243,7 +243,8 @@ public sealed class TkfmDispatchSchedule : IMaaCustomAction
 
     private static JObject LoginOverrides(MaaProcessor processor)
     {
-        string resource = processor.ViewModel?.CurrentResource;
+        string resource = (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.ActiveResource")
+            as Func<MaaProcessor, string>)?.Invoke(processor) ?? processor.ViewModel?.CurrentResource;
         string package = resource == "官服" ? "com.pinkcore.tkfm"
             : resource == "erolab服务器" ? "com.pinkcore.tkfm.erolabs"
             : throw new InvalidOperationException("资源类型对应的服务器配置无效：" + resource);
@@ -873,7 +874,7 @@ internal sealed class DispatchClock : IDisposable
                     dailyRuns.Remove(processor.InstanceId);
                     RestoreDailyPolicy(processor);
                     bool succeeded = !tasks.Where((task, index) => task.RunId == baseline[index]
-                        || (task.RunState != TaskRunState.Succeeded && !IsGuildPolicySkip(task))).Any();
+                        || (task.RunState != TaskRunState.Succeeded && !IsPolicySkip(task))).Any();
                     _ = FinishDaily(processor, device, succeeded);
                 });
                 // The snapshot already applied the scope. Do not mutate or re-filter the live checkboxes.
@@ -895,10 +896,13 @@ internal sealed class DispatchClock : IDisposable
         }
     }
 
-    private static bool IsGuildPolicySkip(DragItemViewModel task) =>
-        task.RunState == TaskRunState.Skipped && task.InterfaceItem?.Entry == GuildRewardEntry
-        && (AppDomain.CurrentDomain.GetData("TKFMaa.DailyCompletion.GuildSkipped")
-            as Func<DragItemViewModel, bool>)?.Invoke(task) == true;
+    private static bool IsPolicySkip(DragItemViewModel task)
+    {
+        if (task.RunState != TaskRunState.Skipped) return false;
+        string key = task.InterfaceItem?.Entry == GuildRewardEntry
+            ? "TKFMaa.DailyCompletion.GuildSkipped" : "TKFMaa.AccountSwitch.DailySkipped";
+        return (AppDomain.CurrentDomain.GetData(key) as Func<DragItemViewModel, bool>)?.Invoke(task) == true;
+    }
 
     private async Task FinishDaily(MaaProcessor processor, JObject device, bool succeeded)
     {

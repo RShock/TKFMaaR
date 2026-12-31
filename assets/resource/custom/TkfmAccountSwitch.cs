@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -36,8 +37,11 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     internal const string TaskEntry = "AccountSwitchStart";
     internal const string WarningText =
         "多账号模式下停用最速派遣。常驻门票按账号和副本分别计算两天扫荡间隔。";
-    internal const string ServerText = "支持工口服和 erolab 服务器，请先选择对应资源类型。";
-    internal const string SingleAccountHint = "只有一个账号的无需配置";
+    internal const string ServerText = "每个账号可单独选服，同一配置可混用工口服和 erolab（E 服）。默认跟随资源类型。";
+    internal static readonly string[] ServerLabels = { "跟随资源类型", "工口服", "erolab（E 服）" };
+    internal static readonly string[] ServerValues = { "", "官服", "erolab服务器" };
+    internal const string SingleAccountHint =
+        "确认切号后，领取体力、日常本、全境征才和领奖前两次强化每天只完成一次（05:00 重置）。不切号或状态不明时照常执行。";
     internal const string NoSelectedAccountHint = "未选中账号时，不切换账号，直接执行后续。";
     private const string ServiceKey = "TKFMaa.AccountSwitch.UI";
     private const string ProgressKey = "TKFMaa.AccountSwitch.Progress.v1";
@@ -117,6 +121,9 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         internal readonly CancellationToken Token;
         internal readonly MaaTasker Tasker;
         internal volatile AccountProfile Profile;
+        internal volatile bool LoginConfirmed;
+        internal volatile bool AffairsConfirmed;
+        internal volatile string TaskDay;
         private string fault;
         internal string Fault => Volatile.Read(ref fault);
 
@@ -164,7 +171,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, double> SliderLayoutScales = new();
 
-    private sealed record AccountProfile(string Id, string Email, string Password, bool SkipGuildReward);
+    private sealed record AccountProfile(string Id, string Email, string Password, bool SkipGuildReward,
+        string Resource);
     private sealed record AccountRunProgress(string Account, int Current, int Total, int Failed);
     private sealed record SliderDrag(int StartX, int StartY, int EndX, int EndY);
     private sealed record SliderPuzzleMask(int[] InnerX, int[] InnerY, int[] OuterX, int[] OuterY,
@@ -201,6 +209,12 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.ActiveAccount",
                 (Func<MaaProcessor, string>)(processor =>
                     CurrentAccount(processor)?.Id));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.ActiveResource",
+                (Func<MaaProcessor, string>)(processor => CurrentAccount(processor)?.Resource));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.UpgradeDone",
+                (Func<MaaProcessor, bool>)(processor => DailyDone(processor, UpgradeStep)));
+            AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.DailySkipped",
+                (Func<DragItemViewModel, bool>)(row => DailySkips.TryGetValue(row, out var skip) && skip.RunId == row.RunId));
             AppDomain.CurrentDomain.SetData("TKFMaa.AccountSwitch.SkipGuildReward",
                 (Func<MaaProcessor, bool>)(processor =>
                     CurrentAccount(processor)?.SkipGuildReward == true));
@@ -232,6 +246,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 "startup" => PrepareStartup(context, processor, execution),
                 "queue" => PrepareAccountQueue(processor, execution),
                 "authenticate" => Authenticate(context, processor),
+                "upgrade_confirmed" => RecordDailySuccess(processor, UpgradeStep),
+                "affairs_confirmed" => execution.AffairsConfirmed = true,
                 "launch_game" => LaunchGame(processor),
                 "drag_slider" => DragSlider(context, processor, args),
                 "drag_slider_retry" => RunSliderRetry(context, processor),
@@ -309,7 +325,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
     }
 
     private static bool IsErolabs(MaaProcessor processor) =>
-        processor.ViewModel?.CurrentResource == "erolab服务器";
+        (CurrentAccount(processor)?.Resource ?? processor.ViewModel?.CurrentResource) == "erolab服务器";
 
     private static bool IsSupportedResource(MaaProcessor processor)
     {
@@ -340,7 +356,10 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             if (!Guid.TryParseExact(id, "N", out var uid) || !ids.Add(uid)
                 || !ValidEmail(email) || password.Length > 256 || !ValidInput(password))
                 throw new InvalidOperationException("无效的游戏账号配置");
-            profiles.Add(new AccountProfile(uid.ToString("N"), email, password, SkipsGuildReward(item)));
+            string resource = ServerValues[ServerIndex(item)];
+            if (resource.Length == 0) resource = processor.ViewModel?.CurrentResource;
+            if (resource is not ("官服" or "erolab服务器")) throw new InvalidOperationException("无效的账号服务器");
+            profiles.Add(new AccountProfile(uid.ToString("N"), email, password, SkipsGuildReward(item), resource));
         }
         if (profiles.Count != selectedCount || profiles.Count < minimumCount)
             throw new InvalidOperationException("已勾选的账号配置不完整");
@@ -436,7 +455,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             execution.Token.ThrowIfCancellationRequested();
             if (!execution.Owns(processor)) return MaaJobStatus.Failed;
             var profile = profiles[i];
-            string label = $"[切换账号] 第 {i + 1}/{profiles.Length} 个账号";
+            string server = profile.Resource == "官服" ? "工口服" : "erolab";
+            string label = $"[切换账号] 第 {i + 1}/{profiles.Length} 个账号（{server}）";
             var progress = new AccountRunProgress(profile.Email, i + 1, profiles.Length, failedAccounts);
             display.Progress = progress;
             execution.Profile = profile;
@@ -449,6 +469,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
             finally
             {
                 // Never remove a newer queue's profile or fault in an older continuation.
+                execution.LoginConfirmed = false;
                 execution.Profile = null;
                 display.Progress = progress with { Failed = failedAccounts };
             }
@@ -483,6 +504,7 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
                 throw new AccountGlobalFaultException("无法绑定当前队列的游戏就绪状态，停止后续日常");
             processor.AddLog(label + (daily.Count > 0 ? "已进入主页，开始日常。" : "已进入主页，本轮完成。"),
                 changeColor: false);
+            execution.LoginConfirmed = true;
             return await RunAccountDailies(processor, daily, label, hasNext, execution);
         }
         catch (Exception ex) when (!execution.Token.IsCancellationRequested)
@@ -499,6 +521,66 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         }
     }
 
+    // Only the account coordinator can attest to the login. A checked row, previous account,
+    // or the instance-wide task history is not evidence of the current in-game identity.
+    private const string DailySetting = "TkfmAccountDailySuccessV1";
+    private const string UpgradeStep = "DailyCharacterUpgradeBothConfirmed";
+    private sealed record DailySkip(long RunId);
+    private static readonly ConditionalWeakTable<DragItemViewModel, DailySkip> DailySkips = new();
+
+    private static string ConfirmedKey(MaaProcessor processor)
+    {
+        var run = Execution(processor);
+        if (run == null || !run.Owns(processor) || !run.LoginConfirmed || run.Fault != null
+            || run.Profile is not { } account) return null;
+        string identity = account.Id + "\n" + account.Resource + "\n" + account.Email;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
+
+    private static string CurrentTaskDay() =>
+        DateTime.Now.AddHours(-5).ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static JObject DailyRecord(MaaProcessor processor, string day)
+    {
+        var stored = processor.InstanceConfiguration.GetValue(DailySetting, new JObject());
+        return stored?["day"]?.Type == JTokenType.String && (string)stored["day"] == day
+            ? stored : new JObject { ["day"] = day };
+    }
+
+    private static bool DailyDone(MaaProcessor processor, string step)
+    {
+        try
+        {
+            if (ConfirmedKey(processor) is not { } key || DailyRecord(processor, CurrentTaskDay())[key] is not JObject steps) return false;
+            return steps[step]?.Type == JTokenType.Boolean && steps[step].Value<bool>();
+        }
+        catch (Exception)
+        {
+            processor.AddLog("[切换账号] 无法读取每日完成状态，照常执行。", "OrangeRed");
+            return false;
+        }
+    }
+
+    private static bool RecordDailySuccess(MaaProcessor processor, string step)
+    {
+        try
+        {
+            // If a step straddles 05:00 its game-side receipt may belong to yesterday.
+            string day = CurrentTaskDay();
+            if (Execution(processor)?.TaskDay != day || ConfirmedKey(processor) is not { } key) return true;
+            var record = (JObject)DailyRecord(processor, day).DeepClone();
+            if (record[key] is not JObject steps) record[key] = steps = new JObject();
+            steps[step] = true;
+            processor.InstanceConfiguration.SetValue(DailySetting, record);
+        }
+        catch (Exception)
+        {
+            processor.AddLog("[切换账号] 无法保存每日完成状态，下次未确认时将照常执行。", "OrangeRed");
+        }
+        // Bookkeeping failure must not fail the task or replay a confirmed potion use.
+        return true;
+    }
+
     private static async Task<AccountOutcome> RunAccountDailies(MaaProcessor processor, List<MFATask> daily,
         string label, bool hasNext, AccountExecution execution)
     {
@@ -506,9 +588,32 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         foreach (var original in daily)
         {
             execution.Check(processor);
+            execution.TaskDay = CurrentTaskDay();
+            execution.AffairsConfirmed = false;
+            var row = original.SourceItem;
+            string entry = row?.InterfaceItem?.Entry;
+            bool once = entry is "DailyFriendStaminaStart" or "DailyAffairsStart" or "DailyRecruitmentStart";
+            if (once && DailyDone(processor, entry))
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    execution.Check(processor);
+                    if (row.RunId != original.RunId) return;
+                    DailySkips.AddOrUpdate(row, new DailySkip(row.RunId));
+                    row.RunState = TaskRunState.Skipped;
+                });
+                processor.AddLog(label + $"：{original.Name} 在本任务日已完成，跳过。", changeColor: false);
+                continue;
+            }
+            if (once) DailySkips.Remove(row);
             var result = await RunDailyCopy(processor, original, execution.Token);
             execution.Check(processor);
-            if (result.Status == MFATask.MFATaskStatus.SUCCEEDED) continue;
+            if (result.Status == MFATask.MFATaskStatus.SUCCEEDED)
+            {
+                if (once && (entry != "DailyAffairsStart" || execution.AffairsConfirmed))
+                    RecordDailySuccess(processor, entry);
+                continue;
+            }
             outcome = AccountOutcome.Failed;
             if (result.ContinueQueue) continue;
             processor.AddLog(label + (hasNext ? "的日常失败，开始处理下一账号。" : "的日常失败。"), "OrangeRed");
@@ -674,7 +779,8 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         if (!IsSupportedResource(processor)
             || processor.ViewModel?.CurrentController != MaaControllerTypes.Adb) return null;
         if (CurrentAccount(processor) is { } current) return current;
-        return ReadProfiles(processor, minimumCount: 0).FirstOrDefault();
+        // Ordinary recovery must never submit credentials saved for the other client.
+        return ReadProfiles(processor, minimumCount: 0).FirstOrDefault(p => p.Resource == processor.ViewModel.CurrentResource);
     }
 
     private static bool CanRecoverMemberLogin(MaaProcessor processor)
@@ -1767,6 +1873,14 @@ public sealed class TkfmAccountSwitch : IMaaCustomAction
         return selected.Value<bool>();
     }
 
+    internal static int ServerIndex(JObject account) => (string)account["server"] switch
+    {
+        null or "" => 0,
+        "官服" => 1,
+        "erolab服务器" => 2,
+        _ => throw new InvalidOperationException("账号服务器设置无效")
+    };
+
     internal static bool SkipsGuildReward(JObject account) => account["skip_guild_reward"]?.Type switch
     {
         null or JTokenType.Null => false,
@@ -1805,7 +1919,7 @@ internal static class TkfmAccountCsv
         int pos = 0;
         while (true)
         {
-            if (fields.Count == 4) throw new InvalidDataException($"第 {number} 行超过四列。");
+            if (fields.Count == 5) throw new InvalidDataException($"第 {number} 行超过五列。");
             var match = Regex.Match(line.Substring(pos), @"^(?:""((?:[^""]|"""")*)""|([^,""]*))(?:,|$)");
             if (!match.Success) throw new InvalidDataException($"第 {number} 行的双引号格式有误。");
             string value = match.Groups[1].Success ? match.Groups[1].Value.Replace("\"\"", "\"") : match.Groups[2].Value;
@@ -1850,8 +1964,16 @@ internal static class TkfmAccountCsv
             if (!TkfmAccountSwitch.ValidEmail(email)) throw new InvalidDataException($"第 {number} 行的邮箱无效。");
             if (secret.Length > 256 || !TkfmAccountSwitch.ValidInput(secret))
                 throw new InvalidDataException($"第 {number} 行的密码须为 1–256 个可输入的 ASCII 字符，且不能包含 %s。");
+            string server = (cells.Length > 4 ? cells[4].Trim().ToLowerInvariant() : "") switch
+            {
+                "" or "跟随资源类型" => "",
+                "官服" or "工口服" or "工口服务器" or "工口" => "官服",
+                "e" or "e服" or "erolab" or "erolabs" or "erolab服务器" or "erolab（e 服）" => "erolab服务器",
+                _ => throw new InvalidDataException($"第 {number} 行服务器请填工口服、erolab 或留空。")
+            };
             result.Add(new JObject
             {
+                ["server"] = server,
                 ["id"] = Guid.NewGuid().ToString("N"), ["account"] = email,
                 ["password"] = secret, ["selected"] = Flag(cells, 2, true, number),
                 ["skip_guild_reward"] = Flag(cells, 3, false, number)
@@ -1863,7 +1985,7 @@ internal static class TkfmAccountCsv
 
     internal static void Write(string path, JArray accounts)
     {
-        var csv = new StringBuilder("账号,密码,勾选,不要协会奖励\r\n");
+        var csv = new StringBuilder("账号,密码,勾选,不要协会奖励,服务器\r\n");
         foreach (var item in accounts)
         {
             if (item is not JObject account || account["account"]?.Type != JTokenType.String
@@ -1871,7 +1993,8 @@ internal static class TkfmAccountCsv
                 throw new InvalidDataException("存在无效账号，已取消导出。");
             csv.Append(Quote((string)account["account"])).Append(',').Append(Quote((string)account["password"]))
                 .Append(TkfmAccountSwitch.IsAccountSelected(account) ? ",1" : ",0")
-                .Append(TkfmAccountSwitch.SkipsGuildReward(account) ? ",1\r\n" : ",0\r\n");
+                .Append(TkfmAccountSwitch.SkipsGuildReward(account) ? ",1," : ",0,")
+                .Append(TkfmAccountSwitch.ServerIndex(account) switch { 1 => "工口服", 2 => "erolab", _ => "" }).Append("\r\n");
         }
         File.WriteAllText(path, csv.ToString(), new UTF8Encoding(true));
     }
@@ -1983,7 +2106,7 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
         panel.Children.Add(actions);
         panel.Children.Add(new TextBlock
         {
-            Text = "CSV 列顺序为账号、密码、勾选、不要协会奖励。后两列填 1 或 0，可省略。导入追加并保留重复账号。导出包含全部账号和明文密码，请妥善保管。",
+            Text = "CSV：账号、密码、勾选、不要协会奖励、服务器。后三列可省略；开关填 1 或 0，服务器填工口服、erolab 或留空跟随资源类型。导入追加并保留重复账号。导出包含全部账号和明文密码，请妥善保管。",
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.Gray
         });
         panel.Children.Add(csvStatus);
@@ -2091,7 +2214,8 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             string signature = string.Join("\u001f", accounts.Select(item =>
                 item is JObject account
                     ? string.Join("|", (string)account["id"] ?? "", (string)account["account"] ?? "",
-                        TkfmAccountSwitch.IsAccountSelected(account), TkfmAccountSwitch.SkipsGuildReward(account))
+                        TkfmAccountSwitch.IsAccountSelected(account), TkfmAccountSwitch.SkipsGuildReward(account),
+                        TkfmAccountSwitch.ServerIndex(account))
                     : "<invalid>"));
             if (card.Signature != signature)
             {
@@ -2162,7 +2286,8 @@ internal sealed class TkfmAccountSwitchUI : IDisposable
             };
             var check = new CheckBox
             {
-                Content = name + (TkfmAccountSwitch.SkipsGuildReward(account) ? "（不要协会奖励）" : ""),
+                Content = "[" + TkfmAccountSwitch.ServerLabels[TkfmAccountSwitch.ServerIndex(account)] + "] "
+                    + name + (TkfmAccountSwitch.SkipsGuildReward(account) ? "（不要协会奖励）" : ""),
                 IsChecked = selected,
                 IsThreeState = false,
                 MinWidth = 0,
@@ -2409,6 +2534,10 @@ internal sealed class TkfmAccountSettingsWindow : Window
         PasswordChar = '●'
     };
     private readonly CheckBox reveal = new CheckBox { Content = "显示密码" };
+    private readonly ComboBox server = new ComboBox
+    {
+        ItemsSource = TkfmAccountSwitch.ServerLabels, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+    };
     private readonly CheckBox skipGuildReward = new CheckBox { Content = "不要协会奖励" };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap };
     private readonly Button delete;
@@ -2423,7 +2552,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
         this.accountId = accountId;
         Title = string.IsNullOrWhiteSpace(accountId) ? "切换账号 · 添加账号" : "切换账号 · 账号设置";
         Width = 560;
-        Height = 430;
+        Height = 530;
         MinWidth = 440;
         MinHeight = 330;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -2439,6 +2568,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
                 existing = true;
                 account.Text = (string)current["account"] ?? "";
                 password.Text = (string)current["password"] ?? "";
+                server.SelectedIndex = TkfmAccountSwitch.ServerIndex(current);
                 skipGuildReward.IsChecked = TkfmAccountSwitch.SkipsGuildReward(current);
             }
         }
@@ -2455,6 +2585,8 @@ internal sealed class TkfmAccountSettingsWindow : Window
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brushes.Orange
         });
+        form.Children.Add(new TextBlock { Text = "服务器" });
+        form.Children.Add(server);
         form.Children.Add(new TextBlock { Text = "账号" });
         form.Children.Add(account);
         form.Children.Add(new TextBlock { Text = "密码" });
@@ -2519,12 +2651,14 @@ internal sealed class TkfmAccountSettingsWindow : Window
             if (secret.Length > 256 || !TkfmAccountSwitch.ValidInput(secret))
                 throw new InvalidOperationException("密码须为 1–256 个可由 ADB 输入的 ASCII 字符，且不能包含 %s");
 
+            string resource = TkfmAccountSwitch.ServerValues[server.SelectedIndex];
             var accounts = TkfmAccountSwitch.ReadAccounts(processor);
             int index = FindAccount(accounts);
             if (index >= 0)
             {
                 if (accounts[index] is not JObject current)
                     throw new InvalidOperationException("账号配置项格式无效");
+                current["server"] = resource;
                 current["account"] = name;
                 current["password"] = secret;
                 current["selected"] = TkfmAccountSwitch.IsAccountSelected(current);
@@ -2539,6 +2673,7 @@ internal sealed class TkfmAccountSettingsWindow : Window
                 accounts.Add(new JObject
                 {
                     ["id"] = id,
+                    ["server"] = resource,
                     ["account"] = name,
                     ["password"] = secret,
                     ["selected"] = true,
