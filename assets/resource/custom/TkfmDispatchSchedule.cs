@@ -301,6 +301,7 @@ internal sealed class DispatchClock : IDisposable
     private const string Dispatch = "自动最速派遣";
     private const string DispatchEntry = "DailyDispatchStart";
     private const string Daily = "定时执行所有日常任务";
+    private static readonly string[] DailySlots = { "日常执行时间", "第二次日常执行时间", "第三次日常执行时间" };
     private const string AccountSwitchEntry = "AccountSwitchStart";
     private const string GuildRewardEntry = "DailyGuildRewardStart";
 
@@ -371,10 +372,16 @@ internal sealed class DispatchClock : IDisposable
 
     private static bool Enabled(MaaProcessor processor, string name) => Option(processor, name)?.Index == 0;
 
-    private static string ReadTime(MaaProcessor processor, string option, string fallback)
+    private static IEnumerable<string> DailyTimes(MaaProcessor processor)
     {
-        var data = Option(processor, option)?.SubOptions?.FirstOrDefault()?.Data;
-        return data != null && data.TryGetValue("时间", out var time) ? time?.Trim() ?? "" : fallback;
+        var slots = Option(processor, Daily)?.SubOptions;
+        foreach (string name in DailySlots)
+        {
+            var data = slots?.FirstOrDefault(slot => slot.Name == name)?.Data;
+            string time = data != null && data.TryGetValue("时间", out var value)
+                ? value?.Trim() ?? "" : name == DailySlots[0] ? "17:30" : "";
+            if (time.Length != 0) yield return time;
+        }
     }
 
     internal DispatchClock()
@@ -666,16 +673,13 @@ internal sealed class DispatchClock : IDisposable
         if (timers.Length > 0)
         {
             daily.Index = 0;
-            daily.SubOptions = new List<MaaInterface.MaaInterfaceSelectOption>
+            var times = timers.Select(t => t.Time.ToString(@"hh\:mm")).Distinct().OrderBy(time => time).ToArray();
+            daily.SubOptions = times.Take(DailySlots.Length).Select((time, i) => new MaaInterface.MaaInterfaceSelectOption
             {
-                new MaaInterface.MaaInterfaceSelectOption
-                {
-                    Name = "日常执行时间", Index = 0, Data = new Dictionary<string, string>
-                    {
-                        ["时间"] = string.Join(", ", timers.Select(t => t.Time.ToString(@"hh\:mm")).Distinct().OrderBy(time => time))
-                    }
-                }
-            };
+                Name = DailySlots[i], Index = 0, Data = new Dictionary<string, string> { ["时间"] = time }
+            }).ToList();
+            if (times.Length > DailySlots.Length)
+                processor.AddLog("[定时日常] 原生每日定时超过三次，已迁入前三个时间，其余保留为停用。", "OrangeRed");
             var last = timers.Where(timer => timer.LastTriggered.HasValue).Select(timer => timer.LastTriggered.Value).DefaultIfEmpty().Max();
             processor.InstanceConfiguration.SetValue(LastDailyMinute, last.ToString("yyyyMMddHHmm"));
             processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems,
@@ -806,18 +810,14 @@ internal sealed class DispatchClock : IDisposable
         if (dailyEnabled)
         {
             string hhmm = now.ToString("HH:mm", CultureInfo.InvariantCulture);
-            string[] times = ReadTime(processor, Daily, "17:30")
-                .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries).Select(time => time.Trim()).ToArray();
-            if (times.Length == 0 || times.Any(time => !DateTime.TryParseExact(time, "HH:mm",
-                CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
+            var times = DailyTimes(processor).Distinct().ToArray();
+            if (times.Any(time => !DateTime.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out _)))
             {
-                if (invalidTimes.Add(id)) processor.AddLog("[定时日常] 执行时间格式须为 HH:mm。", "OrangeRed");
+                if (invalidTimes.Add(id)) processor.AddLog("[定时日常] 已忽略格式错误的时间，每行请填一个 HH:mm 或留空。", "OrangeRed");
             }
-            else
-            {
-                invalidTimes.Remove(id);
-                if (times.Contains(hhmm)) QueueDaily(processor, now);
-            }
+            else invalidTimes.Remove(id);
+            if (times.Contains(hhmm)) QueueDaily(processor, now);
         }
         if (!pendingDaily.TryGetValue(id, out var triggered)) return;
         if (triggered.Date != now.Date || (!triggered.NativeTimer && !dailyEnabled))

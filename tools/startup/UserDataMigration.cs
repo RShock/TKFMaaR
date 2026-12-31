@@ -224,6 +224,7 @@ internal static class UserDataMigration
             if (launch != null)
             {
                 MigrateSchedule(instance, tasks, launch);
+                SplitDailyTimes(launch, report);
                 MigrateFastDispatch(instance, launch);
                 MoveFastDispatchToTask(tasks, launch);
             }
@@ -460,6 +461,30 @@ internal static class UserDataMigration
             }
             affected?.Add(row);
         }
+    }
+
+    // Split only the old single input before MFA binds the new options. Never replace an edited slot.
+    private static void SplitDailyTimes(JsonObject launch, Action<string> report)
+    {
+        if (launch["option"] is not JsonArray options) return;
+        var daily = options.OfType<JsonObject>().FirstOrDefault(o => o["name"]?.ToString() == "定时执行所有日常任务");
+        if (daily?["sub_options"] is not JsonArray slots) return;
+        var first = slots.OfType<JsonObject>().FirstOrDefault(o => o["name"]?.ToString() == "日常执行时间");
+        if (first?["data"] is not JsonObject data || data["时间"]?.ToString() is not string raw
+            || (!raw.Contains(',') && !raw.Contains('，'))) return;
+        string[] names = { "日常执行时间", "第二次日常执行时间", "第三次日常执行时间" };
+        if (slots.OfType<JsonObject>().Any(o => names.Skip(1).Contains(o["name"]?.ToString()))) return;
+        var times = raw.Split(new[] { ',', '，' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct().ToArray();
+        if (times.Length == 0) return;
+        if (times.Length > names.Length)
+        {
+            daily["legacy_times"] = raw;
+            report("旧版每日定时超过三个时间，仅启用前 3 个不同时间，原设置已备份。");
+        }
+        data["时间"] = times[0];
+        for (int i = 1; i < Math.Min(times.Length, names.Length); i++)
+            slots.Add(new JsonObject { ["name"] = names[i], ["index"] = 0, ["data"] = new JsonObject { ["时间"] = times[i] } });
     }
 
     private static void MigrateSchedule(JsonObject instance, JsonArray tasks, JsonObject launch)

@@ -11,6 +11,7 @@
 - `RestoreChristmasRows` 只对有旧清理标记且未处理过修复的实例，从同目录最近的迁移前备份重建误删行。核对未删体力行的标识，手动补回或证据不足时不插入。不得还原整份配置或在用户后续删行时再次补回。
 - `StartupHook.cs` 在任何前端路径读取前处理安装目录兼容，然后注册错误日志导出、日志留存、定时任务引导及模拟器连接兼容入口。除安装目录无法兼容外，附属步骤失败只写日志，不弹窗、不阻断前端启动。
 - `InstallRootCompatibility.cs` 在 Windows 盘符根目录运行时，将当前进程基目录表示为 `D:\.\`，避免 MFAAvalonia 去尾斜杠后将 `D:` 传给 Agent。普通目录及有效 UNC 不改动，不更改工作目录。无法安全解析时恢复原值、记录日志，并在交互启动时异步提示使用独立文件夹。
+- `UserDataMigration.SplitDailyTimes` 在前端绑定前拆分启动游戏的旧多时间输入，保留顺序、开关和首个非重复的三个时间。已分行的不覆盖，旧配置保留在迁移备份。
 - `UserDataMigration.SplitDailyAffairs` 在前端读取配置前将旧体力行拆为日常本与体力行，分别沿用原勾选，迁移三项门票模式并保留关卡标识。同步 `CurrentTasks` 和 `TaskItems`，完成后不得因用户取消勾选、删除或排序而重新插入。开发与发布共用本迁移。
 - `UserDataMigration.cs` 备份并转换本安装目录的旧商城和派遣选项，补齐缺失的更新默认配置，并复制旧 `resource/image/UserStages/` 中尚未迁入的截图。`ShopOptionsMigration.cs` 按已保存的商品 ID 拆分清单并转换旧材料折扣开关，保留空清单和已有独立设置。
 - `ErrorLogExport.cs` 导出最近三天的前端日志、原生追踪和故障截图。
