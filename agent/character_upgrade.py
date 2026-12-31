@@ -369,6 +369,8 @@ _ACTIVE_ROUTES = {
 
 def _locate(context, image, session, mode):
     detail = {"mode": mode, "issued": session.issued, "confirmed": session.confirmed, "reason": session.stopped}
+    if mode == "both_confirmed":
+        return (PAGE_BOX if session.confirmed == UPGRADE_LIMIT else None), detail
     if mode == "needed":
         return (PAGE_BOX if not session.handed_off else None), detail
     if mode == "pending_expired":

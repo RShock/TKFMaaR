@@ -328,6 +328,12 @@ public sealed class TkfmRunWithRecovery : IMaaCustomAction
             if (Stopped || !ResetRecovery(context, ModuleRecoveryHits))
                 throw new InvalidOperationException("无法初始化通用故障恢复计数");
             var routes = PopupRecoveryOverride(context, processor, homePrefix, continueHit);
+            if (entry == "DailyTaskRewardsStartAttempt" && (AppDomain.CurrentDomain.GetData("TKFMaa.AccountSwitch.UpgradeDone")
+                as Func<MaaProcessor, bool>)?.Invoke(processor) == true)
+            {
+                routes["DailyCharacterUpgradeRequired"] = new JObject { ["enabled"] = false };
+                processor.AddLog("[领奖前强化] 当前账号本任务日已确认强化两次，直接领取奖励。", changeColor: false);
+            }
             if (Stopped || !context.OverridePipeline(routes.ToString(Formatting.None)))
                 throw new InvalidOperationException("无法安装通用弹窗恢复分支");
             // Daily reservations and consumption limits must survive every recovery and retry.

@@ -95,11 +95,39 @@
         },
         "post_delay": 0,
         "next": [
+            "DailyCharacterUpgradeBothConfirmed",
             "DailyCharacterUpgradeDispatch"
         ],
         "max_hit": 2,
         "on_error": [
             "DailyCharacterUpgradeRetryDispatch"
+        ]
+    },
+    "DailyCharacterUpgradeBothConfirmed": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyCharacterUpgradeState",
+                "custom_recognition_param": {
+                    "mode": "both_confirmed"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {
+                    "mode": "upgrade_confirmed"
+                }
+            }
+        },
+        "post_delay": 0,
+        "next": [
+            "DailyCharacterUpgradeDispatch"
+        ],
+        "on_error": [
+            "DailyCharacterUpgradeDispatch"
         ]
     },
     "DailyCharacterUpgradePendingExpired": {
