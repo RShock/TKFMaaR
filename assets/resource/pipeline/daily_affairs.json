@@ -540,7 +540,7 @@
                     "entry": "DailyAffairsStartAttempt",
                     "initialize": "DailyAffairsInitialize",
                     "label": "完成日常本",
-                    "success_any_hit": ["DailyAffairsDone"]
+                    "success_any_hit": ["DailyAffairsDone", "DailyAffairsDoneWithoutRecord"]
                 }
             }
         }
@@ -576,7 +576,10 @@
         },
         "post_delay": 0,
         "next": ["DailyAffairsDone"],
-        "on_error": ["DailyAffairsDone"]
+        "on_error": ["DailyAffairsDoneWithoutRecord"]
+    },
+    "DailyAffairsDoneWithoutRecord": {
+        "recognition": {"type": "DirectHit"}
     },
     "DailyAffairsDone": {
         "recognition": {"type": "DirectHit"}
