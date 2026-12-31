@@ -557,7 +557,26 @@
                 "custom_recognition_param": {"mode": "not_needed"}
             }
         },
-        "next": ["DailyAffairsDone"]
+        "next": ["DailyAffairsConfirmedForDay", "DailyAffairsDone"]
+    },
+    "DailyAffairsConfirmedForDay": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "DailyAffairsState",
+                "custom_recognition_param": {"mode": "daily_confirmed"}
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TkfmAccountSwitch",
+                "custom_action_param": {"mode": "affairs_confirmed"}
+            }
+        },
+        "post_delay": 0,
+        "next": ["DailyAffairsDone"],
+        "on_error": ["DailyAffairsDone"]
     },
     "DailyAffairsDone": {
         "recognition": {"type": "DirectHit"}
@@ -643,6 +662,7 @@
             }
         },
         "next": [
+            "DailyAffairsConfirmedForDay",
             "DailyAffairsDone"
         ],
         "post_delay": 250

@@ -68,6 +68,7 @@ class AffairsSession:
     modes: dict[str, str]
     history_path: Path | None = None
     account_mode: bool = False
+    daily_confirmed: bool = False
     last_sweeps: dict[str, date] = field(default_factory=dict)
     done: dict[str, str] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)
@@ -607,6 +608,9 @@ def _record_date(session, kind):
 def _finish_category(session, kind, reason, record_date):
     if record_date:
         _record_date(session, kind)
+    else:
+        # A safe exit (for example no stamina) is not a completed task for the next login.
+        session.daily_confirmed = False
     session.done[kind] = reason
     scope = "[每日政务 / 多账号]" if session.account_mode else "[每日政务]"
     print(f"{scope} {LABELS[kind]}：{reason}。", flush=True)
@@ -672,6 +676,7 @@ class DailyAffairsInitialize(CustomAction):
                       flush=True)
             else:
                 eligible.append(kind)
+        session.daily_confirmed = account_mode
         session.selected = tuple(eligible)
         session.handed_off = not eligible
         if eligible:
@@ -686,6 +691,9 @@ class DailyAffairsState(CustomRecognition):
         try:
             session = _session(context)
             mode = param_mode(argv.custom_recognition_param)
+            if mode == "daily_confirmed":
+                confirmed = session.daily_confirmed and session.handed_off and session.current is None
+                return CustomRecognition.AnalyzeResult(box=PAGE_BOX if confirmed else None, detail={"confirmed": confirmed})
             if mode in {"needed", "not_needed"}:
                 # A failed session lookup is not evidence that there are no tickets due.
                 matches = session.handed_off == (mode == "not_needed")
