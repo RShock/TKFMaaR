@@ -81,6 +81,60 @@
         },
         "next": ["CustomStageScoreSelect"]
     },
+    "CustomStageLowAtHome": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CommonMainReady", "__CustomStageCheckHomeStamina"]}
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "自定义关卡：当前体力不足一场，无可用的补充方式，本轮不进入活动。"
+        }
+    },
+    "__CustomStageCheckHomeStamina": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CustomStageCostState",
+                "custom_recognition_param": {"mode": "home_low", "roi": [510, 952, 116, 27]}
+            }
+        }
+    },
+    "CustomStageLowOnMap": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["CustomStageListPage", "__CustomStageCheckMapStamina"]}
+        },
+        "next": ["DailyStaminaReturnMainFromStageList"],
+        "focus": {
+            "Node.Recognition.Succeeded": "自定义关卡：体力不足且无可用的补充方式，停止随机搜索并返回主页。"
+        }
+    },
+    "__CustomStageCheckMapStamina": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CustomStageCostState",
+                "custom_recognition_param": {"mode": "map_low", "roi": [490, 4, 128, 35]}
+            }
+        }
+    },
+    "__CustomStageCostTarget": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["CustomStageTargetImage", "__CustomStageRedCost"]}
+        }
+    },
+    "__CustomStageRedCost": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CustomStageCostState",
+                "custom_recognition_param": {"mode": "red_target"}
+            }
+        }
+    },
     "CustomStageRandomSearchBatch": {
         "recognition": {
             "type": "And",
@@ -466,6 +520,8 @@
         "next": [
             "[JumpBack]CommonWaitLoading",
             "[JumpBack]CommonCloseMainGift",
+            "CustomStageLowAtHome",
+            "CustomStageLowOnMap",
             "CustomStageOpenExpedition",
             "CustomStageOpenCard",
             "CustomStageAttackEntry",
@@ -1137,6 +1193,7 @@
     "CustomStageLimitedListRouter": {
         "next": [
             "[JumpBack]CommonWaitLoading",
+            "CustomStageLowAtHome",
             "CustomStageOpenExpedition",
             "CustomStageScoreBefore",
             "CustomStageScoreResumeList",

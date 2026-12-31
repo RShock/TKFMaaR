@@ -5,6 +5,7 @@ from bootstrap import configure_runtime
 
 configure_runtime()
 
+import numpy as np
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
@@ -162,6 +163,71 @@ class DailyStaminaCompare(CustomRecognition):
                 "texts": texts,
             },
         )
+
+
+def _search_refill_available(context):
+    # The detail page still owns every input, confirmation and consumption limit.
+    if any(context.get_hit_count(name) for name in (
+        "DailyStaminaWaitBattleResult", "DailyStaminaSweepResultDispatch", "DailyStaminaCurrencyPurchasedState"
+    )):
+        return False
+    for entry, confirm in (
+        ("DailyStaminaRefillWithPotionWhenLow", "DailyStaminaUsePotionPopup"),
+        ("DailyStaminaRefillWithCurrencyWhenLow", "DailyStaminaBuyStaminaPopup"),
+    ):
+        if (context.get_node_data(entry) or {}).get("enabled") is not True:
+            continue
+        node = context.get_node_data(confirm) or {}
+        if node.get("enabled") is True and context.get_hit_count(confirm) < int(node.get("max_hit", 0)):
+            return True
+    return False
+
+
+def _red_cost_box(context, image):
+    # Red and dark digits have the same strokes in the green channel. Use the original
+    # Maa template, ROI, threshold and random ordering, then check colour on the source frame.
+    neutral = np.repeat(image[:, :, 1:2], 3, axis=2)
+    match = find_match(context, neutral, "CustomStageTargetImage")
+    if match is None:
+        return None
+    x, y, w, h = map(int, match.box)
+    patch = image[y : y + h, x : x + w, :3].astype(np.int16)
+    red = patch[:, :, 2] - np.maximum(patch[:, :, 0], patch[:, :, 1])
+    return match.box if np.count_nonzero(red >= 40) >= max(8, w * h // 20) else None
+
+
+@AgentServer.custom_recognition("CustomStageCostState")
+class CustomStageCostState(CustomRecognition):
+    def analyze(self, context, argv):
+        param = param_dict(argv.custom_recognition_param) or {}
+        mode = param.get("mode")
+        try:
+            refill = _search_refill_available(context)
+            if mode == "red_target":
+                box = _red_cost_box(context, argv.image) if refill else None
+                return CustomRecognition.AnalyzeResult(box=box, detail={"mode": mode, "refill": refill})
+            if refill or mode not in {"home_low", "map_low"}:
+                return CustomRecognition.AnalyzeResult(box=None, detail={"mode": mode, "refill": refill})
+
+            low = context.get_node_data("DailyStaminaPresetStaminaLow") or {}
+            rule = param_dict(low["recognition"]["param"]["custom_recognition_param"])
+            required = int(rule["cost"]) + int(rule.get("reserve", 0))
+            roi = tuple(param["roi"])
+            result = context.run_recognition_direct(
+                "OCR", JOCR(roi=roi, only_rec=True, threshold=0.6), argv.image
+            )
+            # A lone number may be the capacity or a timer. Never infer zero on an OCR miss.
+            text = result.filtered_results[0].text if result and len(result.filtered_results) == 1 else ""
+            counter = re.fullmatch(r"([0-9]{1,4})/([0-9]{1,4})", re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)))
+            stamina = int(counter[1]) if counter and int(counter[2]) > 0 else None
+            box = roi if stamina is not None and stamina < required else None
+            if mode == "map_low" and stamina is None:
+                box = _red_cost_box(context, argv.image)
+            return CustomRecognition.AnalyzeResult(
+                box=box, detail={"mode": mode, "stamina": stamina, "required": required, "text": text}
+            )
+        except Exception as error:
+            return CustomRecognition.AnalyzeResult(box=None, detail={"mode": mode, "error": str(error)})
 
 
 @AgentServer.custom_recognition("DailyStaminaSweepTicketState")

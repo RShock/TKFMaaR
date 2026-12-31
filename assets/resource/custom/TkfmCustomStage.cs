@@ -279,7 +279,18 @@ public sealed class TkfmCustomStage : IMaaCustomAction
             ApplyCostSearch(overrides, plan.Cost);
             return;
         }
-        overrides["CustomStageTargetImage"] = StageImage(plan.Resource, plan.Stage);
+        // Adjacent stages can share the entire caption except for the last digit.
+        var roi = new JArray(0, 160, 720, 1000);
+        var target = ImageRecognition(TemplatePath(plan.Resource, plan.Stage), roi, threshold: 0.97);
+        target["recognition"]["param"]["order_by"] = "Score";
+        overrides["CustomStageTargetImage"] = target;
+        overrides["CustomStageOpenTarget"] = new JObject
+        {
+            ["action"] = new JObject
+            {
+                ["param"] = new JObject { ["custom_action_param"] = new JObject { ["recheck_roi"] = roi.DeepClone() } }
+            }
+        };
         if (plan.Route == StageRoute.LegacyList)
         {
             overrides["CustomStageListPage"] = ImageRecognition(TemplatePath(plan.Resource, plan.Page), new JArray(50, 60, 600, 80));
@@ -298,14 +309,28 @@ public sealed class TkfmCustomStage : IMaaCustomAction
         var target = ImageRecognition($"CustomStage/Cost{cost}720.png", new JArray(0, 232, 720, 916), 0.94);
         target["recognition"]["param"]["order_by"] = "Random";
         overrides["CustomStageTargetImage"] = target;
+        // Only cost-based searches have a red (insufficient stamina) digit variant.
+        overrides["CustomStageLowAtHome"] = new JObject { ["enabled"] = true };
+        overrides["CustomStageLowOnMap"] = new JObject { ["enabled"] = true };
+        overrides["CustomStageOpenTarget"] = new JObject
+        {
+            ["recognition"] = new JObject
+            {
+                ["type"] = "And", ["param"] = new JObject
+                {
+                    ["all_of"] = new JArray("CustomStageListPage", "__CustomStageCostTarget"), ["box_index"] = 1
+                }
+            }
+        };
         overrides["CustomStageScoreResumeList"] = new JObject
         {
-            ["next"] = new JArray("CustomStageRandomSearchBatch")
+            ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageLowOnMap", "CustomStageRandomSearchBatch")
         };
         overrides["CustomStageScoreSelect"] = new JObject
         {
             ["next"] = new JArray(
                 "[JumpBack]CommonWaitLoading",
+                "CustomStageLowOnMap",
                 "CustomStageOpenTarget",
                 "CustomStageRandomSearchBatch"),
             ["timeout"] = 60000
@@ -376,7 +401,7 @@ public sealed class TkfmCustomStage : IMaaCustomAction
                 ["on_error"] = new JArray("CustomStageImageRouteNotFound")
             };
         overrides["DailyStaminaBattleStartAttempt"]["next"] = new JArray("CustomStageActivityRouter");
-        overrides["CustomStageOpenTarget"] = new JObject { ["recognition"] = AllOf("CustomStageTargetImage") };
+        overrides["CustomStageOpenTarget"]["recognition"] = AllOf("CustomStageTargetImage");
         overrides["CustomStageScoreSelect"] = new JObject
         {
             ["next"] = new JArray("[JumpBack]CommonWaitLoading", "CustomStageOpenTarget"),
